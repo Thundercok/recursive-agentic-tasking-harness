@@ -172,6 +172,7 @@ import { FileText, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { HexMap } from './HexMap';
 import { ChatOrbitView } from './ChatOrbitView';
 import { InboxConstellation } from './InboxConstellation';
+import { goCloser } from './closer';
 import { NowPlayingPill } from './NowPlayingPill';
 import { FieldNoteDrawer } from './FieldNoteDrawer';
 import { createWikiHistory, currentWikiTarget, pushWikiTarget, wikiGoBack, wikiGoForward } from '../engine/fieldNotes';
@@ -1279,12 +1280,24 @@ export function WorkGraphWorkspace({
   // Before a project's first step its map would hold only earlier chats: the question comes first, they open from there
   const [pastMapOpenIn, setPastMapOpenIn] = useState<string | null>(null);
   // Separate menus: `chats` = planetary orbits (OrbitMap), `files` = interlocking hexagon map (HexMap), `cards` = legacy card graph
-  const [graphView, setGraphView] = useState<'files' | 'chats' | 'cards'>(() => {
+  const [graphView, setGraphViewNow] = useState<'files' | 'chats' | 'cards'>(() => {
     const saved = readLocal(GRAPH_VIEW_KEY);
     if (saved === 'cards') return 'cards';
     if (saved === 'files') return 'files';
     return 'chats';
   });
+  // Chats and Files are one place, seen from afar and from close by: the way between them is shown
+  const mapHostRef = useRef<HTMLDivElement>(null);
+  const [onTheWay, setOnTheWay] = useState(false);
+  const graphViewRef = useRef(graphView);
+  graphViewRef.current = graphView;
+  const setGraphView = useCallback((next: 'files' | 'chats' | 'cards') => {
+    if (next !== 'cards' && next !== graphViewRef.current) {
+      setOnTheWay(true);
+      void goCloser(mapHostRef.current, next).finally(() => setOnTheWay(false));
+    }
+    setGraphViewNow(next);
+  }, []);
   const [mapFailedFor, setMapFailedFor] = useState<string | null>(null);
   const [mapPlace, setMapPlace] = useState<HexNode | null>(null);
   const [pickedFilePath, setPickedFilePath] = useState<string | null>(null);
@@ -6047,6 +6060,7 @@ export function WorkGraphWorkspace({
           {mapOn && (
             <div
               onPointerDown={showMap ? (e) => e.stopPropagation() : undefined}
+              ref={mapHostRef}
               className={showMap ? 'cursor-default' : 'invisible'} // not display: none, the panel beside the chat draws with its colours
             >
               {activeRepo.repoId === 'Github' ? (
@@ -6071,6 +6085,7 @@ export function WorkGraphWorkspace({
                     pickedFilePath={pickedFilePath}
                     pickedPartId={pickedPartId}
                     resetTick={hexResetTick}
+                    hold={onTheWay}
                     liveAvailable={effectiveLive}
                     room={mapRoom}
                     onFocus={handleMapFocus}
