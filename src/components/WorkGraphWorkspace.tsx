@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -97,34 +99,57 @@ import {
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
 import { useChatLogs } from '../hooks/useChatLogs';
 import { useNextAction } from '../hooks/useNextAction';
-import { ArtifactViewer, type ArtifactViewerRequest } from './ArtifactViewer';
-import { BranchMergePanel } from './BranchMergePanel';
+import type { ArtifactViewerRequest } from './ArtifactViewer';
 import { ChatOrbitView } from './ChatOrbitView';
 import { CheckpointItem } from './CheckpointItem';
-import {
-  CliControlDrawer,
-  type CliDrawerTab,
-  type CliLogItem,
-  type CliLoopCounts,
-} from './CliControlDrawer';
+import type { CliDrawerTab, CliLogItem, CliLoopCounts } from './CliControlDrawer';
 import { goCloser } from './closer';
-import { CollisionResolverPanel } from './CollisionResolverPanel';
 import type { MentionCandidate } from './ComposerMentionPopover';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { CosmicStarfield } from './CosmicDefs';
-import { DeepChatSheet, type DeepChatStageLayout } from './DeepChatSheet';
+import type { DeepChatStageLayout } from './DeepChatSheet';
 import { ErrorBoundary } from './ErrorBoundary';
-import { FieldNoteDrawer } from './FieldNoteDrawer';
 import { FirstTaskCard } from './FirstTaskCard';
-import { HexMap } from './HexMap';
-import { InboxConstellation } from './InboxConstellation';
+
+const ArtifactViewer = lazy(() =>
+  import('./ArtifactViewer').then((m) => ({ default: m.ArtifactViewer }))
+);
+const BranchMergePanel = lazy(() =>
+  import('./BranchMergePanel').then((m) => ({ default: m.BranchMergePanel }))
+);
+const CliControlDrawer = lazy(() =>
+  import('./CliControlDrawer').then((m) => ({ default: m.CliControlDrawer }))
+);
+const CollisionResolverPanel = lazy(() =>
+  import('./CollisionResolverPanel').then((m) => ({ default: m.CollisionResolverPanel }))
+);
+const DeepChatSheet = lazy(() =>
+  import('./DeepChatSheet').then((m) => ({ default: m.DeepChatSheet }))
+);
+const FieldNoteDrawer = lazy(() =>
+  import('./FieldNoteDrawer').then((m) => ({ default: m.FieldNoteDrawer }))
+);
+const HexMap = lazy(() =>
+  import('./HexMap').then((m) => ({ default: m.HexMap }))
+);
+const InboxConstellation = lazy(() =>
+  import('./InboxConstellation').then((m) => ({ default: m.InboxConstellation }))
+);
+const PastChatView = lazy(() =>
+  import('./PastChatView').then((m) => ({ default: m.PastChatView }))
+);
+const ShortcutsModal = lazy(() =>
+  import('./ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
+);
+const UniverseView = lazy(() =>
+  import('./UniverseView').then((m) => ({ default: m.UniverseView }))
+);
+const WorkGraphQuickSwitcher = lazy(() =>
+  import('./WorkGraphQuickSwitcher').then((m) => ({ default: m.WorkGraphQuickSwitcher }))
+);
 import type { PickedSetup } from './ModelPicker';
 import { OutOfTurnsNotice } from './OutOfTurnsNotice';
-import { PastChatView } from './PastChatView';
 import { ProjectPicker } from './ProjectPicker';
-import { ShortcutsModal } from './ShortcutsModal';
-import { UniverseView } from './UniverseView';
-import { WorkGraphQuickSwitcher } from './WorkGraphQuickSwitcher';
 import {
   WorkspaceLeftRail,
   type WorkspaceBinnedItem,
@@ -198,6 +223,10 @@ const SENT_FROM_KEY = 'rat_sent_from';
 const FLIPPED_ROWS_KEY = 'rat_tree_flipped';
 const SIDEBAR_KEY = 'rat-sidebar-collapsed-v1';
 const HIDDEN_REPOS_KEY = 'rat_hidden_repos';
+const ACTIVE_REPO_KEY = 'rat_active_repo';
+const SELECTED_AGENT_KEY = 'rat_selected_agent';
+const SELECTED_EFFORT_KEY = 'rat_selected_effort';
+const SELECTED_MODEL_KEY = 'rat_selected_model';
 const DEEP_CHAT_CARD_W = 296;
 const RAIL_W = 220;
 
@@ -368,8 +397,10 @@ export function WorkGraphWorkspace({
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [graphView, setGraphView] = useState<MapViewMode>(initialMapView);
   const [activeRepoId, setActiveRepoId] = useState<string>(() => {
-    const remembered = readGraphSnapshot<LineData>()?.line?.projects?.[0]?.project;
-    return remembered || lineData.projects[0]?.project || 'rat';
+    const saved = readLocal(ACTIVE_REPO_KEY);
+    if (saved) return saved;
+    const snap = readGraphSnapshot<LineData>();
+    return snap?.activeRepoId || snap?.line?.projects?.[0]?.project || lineData.projects[0]?.project || 'rat';
   });
   const [searchQuery, setSearchQuery] = useState('');
   const [showQuietPlates, setShowQuietPlates] = useState(false);
@@ -416,11 +447,30 @@ export function WorkGraphWorkspace({
     Record<string, { content: string; messages?: RawLogEntry[]; loading: boolean }>
   >({});
 
-  // --- Composer / Setup / CLI Drawer ---
-  const [selectedAgent, setSelectedAgent] = useState<CliLane>('auto');
-  const [selectedModel, setSelectedModel] = useState('');
+  // --- Composer / Setup / CLI Drawer (persisted across F5) ---
+  const [selectedAgent, setSelectedAgent] = useState<CliLane>(() => {
+    const saved = readLocal(SELECTED_AGENT_KEY);
+    return saved && (CLI_LANES as readonly string[]).includes(saved) ? (saved as CliLane) : 'auto';
+  });
+  const [selectedModel, setSelectedModel] = useState(() => readLocal(SELECTED_MODEL_KEY) ?? '');
   const [selectedMode, setSelectedMode] = useState<CliMode>('build');
-  const [selectedEffort, setSelectedEffort] = useState<CliEffort>('medium');
+  const [selectedEffort, setSelectedEffort] = useState<CliEffort>(() => {
+    const saved = readLocal(SELECTED_EFFORT_KEY);
+    return saved && (CLI_EFFORTS as readonly string[]).includes(saved) ? (saved as CliEffort) : 'medium';
+  });
+  useEffect(() => {
+    writeLocal(ACTIVE_REPO_KEY, activeRepoId);
+    patchGraphSnapshot({ activeRepoId });
+  }, [activeRepoId]);
+  useEffect(() => {
+    writeLocal(SELECTED_AGENT_KEY, selectedAgent);
+  }, [selectedAgent]);
+  useEffect(() => {
+    writeLocal(SELECTED_EFFORT_KEY, selectedEffort);
+  }, [selectedEffort]);
+  useEffect(() => {
+    writeLocal(SELECTED_MODEL_KEY, selectedModel);
+  }, [selectedModel]);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [cliDrawerOpen, setCliDrawerOpen] = useState(false);
   const [cliDrawerTab, setCliDrawerTab] = useState<CliDrawerTab>('session');
@@ -533,7 +583,7 @@ export function WorkGraphWorkspace({
     };
   }, [liveAvailable]);
 
-  // --- Measure canvas & dock heights ---
+  // --- Measure canvas height ---
   useEffect(() => {
     const el = canvasHostRef.current;
     if (!el) return;
@@ -548,19 +598,6 @@ export function WorkGraphWorkspace({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-
-  useEffect(() => {
-    const el = dockRef.current;
-    if (!el) return;
-    const measure = () => {
-      const h = el.getBoundingClientRect().height;
-      if (h > 40) setDockHeight(Math.round(h));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
 
   // --- Workspace Data Derivation ---
   const effectiveLive = liveAvailable && !previewSample;
@@ -609,6 +646,9 @@ export function WorkGraphWorkspace({
   }, [activeRepoId, workspace.repos]);
 
   const activeRepoName = plateTitles[activeRepo.repoId] || activeRepo.repoId;
+  useEffect(() => {
+    setHexReady(true);
+  }, [activeRepo.repoId]);
   const activeLineProject = useMemo(
     () => lineData.projects.find((p) => p.project === activeRepo.repoId) ?? null,
     [activeRepo.repoId, lineData.projects]
@@ -2344,6 +2384,20 @@ export function WorkGraphWorkspace({
     return { nodeA, nodeB };
   }, [activeRepo.nodes, pendingMergePair]);
 
+  // Measure dock height only when dock mount/unmount conditions change (avoids forced reflow on every render).
+  useEffect(() => {
+    const el = dockRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 40) setDockHeight(Math.round(h));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [resolvedCollisionPair, resolvedPendingMerge, showPicker]);
+
   // --- Project Map fetch only for Quick Switcher ---
   const effectiveProjectMap = useMemo<ProjectMapPayload>(() => {
     const cached = projectMapByRepo[activeRepo.repoId];
@@ -2458,6 +2512,19 @@ export function WorkGraphWorkspace({
         return;
       }
 
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && triageQueue.items.length > 0) {
+        if ((e.key === ']' || e.code === 'BracketRight') && triageQueue.next) {
+          e.preventDefault();
+          handleOpenTriageItem(triageQueue.next);
+          return;
+        }
+        if ((e.key === '[' || e.code === 'BracketLeft') && triageQueue.prev) {
+          e.preventDefault();
+          handleOpenTriageItem(triageQueue.prev);
+          return;
+        }
+      }
+
       const action = resolveGlobalShortcut(
         {
           key: e.key,
@@ -2511,6 +2578,7 @@ export function WorkGraphWorkspace({
     artifactViewer,
     cliDrawerOpen,
     contextMenu,
+    handleOpenTriageItem,
     handleSelectRepo,
     inspectedNodeId,
     inspectedShelvedKey,
@@ -2521,6 +2589,9 @@ export function WorkGraphWorkspace({
     stopReading,
     switchMapView,
     toggleSidebar,
+    triageQueue.items.length,
+    triageQueue.next,
+    triageQueue.prev,
   ]);
 
   // --- First Task Card pick ---
@@ -2944,17 +3015,45 @@ export function WorkGraphWorkspace({
   );
 
   const stoppableNode = inspectedNode?.status === 'running' ? inspectedNode : selectedNodes.length === 1 && selectedNodes[0].status === 'running' ? selectedNodes[0] : null;
-  const dockStyle = useMemo(
-    () =>
-      inspectedNode && canvasSize.width >= 768
-        ? {
-            left: `${(sidebarCollapsed ? 0 : RAIL_W) + deepChatStage.chatLeft}px`,
-            width: `${deepChatStage.chatWidth}px`,
-            right: 'auto',
-          }
-        : undefined,
-    [canvasSize.width, deepChatStage.chatLeft, deepChatStage.chatWidth, inspectedNode, sidebarCollapsed]
+  const fullViewportWidth = canvasSize.width + (sidebarCollapsed ? 0 : RAIL_W);
+  const repoRunningCount = useMemo(
+    () => visibleRepoNodes.filter((n) => n.status === 'running').length,
+    [visibleRepoNodes]
   );
+  const repoNeedsYouCount = useMemo(
+    () => visibleRepoNodes.filter((n) => n.status === 'needs_you').length,
+    [visibleRepoNodes]
+  );
+  const dockStyle = useMemo(() => {
+    if (!inspectedNode || fullViewportWidth < 768) return undefined;
+    const leftOffset = sidebarCollapsed ? 0 : RAIL_W;
+    if (chatExpanded) {
+      const showRightRail = fullViewportWidth >= 1500;
+      const reservedRight = showRightRail ? DEEP_CHAT_CARD_W + deepChatStage.rightInset * 2 : 0;
+      const avail = Math.max(420, fullViewportWidth - leftOffset - reservedRight);
+      const panelWidth = showRightRail ? Math.min(avail, 976) : avail;
+      const panelLeft = leftOffset + Math.max(0, Math.round((avail - panelWidth) / 2));
+      return {
+        left: `${panelLeft}px`,
+        width: `${panelWidth}px`,
+        right: 'auto',
+        paddingInline: '24px',
+      };
+    }
+    return {
+      left: `${leftOffset + deepChatStage.chatLeft}px`,
+      width: `${deepChatStage.chatWidth}px`,
+      right: 'auto',
+    };
+  }, [
+    chatExpanded,
+    deepChatStage.chatLeft,
+    deepChatStage.chatWidth,
+    deepChatStage.rightInset,
+    fullViewportWidth,
+    inspectedNode,
+    sidebarCollapsed,
+  ]);
 
   return (
     <div
@@ -2999,26 +3098,73 @@ export function WorkGraphWorkspace({
             <PanelLeftOpen className="h-4 w-4" />
           </button>
 
+          {/* Top-Left Project Breadcrumb on Canvas */}
+          {!inspectedNode && !inspectedShelvedItem && !showPicker && (showMap || showInboxSky) && (
+            <nav
+              aria-label="Project breadcrumb"
+              data-testid="canvas-project-breadcrumb"
+              onPointerDown={(e) => e.stopPropagation()}
+              className={`pointer-events-auto absolute top-3.5 z-30 flex h-8 max-w-[min(360px,calc(100vw-240px))] items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)] ${
+                sidebarCollapsed ? 'left-14' : 'left-14 md:left-4'
+              }`}
+            >
+              <button
+                type="button"
+                data-testid="canvas-breadcrumb-projects"
+                title="All projects (Universe)"
+                onClick={() => handleSelectRepo('Github')}
+                className="shrink-0 text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
+              >
+                Projects
+              </button>
+              <span aria-hidden="true" className="text-[var(--muted)]">
+                ›
+              </span>
+              <span className="min-w-0 truncate font-medium text-[var(--ink)]">
+                {activeRepoName}
+              </span>
+              {repoRunningCount > 0 && (
+                <span
+                  title={`${repoRunningCount} running`}
+                  className="ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/14 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--accent)] tabular-nums"
+                >
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
+                  {repoRunningCount}
+                </span>
+              )}
+              {repoNeedsYouCount > 0 && (
+                <span
+                  title={`${repoNeedsYouCount} need your answer`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--warning)]/16 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--warning)] tabular-nums"
+                >
+                  ?{repoNeedsYouCount}
+                </span>
+              )}
+            </nav>
+          )}
+
           {/* UNIVERSE VIEW (Projects Solar System — GithubMetaMap removed) */}
           {showUniverse && (
             <ErrorBoundary compact scopeLabel="Universe">
-              <UniverseView
-                root={chatTree.root}
-                room={mapRoom}
-                onEnter={(proj) => handleSelectRepo(proj.repoId)}
-                onOpenChat={(chat) => {
-                  if (chat.node) {
-                    setActiveRepoId(chat.repoId);
-                    handleOpenChatFromMap(chat.node.id, chat.pastKey);
-                  }
-                }}
-                onOpenFiles={(proj) => {
-                  setActiveRepoId(proj.repoId);
-                  switchMapView('files');
-                }}
-                onMenu={openTreeMenu}
-                menuOpen={contextMenu !== null}
-              />
+              <Suspense fallback={null}>
+                <UniverseView
+                  root={chatTree.root}
+                  room={mapRoom}
+                  onEnter={(proj) => handleSelectRepo(proj.repoId)}
+                  onOpenChat={(chat) => {
+                    if (chat.node) {
+                      setActiveRepoId(chat.repoId);
+                      handleOpenChatFromMap(chat.node.id, chat.pastKey);
+                    }
+                  }}
+                  onOpenFiles={(proj) => {
+                    setActiveRepoId(proj.repoId);
+                    switchMapView('files');
+                  }}
+                  onMenu={openTreeMenu}
+                  menuOpen={contextMenu !== null}
+                />
+              </Suspense>
             </ErrorBoundary>
           )}
 
@@ -3027,25 +3173,27 @@ export function WorkGraphWorkspace({
             <div className="absolute inset-0 cursor-default">
               {graphView === 'files' ? (
                 <ErrorBoundary compact scopeLabel="Files map">
-                  <HexMap
-                    project={activeRepo.repoId}
-                    version={activeVersionSig}
-                    chats={mapChats}
-                    sentFrom={sentFrom}
-                    pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
-                    pickedFilePath={pickedFilePath}
-                    pickedPartId={pickedPartId}
-                    resetTick={hexResetTick}
-                    liveAvailable={effectiveLive}
-                    room={mapRoom}
-                    onFocus={setHexFocusNode}
-                    onPick={setHexFocusNode}
-                    onOpenChat={handleOpenChatFromMap}
-                    onPreviewFile={(fp) => setArtifactViewer({ filePath: fp, project: activeRepo.repoId })}
-                    onReadNode={handleHexReadNode}
-                    onResolveConflict={(fp, ids) => handleResolveSharedFile(fp, ids)}
-                    onReady={setHexReady}
-                  />
+                  <Suspense fallback={null}>
+                    <HexMap
+                      project={activeRepo.repoId}
+                      version={activeVersionSig}
+                      chats={mapChats}
+                      sentFrom={sentFrom}
+                      pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                      pickedFilePath={pickedFilePath}
+                      pickedPartId={pickedPartId}
+                      resetTick={hexResetTick}
+                      liveAvailable={effectiveLive}
+                      room={mapRoom}
+                      onFocus={setHexFocusNode}
+                      onPick={setHexFocusNode}
+                      onOpenChat={handleOpenChatFromMap}
+                      onPreviewFile={(fp) => setArtifactViewer({ filePath: fp, project: activeRepo.repoId })}
+                      onReadNode={handleHexReadNode}
+                      onResolveConflict={(fp, ids) => handleResolveSharedFile(fp, ids)}
+                      onReady={setHexReady}
+                    />
+                  </Suspense>
                 </ErrorBoundary>
               ) : (
                 <ErrorBoundary compact scopeLabel="Chats map">
@@ -3082,15 +3230,17 @@ export function WorkGraphWorkspace({
           {showInboxSky && (
             <div className="absolute inset-0 cursor-default">
               <ErrorBoundary compact scopeLabel="Inbox">
-                <InboxConstellation
-                  chats={mapChats}
-                  pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
-                  room={mapRoom}
-                  onOpenChat={handleOpenChatFromMap}
-                  onPreviewArtifact={(fp, _chatId, diffText) =>
-                    setArtifactViewer({ filePath: fp, project: activeRepo.repoId, diffText })
-                  }
-                />
+                <Suspense fallback={null}>
+                  <InboxConstellation
+                    chats={mapChats}
+                    pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                    room={mapRoom}
+                    onOpenChat={handleOpenChatFromMap}
+                    onPreviewArtifact={(fp, _chatId, diffText) =>
+                      setArtifactViewer({ filePath: fp, project: activeRepo.repoId, diffText })
+                    }
+                  />
+                </Suspense>
               </ErrorBoundary>
             </div>
           )}
@@ -3269,6 +3419,8 @@ export function WorkGraphWorkspace({
               undelivered={dockUndelivered}
               onConsumeUndelivered={() => setDockUndelivered(null)}
               dockRef={dockRef}
+              sidebarCollapsed={sidebarCollapsed}
+              wideReading={chatExpanded}
               positionedStyle={dockStyle}
               isReplyingInDeepChat={Boolean(inspectedNode)}
               activeRepoId={activeRepo.repoId}
@@ -3362,226 +3514,251 @@ export function WorkGraphWorkspace({
 
       {/* Deep Chat Sheet (Unified CosmicChatInspectorRail on desktop >= 768px) */}
       {inspectedNode && (
-        <DeepChatSheet
-          node={inspectedNode}
-          repoId={activeRepo.repoId}
-          repoLabel={activeRepoName}
-          cachedLog={loadedLogs[inspectedNode.id]}
-          keptTurns={keptTurns[inspectedNode.id]}
-          turnNote={turnNotes[inspectedNode.id]}
-          chatIsNarrow={chatIsNarrow}
-          viewportWidth={canvasSize.width}
-          stage={deepChatStage}
-          railWidthPx={DEEP_CHAT_CARD_W}
-          dockHeight={dockHeight}
-          chatExpanded={chatExpanded}
-          assistBusy={assistBusy === 'handoff'}
-          visibleNodes={visibleNodesMap}
-          shelvedIds={shelvedIds}
-          parents={adjacentNodes.parents}
-          childrenNodes={adjacentNodes.children}
-          siblings={inspectedSiblings}
-          checkpointSlot={renderCheckpoint(inspectedNode)}
-          onOpenMoreMenu={openChatMoreMenu}
-          onToggleExpanded={() => setChatExpanded((v) => !v)}
-          onClose={() => {
-            setInspectedNodeId(null);
-            setSplitDrafts(null);
-          }}
-          onFreshChat={() => void handleSmartHandoff(inspectedNode)}
-          onForkFromTurn={handleForkFromTurn}
-          onStopTurn={onStopTurn}
-          onApplyGraphActions={applyGraphChatActions}
-          onOpenArtifact={(target) => setArtifactViewer(target)}
-          onJumpToNode={(target) => {
-            setSelectedIds([target.id]);
-            setInspectedNodeId(target.id);
-          }}
-          getHoverProps={readOnRest}
-          onOpenFileInMap={
-            activeRepo.repoId !== '_inbox'
-              ? (fp) => {
-                  setInspectedNodeId(null);
-                  setSplitDrafts(null);
-                  setPickedFilePath(fp);
-                  switchMapView('files');
-                }
-              : undefined
-          }
-          onOpenFilesMap={
-            activeRepo.repoId !== '_inbox' && activeRepo.repoId !== 'Github'
-              ? () => {
-                  setInspectedNodeId(null);
-                  setSplitDrafts(null);
-                  setPickedFilePath(null);
-                  switchMapView('files');
-                }
-              : undefined
-          }
-          onAttachToReply={handleAttachPathToReply}
-          onRevealFile={(fp) => void revealFile(fp)}
-          onResolveConflict={(sf) => handleResolveSharedFile(sf)}
-        />
+        <Suspense fallback={null}>
+          <DeepChatSheet
+            node={inspectedNode}
+            repoId={activeRepo.repoId}
+            repoLabel={activeRepoName}
+            cachedLog={loadedLogs[inspectedNode.id]}
+            keptTurns={keptTurns[inspectedNode.id]}
+            turnNote={turnNotes[inspectedNode.id]}
+            sidebarCollapsed={sidebarCollapsed}
+            chatIsNarrow={chatIsNarrow}
+            viewportWidth={fullViewportWidth}
+            stage={deepChatStage}
+            railWidthPx={DEEP_CHAT_CARD_W}
+            dockHeight={dockHeight}
+            chatExpanded={chatExpanded}
+            assistBusy={assistBusy === 'handoff'}
+            visibleNodes={visibleNodesMap}
+            shelvedIds={shelvedIds}
+            parents={adjacentNodes.parents}
+            childrenNodes={adjacentNodes.children}
+            siblings={inspectedSiblings}
+            checkpointSlot={renderCheckpoint(inspectedNode)}
+            onOpenMoreMenu={openChatMoreMenu}
+            onToggleExpanded={() => setChatExpanded((v) => !v)}
+            onClose={() => {
+              setInspectedNodeId(null);
+              setSplitDrafts(null);
+            }}
+            onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+            onForkFromTurn={handleForkFromTurn}
+            onStopTurn={onStopTurn}
+            onApplyGraphActions={applyGraphChatActions}
+            onOpenArtifact={(target) => setArtifactViewer(target)}
+            onJumpToNode={(target) => {
+              setSelectedIds([target.id]);
+              setInspectedNodeId(target.id);
+            }}
+            getHoverProps={readOnRest}
+            onOpenFileInMap={
+              activeRepo.repoId !== '_inbox'
+                ? (fp) => {
+                    setInspectedNodeId(null);
+                    setSplitDrafts(null);
+                    setPickedFilePath(fp);
+                    switchMapView('files');
+                  }
+                : undefined
+            }
+            onOpenFilesMap={
+              activeRepo.repoId !== '_inbox' && activeRepo.repoId !== 'Github'
+                ? () => {
+                    setInspectedNodeId(null);
+                    setSplitDrafts(null);
+                    setPickedFilePath(null);
+                    switchMapView('files');
+                  }
+                : undefined
+            }
+            onAttachToReply={handleAttachPathToReply}
+            onRevealFile={(fp) => void revealFile(fp)}
+            onResolveConflict={(sf) => handleResolveSharedFile(sf)}
+          />
+        </Suspense>
       )}
 
       {/* Collision Resolver Panel */}
       {resolvedCollisionPair && (
-        <CollisionResolverPanel
-          pair={resolvedCollisionPair}
-          diffA={loadedLogs[resolvedCollisionPair.nodeA.id]?.latestDiff}
-          diffB={loadedLogs[resolvedCollisionPair.nodeB.id]?.latestDiff}
-          onMergeBranches={(pair) => handleOpenBranchMerge(pair.nodeA.id, pair.nodeB.id)}
-          onQueueBehind={(first, queued, filePath) => {
-            commitOverlay(
-              (prev) => queueNodeBehindInOverlay(prev, activeRepo.nodes, first, queued, filePath),
-              `Queued "${queued.title}" behind "${first.title}".`,
-              true
-            );
-            setActiveCollision(null);
-          }}
-          onOpenNodeChat={(nodeId) => {
-            setActiveCollision(null);
-            setInspectedNodeId(nodeId);
-          }}
-          onClose={() => setActiveCollision(null)}
-        />
+        <Suspense fallback={null}>
+          <CollisionResolverPanel
+            pair={resolvedCollisionPair}
+            diffA={loadedLogs[resolvedCollisionPair.nodeA.id]?.latestDiff}
+            diffB={loadedLogs[resolvedCollisionPair.nodeB.id]?.latestDiff}
+            onMergeBranches={(pair) => handleOpenBranchMerge(pair.nodeA.id, pair.nodeB.id)}
+            onQueueBehind={(first, queued, filePath) => {
+              commitOverlay(
+                (prev) => queueNodeBehindInOverlay(prev, activeRepo.nodes, first, queued, filePath),
+                `Queued "${queued.title}" behind "${first.title}".`,
+                true
+              );
+              setActiveCollision(null);
+            }}
+            onOpenNodeChat={(nodeId) => {
+              setActiveCollision(null);
+              setInspectedNodeId(nodeId);
+            }}
+            onClose={() => setActiveCollision(null)}
+          />
+        </Suspense>
       )}
 
       {/* Branch Merge Panel */}
       {resolvedPendingMerge && (
-        <BranchMergePanel
-          nodeA={resolvedPendingMerge.nodeA}
-          nodeB={resolvedPendingMerge.nodeB}
-          diffA={loadedLogs[resolvedPendingMerge.nodeA.id]?.latestDiff}
-          diffB={loadedLogs[resolvedPendingMerge.nodeB.id]?.latestDiff}
-          onConfirmMerge={handleConfirmBranchMerge}
-          onSwapParents={() => setPendingMergePair((prev) => (prev ? [prev[1], prev[0]] : null))}
-          onOpenNodeChat={(nodeId) => {
-            setPendingMergePair(null);
-            setInspectedNodeId(nodeId);
-          }}
-          onCancel={() => setPendingMergePair(null)}
-        />
+        <Suspense fallback={null}>
+          <BranchMergePanel
+            nodeA={resolvedPendingMerge.nodeA}
+            nodeB={resolvedPendingMerge.nodeB}
+            diffA={loadedLogs[resolvedPendingMerge.nodeA.id]?.latestDiff}
+            diffB={loadedLogs[resolvedPendingMerge.nodeB.id]?.latestDiff}
+            onConfirmMerge={handleConfirmBranchMerge}
+            onSwapParents={() => setPendingMergePair((prev) => (prev ? [prev[1], prev[0]] : null))}
+            onOpenNodeChat={(nodeId) => {
+              setPendingMergePair(null);
+              setInspectedNodeId(nodeId);
+            }}
+            onCancel={() => setPendingMergePair(null)}
+          />
+        </Suspense>
       )}
 
       {/* Past Chat Viewer */}
       {inspectedShelvedItem && (
-        <PastChatView
-          title={inspectedShelvedItem.title || inspectedShelvedItem.entryId}
-          about={`${inspectedShelvedItem.source} · ${inspectedShelvedItem.repoId}`}
-          messages={loadedArchiveText[inspectedShelvedItem.key]?.messages ?? []}
-          text={inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]?.content || ''}
-          empty={loadedArchiveText[inspectedShelvedItem.key]?.loading ? 'Loading chat…' : 'No transcript stored.'}
-          agent={inspectedShelvedItem.source}
-          files={inspectedShelvedItem.node?.files.map((f) => f.path) ?? []}
-          onClose={() => setInspectedShelvedKey(null)}
-          actions={
-            <>
-              <button
-                type="button"
-                data-testid="past-chat-restore"
-                onClick={() => handleRestoreShelvedKey(inspectedShelvedItem.key)}
-                className="text-[var(--accent)] hover:underline cursor-pointer"
-              >
-                Restore
-              </button>
-              <button
-                type="button"
-                data-testid="past-chat-bin"
-                onClick={() => {
-                  mutateArchive({ action: 'bin', key: inspectedShelvedItem.key });
-                  setInspectedShelvedKey(null);
-                  showToast(`Binned "${inspectedShelvedItem.title}".`);
-                }}
-                className="hover:text-[var(--danger)] cursor-pointer"
-              >
-                Bin
-              </button>
-            </>
-          }
-        />
+        <Suspense fallback={null}>
+          <PastChatView
+            title={inspectedShelvedItem.title || inspectedShelvedItem.entryId}
+            about={`${inspectedShelvedItem.source} · ${inspectedShelvedItem.repoId}`}
+            messages={loadedArchiveText[inspectedShelvedItem.key]?.messages ?? []}
+            text={inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]?.content || ''}
+            empty={loadedArchiveText[inspectedShelvedItem.key]?.loading ? 'Loading chat…' : 'No transcript stored.'}
+            agent={inspectedShelvedItem.source}
+            files={inspectedShelvedItem.node?.files.map((f) => f.path) ?? []}
+            onClose={() => setInspectedShelvedKey(null)}
+            actions={
+              <>
+                <button
+                  type="button"
+                  data-testid="past-chat-restore"
+                  onClick={() => handleRestoreShelvedKey(inspectedShelvedItem.key)}
+                  className="text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Restore
+                </button>
+                <button
+                  type="button"
+                  data-testid="past-chat-bin"
+                  onClick={() => {
+                    mutateArchive({ action: 'bin', key: inspectedShelvedItem.key });
+                    setInspectedShelvedKey(null);
+                    showToast(`Binned "${inspectedShelvedItem.title}".`);
+                  }}
+                  className="hover:text-[var(--danger)] cursor-pointer"
+                >
+                  Bin
+                </button>
+              </>
+            }
+          />
+        </Suspense>
       )}
 
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
 
-      <WorkGraphQuickSwitcher
-        open={quickSwitcherOpen}
-        entries={quickJumpEntries}
-        activeRepoId={activeRepo.repoId}
-        onSelect={handleSelectQuickJump}
-        onClose={() => setQuickSwitcherOpen(false)}
-      />
+      {quickSwitcherOpen && (
+        <Suspense fallback={null}>
+          <WorkGraphQuickSwitcher
+            open={quickSwitcherOpen}
+            entries={quickJumpEntries}
+            activeRepoId={activeRepo.repoId}
+            onSelect={handleSelectQuickJump}
+            onClose={() => setQuickSwitcherOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        </Suspense>
+      )}
 
       {/* Field Notes Wiki Reader Drawer */}
       {readTarget && readTarget.repoId === activeRepo.repoId && !inspectedNode && (
         <ErrorBoundary compact scopeLabel="Reader" onReset={stopReading}>
-          <FieldNoteDrawer
-            target={readTarget}
-            repoLabel={activeRepoName}
-            chats={mapChats}
-            version={activeVersionSig}
-            liveAvailable={effectiveLive}
-            onBack={reading.index > 0 ? () => setReading(wikiGoBack) : undefined}
-            onForward={reading.index < reading.stack.length - 1 ? () => setReading(wikiGoForward) : undefined}
-            onNavigate={(t) => setReading((prev) => pushWikiTarget(prev, t))}
-            onClose={stopReading}
-            onOpenChat={(chatId, pastKey) => {
-              stopReading();
-              handleOpenChatFromMap(chatId, pastKey);
-            }}
-            onPreviewFile={(filePath) => setArtifactViewer({ filePath, project: readTarget.repoId })}
-          />
+          <Suspense fallback={null}>
+            <FieldNoteDrawer
+              target={readTarget}
+              repoLabel={activeRepoName}
+              chats={mapChats}
+              version={activeVersionSig}
+              liveAvailable={effectiveLive}
+              onBack={reading.index > 0 ? () => setReading(wikiGoBack) : undefined}
+              onForward={reading.index < reading.stack.length - 1 ? () => setReading(wikiGoForward) : undefined}
+              onNavigate={(t) => setReading((prev) => pushWikiTarget(prev, t))}
+              onClose={stopReading}
+              onOpenChat={(chatId, pastKey) => {
+                stopReading();
+                handleOpenChatFromMap(chatId, pastKey);
+              }}
+              onPreviewFile={(filePath) => setArtifactViewer({ filePath, project: readTarget.repoId })}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
 
       {/* Artifact Viewer */}
       {artifactViewer && (
         <ErrorBoundary compact scopeLabel="Artifact Viewer" onReset={() => setArtifactViewer(null)}>
-          <ArtifactViewer
-            request={artifactViewer}
-            liveAvailable={effectiveLive}
-            onClose={() => setArtifactViewer(null)}
-            onAttachToReply={handleAttachPathToReply}
-          />
+          <Suspense fallback={null}>
+            <ArtifactViewer
+              request={artifactViewer}
+              liveAvailable={effectiveLive}
+              onClose={() => setArtifactViewer(null)}
+              onAttachToReply={handleAttachPathToReply}
+            />
+          </Suspense>
         </ErrorBoundary>
       )}
 
-      {/* Unified CLI Controls & Harness Loops Drawer */}
-      <CliControlDrawer
-        open={cliDrawerOpen}
-        initialTab={cliDrawerTab}
-        activeMode={selectedMode}
-        activeEffort={selectedEffort}
-        activeLane={selectedAgent}
-        activeModel={selectedModel}
-        focusedNodeTitle={inspectedNode?.title ?? (selectedNodes.length === 1 ? selectedNodes[0].title : null)}
-        loopCounts={loopCounts}
-        harnessSummary={harnessSummary}
-        logs={cliLogs}
-        onClose={() => setCliDrawerOpen(false)}
-        onChangeMode={(m) => {
-          setSelectedMode(m);
-          showToast(m === 'build' ? 'Mode set to /build.' : `/${m} for the next message.`);
-        }}
-        onChangeEffort={(ef) => {
-          setSelectedEffort(ef);
-          showToast(`Effort set to ${ef}.`);
-        }}
-        onChangeLane={(lane) => {
-          setSelectedAgent(lane);
-          setSelectedModel('');
-          showToast(`Agent set to ${lane}.`);
-        }}
-        onChangeModel={(model) => {
-          setSelectedModel(model);
-          showToast(model ? `Pinned model ${model}.` : 'Model reset to auto.');
-        }}
-        onRunSlashCommand={handleRunSlashCommand}
-        onLaunchRace={handleLaunchRace}
-        onUntangle={handleUntangleGraph}
-      />
+      {/* Unified CLI Controls & Harness Loops Drawer (truly lazy-loaded on open) */}
+      {cliDrawerOpen && (
+        <Suspense fallback={null}>
+          <CliControlDrawer
+            open={cliDrawerOpen}
+            initialTab={cliDrawerTab}
+            activeMode={selectedMode}
+            activeEffort={selectedEffort}
+            activeLane={selectedAgent}
+            activeModel={selectedModel}
+            focusedNodeTitle={inspectedNode?.title ?? (selectedNodes.length === 1 ? selectedNodes[0].title : null)}
+            loopCounts={loopCounts}
+            harnessSummary={harnessSummary}
+            logs={cliLogs}
+            onClose={() => setCliDrawerOpen(false)}
+            onChangeMode={(m) => {
+              setSelectedMode(m);
+              showToast(m === 'build' ? 'Mode set to /build.' : `/${m} for the next message.`);
+            }}
+            onChangeEffort={(ef) => {
+              setSelectedEffort(ef);
+              showToast(`Effort set to ${ef}.`);
+            }}
+            onChangeLane={(lane) => {
+              setSelectedAgent(lane);
+              setSelectedModel('');
+              showToast(`Agent set to ${lane}.`);
+            }}
+            onChangeModel={(model) => {
+              setSelectedModel(model);
+              showToast(model ? `Pinned model ${model}.` : 'Model reset to auto.');
+            }}
+            onRunSlashCommand={handleRunSlashCommand}
+            onLaunchRace={handleLaunchRace}
+            onUntangle={handleUntangleGraph}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

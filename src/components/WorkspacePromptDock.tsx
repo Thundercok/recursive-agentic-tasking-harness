@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,6 +32,27 @@ import {
 import { ModelPicker, type PickedSetup } from './ModelPicker';
 import { SetupLine } from './SetupLine';
 import { SlashCommandMenu } from './SlashCommandMenu';
+
+const DRAFT_STORAGE_PREFIX = 'rat_dock_draft:';
+const DRAFT_SAVE_DEBOUNCE_MS = 250;
+
+function readStoredDraft(key: string): string {
+  try {
+    return window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${key}`) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredDraft(key: string, value: string): void {
+  try {
+    const fullKey = `${DRAFT_STORAGE_PREFIX}${key}`;
+    if (value) window.localStorage.setItem(fullKey, value);
+    else window.localStorage.removeItem(fullKey);
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
 
 export interface DockAttachmentItem {
   path: string;
@@ -67,6 +89,8 @@ export interface WorkspacePromptDockProps {
   onConsumeUndelivered?: () => void;
 
   /** Layout positioning */
+  sidebarCollapsed: boolean;
+  wideReading?: boolean;
   dockRef?: React.RefObject<HTMLDivElement | null>;
   positionedStyle?: CSSProperties;
   isReplyingInDeepChat: boolean;
@@ -156,6 +180,8 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       externalDraft,
       undelivered,
       onConsumeUndelivered,
+      sidebarCollapsed,
+      wideReading = false,
       dockRef,
       positionedStyle,
       isReplyingInDeepChat,
@@ -221,36 +247,111 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
     },
     ref
   ) {
-    // Isolated local draft state: typing only re-renders WorkspacePromptDock, never the parent workspace.
+    // Isolated local draft state backed by localStorage (debounced 250ms).
     const draftsByKeyRef = useRef<Map<string, string>>(new Map());
     const lastDraftKeyRef = useRef<string>(draftKey);
+    const persistTimerRef = useRef<number | null>(null);
     const lastExternalTokenRef = useRef<number>(-1);
     const lastUndeliveredTokenRef = useRef<number>(-1);
-    const [localDraft, setLocalDraftState] = useState<string>(() => draftsByKeyRef.current.get(draftKey) ?? '');
+    const lastAutoFocusChatIdRef = useRef<string | null>(null);
+
+    const [localDraft, setLocalDraftState] = useState<string>(() => {
+      const fromMem = draftsByKeyRef.current.get(draftKey);
+      if (fromMem !== undefined) return fromMem;
+      const fromDisk = readStoredDraft(draftKey);
+      if (fromDisk) draftsByKeyRef.current.set(draftKey, fromDisk);
+      return fromDisk;
+    });
     const [slashIndex, setSlashIndex] = useState(0);
     const [mentionIndex, setMentionIndex] = useState(0);
+    const [dismissedMenuForDraft, setDismissedMenuForDraft] = useState<string | null>(null);
+
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+    const schedulePersistDraft = useCallback((key: string, value: string) => {
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
+      if (!value) {
+        writeStoredDraft(key, '');
+        return;
+      }
+      persistTimerRef.current = window.setTimeout(() => {
+        persistTimerRef.current = null;
+        writeStoredDraft(key, value);
+      }, DRAFT_SAVE_DEBOUNCE_MS);
+    }, []);
+
+    useEffect(() => {
+      return () => {
+        if (persistTimerRef.current !== null) {
+          window.clearTimeout(persistTimerRef.current);
+        }
+      };
+    }, []);
+
     const setDraft = useCallback(
       (next: string) => {
-        draftsByKeyRef.current.set(lastDraftKeyRef.current, next);
+        const key = lastDraftKeyRef.current;
+        draftsByKeyRef.current.set(key, next);
         setLocalDraftState(next);
+        schedulePersistDraft(key, next);
         onDraftChanged?.(next.trim().length === 0);
       },
-      [onDraftChanged]
+      [onDraftChanged, schedulePersistDraft]
     );
 
     // Sync local draft when switching active chat/repo draftKey.
     useEffect(() => {
       if (lastDraftKeyRef.current === draftKey) return;
+      // Flush current draft immediately before switching key so nothing is lost.
+      const prevKey = lastDraftKeyRef.current;
+      const prevVal = draftsByKeyRef.current.get(prevKey) ?? '';
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
+      writeStoredDraft(prevKey, prevVal);
+
       lastDraftKeyRef.current = draftKey;
-      const saved = draftsByKeyRef.current.get(draftKey) ?? '';
+      const savedMem = draftsByKeyRef.current.get(draftKey);
+      const saved = savedMem !== undefined ? savedMem : readStoredDraft(draftKey);
+      if (savedMem === undefined && saved) draftsByKeyRef.current.set(draftKey, saved);
       setLocalDraftState(saved);
       setSlashIndex(0);
       setMentionIndex(0);
+      setDismissedMenuForDraft(null);
       onDraftChanged?.(saved.trim().length === 0);
     }, [draftKey, onDraftChanged]);
+
+    // Auto-expand textarea smoothly across all browsers (including Safari) & modes.
+    useLayoutEffect(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.style.height = 'auto';
+      const cap = inspectedNode ? 132 : 180;
+      el.style.height = `${Math.min(el.scrollHeight, cap)}px`;
+    }, [inspectedNode, localDraft]);
+
+    // Smart auto-focus when opening a chat on desktop (never steals focus on touch devices).
+    useEffect(() => {
+      const nextId = inspectedNode?.id ?? null;
+      if (!nextId) {
+        lastAutoFocusChatIdRef.current = null;
+        return;
+      }
+      if (lastAutoFocusChatIdRef.current === nextId) return;
+      lastAutoFocusChatIdRef.current = nextId;
+      const isTouch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+      const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
+      if (isTouch || !isDesktop) return;
+      const raf = window.requestAnimationFrame(() => {
+        textareaRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }, [inspectedNode?.id]);
 
     // Apply external draft updates (templates, attach path, slash prefill).
     useEffect(() => {
@@ -268,6 +369,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       if (!undelivered || undelivered.token === lastUndeliveredTokenRef.current) return;
       lastUndeliveredTokenRef.current = undelivered.token;
       draftsByKeyRef.current.set(undelivered.key, undelivered.text);
+      writeStoredDraft(undelivered.key, undelivered.text);
       if (lastDraftKeyRef.current === undelivered.key) {
         setLocalDraftState(undelivered.text);
         onDraftChanged?.(undelivered.text.trim().length === 0);
@@ -312,6 +414,10 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         .slice(0, 8);
     }, [activeMention, mentionCandidatesPool]);
 
+    const menuDismissed = dismissedMenuForDraft === localDraft;
+    const slashMenuVisible = localDraft.startsWith('/') && slashSuggestions.length > 0 && !menuDismissed;
+    const mentionMenuVisible = Boolean(activeMention) && mentionCandidates.length > 0 && !menuDismissed;
+
     const handleSelectMention = useCallback(
       (candidate: MentionCandidate) => {
         if (!activeMention) return;
@@ -319,6 +425,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         const inserted = `@${candidate.value} `;
         setDraft(`${prefix}${inserted}`);
         setMentionIndex(0);
+        setDismissedMenuForDraft(null);
         textareaRef.current?.focus();
       },
       [activeMention, localDraft, setDraft]
@@ -350,16 +457,32 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
 
     const handleKeyDown = useCallback(
       (e: KeyboardEvent<HTMLTextAreaElement>) => {
-        if (onExtraKeyDown && onExtraKeyDown(e, localDraft, setDraft)) return;
-
-        if (confirmingPush && e.key === 'Escape') {
-          e.preventDefault();
-          onCancelConfirmingPush?.();
-          return;
+        // Layered Escape: dismiss top-most popup without closing DeepChatSheet underneath.
+        if (e.key === 'Escape') {
+          if (modelPickerOpen) {
+            e.preventDefault();
+            e.stopPropagation();
+            onCloseModelPicker();
+            return;
+          }
+          if (slashMenuVisible || mentionMenuVisible) {
+            e.preventDefault();
+            e.stopPropagation();
+            setDismissedMenuForDraft(localDraft);
+            return;
+          }
+          if (confirmingPush) {
+            e.preventDefault();
+            e.stopPropagation();
+            onCancelConfirmingPush?.();
+            return;
+          }
         }
 
+        if (onExtraKeyDown && onExtraKeyDown(e, localDraft, setDraft)) return;
+
         // @mention navigation
-        if (activeMention && mentionCandidates.length > 0) {
+        if (mentionMenuVisible) {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             setMentionIndex((i) => (i + 1) % mentionCandidates.length);
@@ -379,7 +502,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         }
 
         // Slash command navigation
-        if (localDraft.startsWith('/') && slashSuggestions.length > 0) {
+        if (slashMenuVisible) {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             setSlashIndex((i) => (i + 1) % slashSuggestions.length);
@@ -393,7 +516,10 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
           if (e.key === 'Tab') {
             e.preventDefault();
             const cmd = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
-            if (cmd) setDraft(`/${cmd.name} `);
+            if (cmd) {
+              setDraft(`/${cmd.name} `);
+              setDismissedMenuForDraft(null);
+            }
             return;
           }
         }
@@ -422,14 +548,16 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         }
       },
       [
-        activeMention,
         confirmingPush,
         handleSelectMention,
         isReplyingInDeepChat,
         localDraft,
         mentionCandidates,
         mentionIndex,
+        mentionMenuVisible,
+        modelPickerOpen,
         onCancelConfirmingPush,
+        onCloseModelPicker,
         onExtraKeyDown,
         onPinNote,
         onRunSlashCommand,
@@ -437,6 +565,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         setDraft,
         singleSelectedNeedsYou,
         slashIndex,
+        slashMenuVisible,
         slashSuggestions,
         triggerSubmit,
       ]
@@ -470,26 +599,30 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 ? 'Next step, paste notes, or type / for CLI commands…'
                 : 'Describe a task, paste notes, or type / for RAT CLI…';
 
+    const desktopLeftOffsetClass = sidebarCollapsed ? 'md:left-0' : 'md:left-[220px]';
+    const dockMaxWidthClass = wideReading && inspectedNode ? 'max-w-[920px]' : 'max-w-[680px]';
+
     return (
       <div
         onPointerDown={(e) => e.stopPropagation()}
         style={positionedStyle}
         className={`pointer-events-none fixed bottom-4 z-40 flex justify-center ${
-          isReplyingInDeepChat && positionedStyle ? 'px-0' : 'inset-x-0 px-3 sm:px-5 md:left-[220px]'
+          isReplyingInDeepChat && positionedStyle ? 'px-0' : `inset-x-0 px-3 sm:px-5 ${desktopLeftOffsetClass}`
         }`}
       >
         <div
           ref={dockRef}
           data-testid="floating-prompt-dock"
-          className="pointer-events-auto w-full max-w-[680px]"
+          className={`pointer-events-auto w-full ${dockMaxWidthClass} transition-[max-width] duration-200`}
         >
-          {localDraft.startsWith('/') && slashSuggestions.length > 0 && (
+          {slashMenuVisible && (
             <SlashCommandMenu
               commands={slashSuggestions}
               activeIndex={Math.min(slashIndex, slashSuggestions.length - 1)}
               onHover={setSlashIndex}
               onSelect={(cmd) => {
                 const needsArg = cmd.usage.includes('<') || cmd.usage.includes('[');
+                setDismissedMenuForDraft(null);
                 if (needsArg) {
                   setDraft(`/${cmd.name} `);
                   textareaRef.current?.focus();
@@ -708,7 +841,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
 
             {/* Single Prompt Textarea + @Mention Autocomplete + Attach + Send */}
             <div className="relative flex items-end gap-2">
-              {activeMention && mentionCandidates.length > 0 ? (
+              {mentionMenuVisible && activeMention ? (
                 <ComposerMentionPopover
                   query={activeMention.query}
                   candidates={mentionCandidates}
@@ -747,7 +880,10 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 aria-label={textareaAriaLabel}
                 data-testid="dock-prompt-input"
                 value={localDraft}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => {
+                  setDismissedMenuForDraft(null);
+                  setDraft(e.target.value);
+                }}
                 onKeyDown={handleKeyDown}
                 onPaste={(e) => {
                   const files: File[] = [];
@@ -775,9 +911,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                   }
                 }}
                 placeholder={placeholder}
-                className={`${
-                  inspectedNode ? 'max-h-28' : 'max-h-44 [field-sizing:content]'
-                } min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none`}
+                className="rat-thin-scroll min-h-[38px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1.5 text-[14px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
               />
 
               {pastedLineCount >= 3 && (

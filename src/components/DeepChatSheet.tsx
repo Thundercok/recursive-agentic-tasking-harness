@@ -1,5 +1,15 @@
-import { memo, useMemo, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { FileText } from 'lucide-react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { Check, Copy, FileText } from 'lucide-react';
 import { chatMessages, ownWords } from '../engine/chatLog';
 import {
   openGraphActions,
@@ -39,6 +49,7 @@ export interface DeepChatSheetProps {
   cachedLog?: ChatLog;
   keptTurns?: readonly RawLogEntry[];
   turnNote?: string;
+  sidebarCollapsed: boolean;
   chatIsNarrow: boolean;
   viewportWidth: number;
   stage: DeepChatStageLayout;
@@ -104,6 +115,49 @@ function splitLeadingAttachments(rawWords: string): {
   return { attachedFiles, words: textLines.join('\n').trim() };
 }
 
+function getStatusPill(status: WorkNode['status']): { label: string; className: string; dotClass?: string } {
+  switch (status) {
+    case 'running':
+      return {
+        label: 'Running',
+        className: 'border-[var(--accent)]/45 bg-[var(--accent)]/12 text-[var(--accent)]',
+        dotClass: 'bg-[var(--accent)] animate-pulse',
+      };
+    case 'needs_you':
+      return {
+        label: 'Needs you',
+        className: 'border-[var(--warning)]/50 bg-[var(--warning)]/14 text-[var(--warning)]',
+        dotClass: 'bg-[var(--warning)]',
+      };
+    case 'red':
+      return {
+        label: 'Failed',
+        className: 'border-[var(--danger)]/50 bg-[var(--danger)]/14 text-[var(--danger)]',
+        dotClass: 'bg-[var(--danger)]',
+      };
+    case 'proven':
+      return {
+        label: 'Proven',
+        className: 'border-[var(--ok)]/45 bg-[var(--ok)]/12 text-[var(--ok)]',
+      };
+    case 'done':
+      return {
+        label: 'Done',
+        className: 'border-[var(--ok)]/45 bg-[var(--ok)]/12 text-[var(--ok)]',
+      };
+    case 'pinned':
+      return {
+        label: 'Pinned',
+        className: 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--ink-secondary)]',
+      };
+    default:
+      return {
+        label: 'Queued',
+        className: 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--muted)]',
+      };
+  }
+}
+
 export const DeepChatSheet = memo(function DeepChatSheet({
   node,
   repoId,
@@ -111,6 +165,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
   cachedLog,
   keptTurns,
   turnNote,
+  sidebarCollapsed,
   chatIsNarrow,
   viewportWidth,
   stage,
@@ -152,6 +207,80 @@ export const DeepChatSheet = memo(function DeepChatSheet({
     [messages]
   );
 
+  const internalScrollRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const lastNodeIdRef = useRef<string | null>(null);
+  const [showJumpLatest, setShowJumpLatest] = useState(false);
+
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const setMergedScrollRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      internalScrollRef.current = el;
+      if (chatScrollRef) {
+        (chatScrollRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+      }
+    },
+    [chatScrollRef]
+  );
+
+  const handleCopyTurn = useCallback((turnId: string, text: string) => {
+    if (!text) return;
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedTurnId(turnId);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedTurnId(null), 1500);
+    });
+  }, []);
+
+  const handleTranscriptScroll = useCallback(() => {
+    const el = internalScrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distance < 120;
+    isNearBottomRef.current = near;
+    setShowJumpLatest((prev) => (prev === !near ? prev : !near));
+  }, []);
+
+  const scrollToLatest = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const el = internalScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    isNearBottomRef.current = true;
+    setShowJumpLatest(false);
+  }, []);
+
+  const lastMessageSig = useMemo(() => {
+    const last = messages[messages.length - 1];
+    return `${messages.length}:${last?.id ?? ''}:${last?.content.length ?? 0}:${node.status}`;
+  }, [messages, node.status]);
+
+  // Smart auto-scroll: snap to bottom on chat change; follow stream only when already near bottom.
+  useEffect(() => {
+    const el = internalScrollRef.current;
+    if (!el) return;
+    if (lastNodeIdRef.current !== node.id) {
+      lastNodeIdRef.current = node.id;
+      isNearBottomRef.current = true;
+      setShowJumpLatest(false);
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (isNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowJumpLatest(false);
+    } else {
+      setShowJumpLatest(true);
+    }
+  }, [lastMessageSig, node.id]);
+
   const handleForkLatest = () => {
     const lastTurn: RawLogEntry =
       messages[messages.length - 1] ?? {
@@ -176,6 +305,53 @@ export const DeepChatSheet = memo(function DeepChatSheet({
     });
   };
 
+  // Layout geometry honoring sidebarCollapsed (0px vs 220px) and true Wide Reading Mode (chatExpanded)
+  const leftRailOffset = sidebarCollapsed ? 0 : 220;
+  const showRightRail = viewportWidth >= 768 && (!chatExpanded || viewportWidth >= 1500);
+  const readingMaxWidthClass = chatExpanded ? 'max-w-[920px]' : 'max-w-[680px]';
+  const statusPill = getStatusPill(node.status);
+
+  const mainPaneStyle = useMemo(() => {
+    const isDesktop = viewportWidth >= 768;
+    if (!isDesktop) {
+      return { background: 'var(--bg)' };
+    }
+    if (chatExpanded) {
+      const reservedRight = showRightRail ? railWidthPx + stage.rightInset * 2 : 0;
+      const avail = Math.max(420, viewportWidth - leftRailOffset - reservedRight);
+      const panelWidth = showRightRail ? Math.min(avail, 976) : avail;
+      const panelLeft = leftRailOffset + Math.max(0, Math.round((avail - panelWidth) / 2));
+      return {
+        left: `${panelLeft}px`,
+        width: `${panelWidth}px`,
+        background: 'var(--bg)',
+      };
+    }
+    if (chatIsNarrow) {
+      return {
+        left: `${leftRailOffset}px`,
+        width: `calc(100vw - ${leftRailOffset}px)`,
+        background: 'var(--bg)',
+      };
+    }
+    return {
+      left: `${leftRailOffset + stage.chatLeft - 28}px`,
+      width: `${stage.chatWidth + 56}px`,
+      background:
+        'linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--bg) 78%, transparent) 10%, color-mix(in srgb, var(--bg) 96%, transparent) 18%, color-mix(in srgb, var(--bg) 96%, transparent) 82%, color-mix(in srgb, var(--bg) 78%, transparent) 90%, transparent 100%)',
+    };
+  }, [
+    chatExpanded,
+    chatIsNarrow,
+    leftRailOffset,
+    railWidthPx,
+    showRightRail,
+    stage.chatLeft,
+    stage.chatWidth,
+    stage.rightInset,
+    viewportWidth,
+  ]);
+
   return (
     <aside
       key={node.id}
@@ -186,27 +362,38 @@ export const DeepChatSheet = memo(function DeepChatSheet({
     >
       <div
         className="pointer-events-auto relative flex h-full min-h-0 w-full flex-col overflow-hidden transition-[left,width] duration-200 md:fixed md:inset-y-0"
-        style={{
-          ...(chatIsNarrow
-            ? viewportWidth >= 768
-              ? { left: '220px', width: 'calc(100vw - 220px)' }
-              : {}
-            : {
-                left: `${220 + stage.chatLeft - 28}px`,
-                width: `${stage.chatWidth + 56}px`,
-              }),
-          background: chatIsNarrow
-            ? 'var(--bg)'
-            : 'linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--bg) 78%, transparent) 10%, color-mix(in srgb, var(--bg) 96%, transparent) 18%, color-mix(in srgb, var(--bg) 96%, transparent) 82%, color-mix(in srgb, var(--bg) 78%, transparent) 90%, transparent 100%)',
-        }}
+        style={mainPaneStyle}
       >
-        {/* Header */}
-        <div className="mx-auto flex w-full max-w-[680px] shrink-0 items-center justify-between px-6 pt-3 pb-2">
+        {/* Header with Back-to-Map breadcrumb & Status Pill */}
+        <div
+          className={`mx-auto flex w-full ${readingMaxWidthClass} shrink-0 flex-col gap-1 px-6 pt-3 pb-2 transition-[max-width] duration-200`}
+        >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-testid="chat-back-to-map-btn"
+              title="Back to map (Esc)"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              <span aria-hidden="true">←</span>
+              <span className="max-w-[180px] truncate">{repoLabel}</span>
+            </button>
+            <span
+              data-testid="chat-status-pill"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-medium uppercase tracking-[0.06em] ${statusPill.className}`}
+            >
+              {statusPill.dotClass && (
+                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${statusPill.dotClass}`} />
+              )}
+              {statusPill.label}
+            </span>
+          </div>
           <div className="flex w-full items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
               <h2
                 title={node.title}
-                className="mt-1 truncate text-[14px] font-medium leading-snug text-[var(--ink)]"
+                className="truncate text-[14px] font-medium leading-snug text-[var(--ink)]"
               >
                 {node.title}
               </h2>
@@ -224,10 +411,15 @@ export const DeepChatSheet = memo(function DeepChatSheet({
             )}
             <button
               type="button"
-              aria-label={chatExpanded ? 'Shrink chat height' : 'Expand chat height'}
-              title={chatExpanded ? 'Shrink (44vh)' : 'Expand for long logs (78vh)'}
+              aria-label={chatExpanded ? 'Exit wide reading mode' : 'Expand reading width'}
+              data-testid="inspector-expand-btn"
+              title={chatExpanded ? 'Standard width (680px)' : 'Wide reading mode (920px)'}
               onClick={onToggleExpanded}
-              className="shrink-0 rounded-[5px] px-2 py-0.5 text-[12.5px] text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+              className={`shrink-0 rounded-[5px] px-2 py-0.5 text-[12.5px] cursor-pointer transition-colors ${
+                chatExpanded
+                  ? 'bg-[var(--bg-hover)] text-[var(--ink)]'
+                  : 'text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
+              }`}
             >
               {chatExpanded ? '⤡' : '⤢'}
             </button>
@@ -256,15 +448,16 @@ export const DeepChatSheet = memo(function DeepChatSheet({
           </details>
         )}
 
-        {/* Scrollable chat body — no maskImage for smooth GPU compositing */}
+        {/* Scrollable chat body — thin subtle scrollbar & smart auto-scroll */}
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div
-            ref={chatScrollRef}
+            ref={setMergedScrollRef}
             data-testid="deep-chat-scroll"
-            className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 text-[14px] leading-relaxed [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            onScroll={handleTranscriptScroll}
+            className="rat-thin-scroll min-h-0 flex-1 overflow-y-auto px-6 pt-5 text-[14px] leading-relaxed"
             style={{ paddingBottom: dockHeight + 60 }}
           >
-            <div className="mx-auto w-full max-w-[680px] space-y-3.5">
+            <div className={`mx-auto w-full ${readingMaxWidthClass} space-y-3.5 transition-[max-width] duration-200`}>
               {cachedLog?.loading && messages.length === 0 ? (
                 <p className="text-[12.5px] text-[var(--muted)]">
                   Loading conversation from terminal logs…
@@ -336,7 +529,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                                     data-testid={`fork-turn-btn-${entry.id}`}
                                     onClick={() => onForkFromTurn(node, entry)}
                                     title="Fork a new child branch from this turn"
-                                    className="font-sans text-[11px] normal-case tracking-normal opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
+                                    className="font-sans text-[11px] normal-case tracking-normal opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 focus-visible:opacity-100 cursor-pointer"
                                   >
                                     ⑂ Fork
                                   </button>
@@ -381,6 +574,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                       const proposed = entry.content ? parseGraphChatActions(entry.content) : [];
                       const openActions =
                         proposed.length > 0 ? openGraphActions(proposed, visibleNodes, shelvedIds) : [];
+                      const isCopied = copiedTurnId === entry.id;
 
                       return (
                         <div
@@ -420,17 +614,45 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                                   </div>
                                 )}
                               </details>
-                              {!node.isCollapsedStack && (
-                                <button
-                                  type="button"
-                                  data-testid={`fork-turn-btn-${entry.id}`}
-                                  onClick={() => onForkFromTurn(node, entry)}
-                                  title="Fork a new child branch from this turn"
-                                  className="shrink-0 text-[11px] text-[var(--muted)] opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 cursor-pointer"
-                                >
-                                  ⑂ Fork
-                                </button>
-                              )}
+                              <div className="flex shrink-0 items-center gap-2">
+                                {cleanBody && (
+                                  <button
+                                    type="button"
+                                    data-testid={`copy-turn-btn-${entry.id}`}
+                                    aria-label={isCopied ? 'Copied response' : 'Copy response'}
+                                    title={isCopied ? 'Copied!' : 'Copy response'}
+                                    onClick={() => handleCopyTurn(entry.id, cleanBody)}
+                                    className={`inline-flex items-center gap-1 text-[11px] transition-opacity cursor-pointer ${
+                                      isCopied
+                                        ? 'text-[var(--ok)] opacity-100'
+                                        : 'text-[var(--muted)] opacity-0 hover:text-[var(--ink)] group-hover/turn:opacity-100 focus-visible:opacity-100'
+                                    }`}
+                                  >
+                                    {isCopied ? (
+                                      <>
+                                        <Check className="h-3 w-3" />
+                                        <span>Copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="h-3 w-3" />
+                                        <span>Copy</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                                {!node.isCollapsedStack && (
+                                  <button
+                                    type="button"
+                                    data-testid={`fork-turn-btn-${entry.id}`}
+                                    onClick={() => onForkFromTurn(node, entry)}
+                                    title="Fork a new child branch from this turn"
+                                    className="shrink-0 text-[11px] text-[var(--muted)] opacity-0 transition-opacity hover:text-[var(--accent)] group-hover/turn:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                                  >
+                                    ⑂ Fork
+                                  </button>
+                                )}
+                              </div>
                             </div>
 
                             {cleanBody && (
@@ -514,6 +736,31 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                     <p className="text-[12.5px] text-[var(--muted)]">No messages yet.</p>
                   )}
 
+                  {node.status === 'running' && (
+                    <div
+                      role="status"
+                      data-testid="chat-running-indicator"
+                      className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--accent)]/25 bg-[var(--accent)]/6 px-3 py-2 text-[12.5px] text-[var(--ink-secondary)]"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 rounded-full bg-[var(--accent)] animate-pulse"
+                        />
+                        <span>Working on turn…</span>
+                      </span>
+                      {onStopTurn && (
+                        <button
+                          type="button"
+                          onClick={() => onStopTurn(node.id)}
+                          className="rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--ink-secondary)] hover:border-[var(--danger)] hover:text-[var(--danger)] cursor-pointer"
+                        >
+                          Stop
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {turnNote && (
                     <p role="status" data-testid="turn-note" className="text-[12.5px] text-[var(--danger)]">
                       {messages.at(-1)?.content === turnNote ? '' : `${turnNote.replace(/[.\s]+$/, '')}. `}
@@ -536,6 +783,19 @@ export const DeepChatSheet = memo(function DeepChatSheet({
             </div>
           </div>
 
+          {/* Floating "↓ Latest" / "↓ Streaming…" pill when scrolled above bottom */}
+          {showJumpLatest && (
+            <button
+              type="button"
+              data-testid="jump-latest-btn"
+              onClick={() => scrollToLatest('smooth')}
+              style={{ bottom: dockHeight + 24 }}
+              className="pointer-events-auto absolute left-1/2 z-20 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1 text-[12px] font-medium text-[var(--ink)] shadow-[0_4px_16px_rgba(0,0,0,0.22)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+            >
+              {node.status === 'running' ? '↓ Streaming…' : '↓ Latest'}
+            </button>
+          )}
+
           {/* Static 48px bottom fade overlay replacing maskImage */}
           <div
             aria-hidden="true"
@@ -547,8 +807,8 @@ export const DeepChatSheet = memo(function DeepChatSheet({
         </div>
       </div>
 
-      {/* Single Unified Cosmic Right Pane on desktop >= 768px */}
-      {viewportWidth >= 768 && (
+      {/* Single Unified Cosmic Right Pane on desktop >= 768px (auto-hides in wide mode when viewport lacks room) */}
+      {showRightRail && (
         <CosmicChatInspectorRail
           node={node}
           repoId={repoId}
