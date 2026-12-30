@@ -211,7 +211,7 @@ export function ChatOrbitView({
   const sunPlaces = useMemo(
     () => ({
       sun: { cx: sunX, cy: sunY, r: sunR },
-      view: { left: 0, top: 0, right: layout.width, bottom: layout.height },
+      view: { left: 0, top: 0, right: layout.width + 240, bottom: layout.height }, // some ground beyond the picture: it comes in on the way to the files
       use: { left: 0, top: room.top + 26, right: layout.width - 20, bottom: layout.height - room.bottom - 66 },
       words: { left: textX - wide - 8, top: titleY - 42, right: layout.width, bottom: wordsEnd + 10 },
     }),
