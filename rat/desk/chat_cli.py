@@ -30,13 +30,15 @@ def get_rat_chat_meta(payload: dict) -> None:
     """GET /api/rat/chat/meta."""
     import json
     from rat.config import load_config
+    from rat.log import warn
     p = load_config().state_dir / "desk_meta.json"
     if not p.is_file():
         print(json.dumps({"titles": {}, "pinnedChats": [], "pinnedPlates": [], "hiddenPlates": []}))
     else:
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            warn("desk chat meta: unreadable desk meta: %s", exc)
             d = {}
         print(json.dumps({
             "titles": d.get("titles") if isinstance(d.get("titles"), dict) else {},
@@ -51,12 +53,14 @@ def post_rat_chat_meta(payload: dict) -> None:
     import json
     from rat.config import load_config
     from rat.store import atomic_write_json
+    from rat.log import warn
     p = load_config().state_dir / "desk_meta.json"
     cur = {}
     if p.is_file():
         try:
             cur = json.loads(p.read_text(encoding="utf-8")) or {}
-        except Exception:
+        except Exception as exc:
+            warn("desk chat meta: unreadable desk meta: %s", exc)
             cur = {}
     for k in ("titles", "pinnedChats", "pinnedPlates", "hiddenPlates"):
         if k in payload and payload[k] is not None:
@@ -223,6 +227,7 @@ def get_rat_cli_state(payload: dict) -> None:
     from rat.board import desk_chat
     from rat.config import load_config
     from rat.store import WorkspaceStore
+    from rat.log import warn
     p = payload
     cfg = load_config()
     store = WorkspaceStore(cfg)
@@ -235,21 +240,24 @@ def get_rat_cli_state(payload: dict) -> None:
         from rat.skills import load_skills, skills_path_for
         for s in (load_skills(skills_path_for(workdir, cfg)) if workdir is not None else []):
             skills.append({"name": s.title, "description": ", ".join(s.keywords)[:140]})
-    except Exception:
+    except Exception as exc:
+        warn("desk cli-state: skills not read: %s", exc)
         skills = []
     jobs = []
     try:
         from rat.jobs import list_jobs
         for j in list_jobs(cfg.state_dir)[:15]:
             jobs.append({"id": str(getattr(j, "id", "")), "status": str(getattr(j, "status", "unknown")), "title": str(getattr(j, "title", getattr(j, "prompt", "")))[:120], "agent": str(getattr(j, "agent", ""))})
-    except Exception:
+    except Exception as exc:
+        warn("desk cli-state: jobs not read: %s", exc, once="desk-cli-state-jobs")
         jobs = []
     records = []
     try:
         # The store has no read_history: the summary read it, failed quietly and was always 0.
         from rat.runlog import read_entries
         records = read_entries(cfg.runlog_file, last=100)
-    except Exception:
+    except Exception as exc:
+        warn("desk cli-state: run log not read: %s", exc)
         records = []
     total_tokens = sum(int(r.tokens or 0) for r in records)
     est_usd = sum(float(r.cost_usd or 0.0) for r in records)
@@ -283,6 +291,7 @@ def post_rat_cli_action(payload: dict) -> None:
     from rat.board import desk_chat
     from rat.config import load_config
     from rat.engine import WakeupEngine
+    from rat.log import warn
     p = payload
     action = str(p.get("action") or "")
     val = p.get("value")
@@ -383,7 +392,8 @@ def post_rat_cli_action(payload: dict) -> None:
                 from rat.jobs import list_jobs
                 js = list_jobs(cfg.state_dir)[:15]
                 lines = [f"[{getattr(j, 'status', '?')}] {getattr(j, 'id', '')} — {getattr(j, 'title', '')[:80]}" for j in js] or ["No background jobs running."]
-            except Exception:
+            except Exception as exc:
+                warn("desk /jobs: jobs not read: %s", exc, once="desk-cli-jobs")
                 lines = ["No background jobs found."]
         elif action == "check":
             cmd = getattr(cfg, "check_command", None) or getattr(state, "check_command", None) or "(none configured)"

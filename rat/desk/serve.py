@@ -21,6 +21,7 @@ import sys
 import traceback
 
 from rat.desk import resolve
+from rat.log import warn
 
 # Warm imports: what most routes load. A route imports the rest itself, once per worker.
 WARM = ("rat.config", "rat.store", "rat.board", "rat.line", "rat.engine")
@@ -82,8 +83,8 @@ def handle(request: dict) -> dict:
                 except SystemExit as exc:  # as a process: what it printed before exiting is its answer
                     if isinstance(exc.code, str):
                         print(exc.code, file=sys.stderr)
-                except Exception:  # noqa: BLE001 - an uncaught error ends a process with its traceback on stderr
-                    traceback.print_exc()
+                except Exception as exc:  # noqa: BLE001 - an uncaught error ends a process with its traceback on stderr
+                    traceback.print_exception(exc)
     finally:
         sys.stdin = saved_in
     return {"id": request.get("id"), "out": out.getvalue(), "err": err.getvalue()[-_ERR_TAIL:]}
@@ -103,8 +104,8 @@ def serve() -> int:
     for name in WARM:
         try:
             __import__(name)
-        except Exception:  # noqa: BLE001 - a route that needs it reports the error itself
-            pass
+        except Exception as exc:  # noqa: BLE001 - a route that needs it reports the error itself
+            warn("desk worker: %s not preloaded: %s", name, exc)
     proto_out.write(json.dumps({"ready": True, "pid": os.getpid()}) + "\n")
     proto_out.flush()
     for line in proto_in:

@@ -23,6 +23,7 @@ def get_rat_core_status(payload: dict) -> None:
     from rat.board import desk_chat
     from rat.config import load_config
     from rat.engine import WakeupEngine
+    from rat.log import warn
     cfg = load_config()
     eng = WakeupEngine(cfg)
     runtimes = eng.probe_runtimes()
@@ -61,7 +62,8 @@ def get_rat_core_status(payload: dict) -> None:
             "tokens_used": int(h.last_tokens),
             "token_cap": int(h.token_cap),
         }
-    except Exception:
+    except Exception as exc:
+        warn("desk status: no chat health: %s", exc)
         chat_health = None
     ds = state.diet_stats if isinstance(state.diet_stats, dict) else {}
     evs = state.diet_events if isinstance(state.diet_events, list) else []
@@ -85,7 +87,8 @@ def get_rat_core_status(payload: dict) -> None:
     def _eta(name):
         try:
             return eng.store.quota_eta(name)
-        except Exception:
+        except Exception as exc:
+            warn("desk status: no quota eta: %s", exc)
             return None
     print(json.dumps({
         "available": True,
