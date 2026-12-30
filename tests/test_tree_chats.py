@@ -107,7 +107,7 @@ def test_steps_are_not_run_or_waited_for_as_children_of_an_agent(engine, proj: P
     _run(engine, proj, Fake(planner=[plan(leaf("part-a", check="t1"), leaf("part-b", check="t2"))]), force_split=True)
     links = subchat.load_links(engine.store, proj)
     assert not any(children.by_agent(link) for link in links.values())
-    assert children.next_waiting(links) is None and not children.finished_parents(links)
+    assert not children.to_start(links) and not children.finished_parents(links)
 
 
 def test_the_switcher_lists_them_and_says_which_one_works(engine, proj: Path) -> None:

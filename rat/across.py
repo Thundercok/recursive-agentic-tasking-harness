@@ -2,6 +2,7 @@
 
     python -m rat.across open -- 'agent-p=<job>' '*=<job>'    a smaller chat in each project named, '*' for all of them
     python -m rat.across run -- '<name>: <command>' [project ...]   one command in each of them, or in all; no chat, no tokens
+    python -m rat.across more                                 go on with those the cap on tokens kept from starting, after the user's yes
     python -m rat.across merge                                put what they did into the projects, after the user's yes
 
 Each of these chats lives in its project and works in a copy of it, on a branch of its own; the project's folder is not
@@ -143,15 +144,77 @@ def open_in_projects(store: WorkspaceStore, folder: Path, parent_id: str, words:
                 links[cid] = {**link, "status": "skipped", "card": f"[{name} · left out: {why}]"}
                 continue
             links[cid] = {**link, "status": "waiting", "in": str(copy), "branch": branch}
-            store.rename_chat(copy, cid, name_of(job)[:60])
-            store.ensure_chat(copy, cid)
-            with editing(store, copy) as below:
-                below[cid] = {"above": str(folder), "family": family}
+            _make_chat(store, folder, cid, links[cid])
             opened.append(name)
         if not opened:
             for cid in [c for c, link in links.items() if link.get("family") == family and link["status"] == "skipped"]:
                 del links[cid]  # nothing to wait for: the agent reads why from the command
     return opened, left
+
+
+def _make_chat(store: WorkspaceStore, folder: Path, cid: str, link: dict) -> None:
+    copy = Path(link["in"])
+    store.rename_chat(copy, cid, name_of(link["task"])[:60])
+    store.ensure_chat(copy, cid)
+    with editing(store, copy) as below:
+        below[cid] = {"above": str(folder), "family": link["family"]}
+
+
+def _last_request(links: Links, chat_id: str) -> list[str]:
+    """The chats this one opened in projects for the last request. Raises Refused before they have ended and the user has
+    answered."""
+    kids = [cid for cid, link in links.items() if by_agent(link) and link["parent"] == chat_id and link.get("in")]
+    if not kids:
+        raise Refused("no chat of this one worked in a project")
+    last = max((links[c] for c in kids), key=lambda k: float(k.get("created") or 0))["family"]
+    kids = [c for c in kids if links[c]["family"] == last]
+    if any(not links[c].get("told") for c in kids):
+        raise Refused("some of these chats have not ended")
+    if links.get(chat_id, {}).get("family") == last:  # it goes away with the user's next message (children.new_request)
+        raise Refused("ask the user first; they have not written since these chats ended")
+    return kids
+
+
+def _not_started(link: dict) -> bool:
+    """Kept from starting by the cap on tokens. One left out for uncommitted work never had a copy."""
+    return link["status"] == "skipped" and bool(link.get("in"))
+
+
+def more(store: WorkspaceStore, folder: Path, chat_id: str, owner: int) -> tuple[list[str], dict[str, str]]:
+    """Go on, after the user's yes, with the projects of the last request that the cap kept from starting. It stays one
+    request, so all of it is merged together. (the projects gone on with, {project left out: why})."""
+    with editing(store, folder) as links:
+        kids = _last_request(links, chat_id)
+        again: list[str] = []
+        left: dict[str, str] = {}
+        for cid in [c for c in kids if _not_started(links[c])]:
+            link = links[cid]
+            repo, copy = Path(link["repo"]), Path(link["in"])
+            with try_folder(store, copy) as free:
+                why = why_not(repo) if free else "a chat is at work in its copy"
+                if not why and copy.is_dir() and (_run_git(copy, "status", "--porcelain").stdout.strip() or _ahead(link)):
+                    why = f"there is work in its copy already: {copy}"
+                if not why:
+                    cleanup_worktree(TaskWorktree(repo, copy, link["branch"]))  # a new one, from the project as it is now
+                    try:
+                        copy, branch = _copy(repo, link["family"], name_of(link["task"]))
+                    except RuntimeError as exc:
+                        why = str(exc)
+            if why:
+                left[repo.name] = why
+                continue
+            for key in ("told", "noted", "card", "merged"):
+                link.pop(key, None)
+            link.update({"status": "waiting", "in": str(copy), "branch": branch, "owner": owner, "boot": jobs._boot_time(), "created": time.time()})
+            _make_chat(store, folder, cid, link)
+            again.append(cid)
+        if not again and not left:
+            raise Refused("nothing is left to go on with")
+        if again:
+            family = links[again[0]]["family"]
+            children.go_on_over_cap(store, folder, links, family, again)
+            links.setdefault(chat_id, {})["family"] = family  # as when it was opened: the user is asked again before the merge
+        return [Path(links[c]["repo"]).name for c in again], left
 
 
 def _commit(link: dict) -> tuple[int, str]:
@@ -237,6 +300,9 @@ def run_in_projects(store: WorkspaceStore, folder: Path, chat_id: str, words: Se
 def commit_done(link: dict) -> None:
     """Commit what an ended chat did in its copy, and say so on its card. What a failed one left stays there, uncommitted."""
     name, said, copy = Path(link["repo"]).name, str(link.get("card") or ""), link["in"]
+    if _not_started(link):
+        link["card"] = f"[{name} · not started: the shared cap of {loop_token_budget():,} tokens is used up]"
+        return
     if link["status"] != "done":
         link["card"] = f"[{name} · {link['status']}: nothing to merge; what it left is in {copy}]\n{said}"
         return
@@ -255,7 +321,11 @@ def wake_note(links: Links, parent_id: str) -> str:
     kids = [link for link in links.values() if by_agent(link) and link["parent"] == parent_id and not link.get("told")]
     if not any(k.get("repo") for k in kids):
         return ""
-    return f"\n\n{ANSWER}" + (_ask_to_merge() if any(k.get("changed") for k in kids) else "There is nothing to merge.")
+    of_it = [link for link in links.values() if link.get("repo") and link.get("family") in {k["family"] for k in kids}]
+    changed = any(k.get("changed") and not k.get("merged") for k in of_it)  # also from before the user said to go on
+    if rest := [Path(k["repo"]).name for k in of_it if _not_started(k)]:
+        return f"\n\n{ANSWER}{_ask_to_go_on(rest, changed)}"
+    return f"\n\n{ANSWER}" + (_ask_to_merge() if changed else "There is nothing to merge.")
 
 
 ANSWER = ("Do not work in the projects yourself. Give the user one short answer that names each project and what became of it, also those "
@@ -265,6 +335,16 @@ ANSWER = ("Do not work in the projects yourself. Give the user one short answer 
 def _ask_to_merge() -> str:
     return ("All of it was done in copies: nothing is in the projects yet. Do not merge now: end your answer with one <ask>, merge or not. "
             f"Only when the user has said yes, run `{shlex.quote(sys.executable)} -m rat.across merge` and report what it prints.")
+
+
+def _ask_to_go_on(rest: Sequence[str], changed: bool) -> str:
+    me = f"{shlex.quote(sys.executable)} -m rat.across"
+    return (f"One request may use {loop_token_budget():,} tokens, and that is used up; not started: {', '.join(rest)}. "
+            + ("What is done stays on its branches, nothing is in the projects yet. " if changed else "")
+            + f"Do nothing more now: end your answer with one <ask>: go on with these for up to {loop_token_budget():,} tokens more"
+            + (", or merge what is done and leave them" if changed else "") + ", or stop here. "
+            f"Only when the user has chosen to go on, run `{me} more` and end your turn; what is done already is then merged with the rest."
+            + (f" Only when they have chosen to merge, run `{me} merge` and report what it prints." if changed else ""))
 
 
 def _merge_one(store: WorkspaceStore, link: dict) -> str:
@@ -292,15 +372,7 @@ def _merge_one(store: WorkspaceStore, link: dict) -> str:
 def merge(store: WorkspaceStore, folder: Path, chat_id: str) -> list[str]:
     """Merge what the chats of the last request did; one line per project. Raises Refused before the user has answered."""
     with editing(store, folder) as links:
-        kids = [link for link in links.values() if by_agent(link) and link["parent"] == chat_id and link.get("in")]
-        if not kids:
-            raise Refused("no chat of this one worked in a project")
-        last = max(kids, key=lambda k: float(k.get("created") or 0))["family"]
-        kids = [k for k in kids if k["family"] == last]
-        if any(not k.get("told") for k in kids):
-            raise Refused("some of these chats have not ended")
-        if links.get(chat_id, {}).get("family") == last:  # it goes away with the user's next message (children.new_request)
-            raise Refused("ask the user first; they have not written since these chats ended")
+        kids = [links[c] for c in _last_request(links, chat_id)]
         left = [k for k in kids if k["status"] == "done" and not k.get("merged")]
         out = [f"{Path(link['repo']).name}: {_merge_one(store, link)}" for link in left]
     return out or ["there is nothing left to merge"]
@@ -340,11 +412,14 @@ def reminder(store: WorkspaceStore, folder: Path) -> str:
 
 
 def _to_merge(store: WorkspaceStore, folder: Path, me: str) -> str:
-    """Names what waits for the user's yes, with the command for it: an agent that merges by hand skips the checks."""
+    """Names what waits for the user's yes, with the command for it: an agent that merges by hand skips the checks, and one
+    that opens new chats for what the cap kept from starting makes another request of it."""
     links = [k for k in subchat.load_links(store, folder.resolve()).values() if k.get("in") and k.get("told")]
     last = max(links, key=lambda k: float(k.get("created") or 0), default={}).get("family")
     names = [Path(k["repo"]).name for k in links if k["family"] == last and k.get("changed") and not k.get("merged") and _ahead(k)]
-    return (f" Waiting for the user's yes to be merged: {', '.join(names)}. If their message says yes, run `{me} merge`, never git merge "
+    rest = [Path(k["repo"]).name for k in links if k["family"] == last and _not_started(k)]
+    go_on = f" Not started, the cap was used up: {', '.join(rest)}. If their message says go on, run `{me} more`." if rest else ""
+    return go_on + (f" Waiting for the user's yes to be merged: {', '.join(names)}. If their message says yes, run `{me} merge`, never git merge "
             "by hand; it checks each project, merges and tidies up." if names else "")
 
 
@@ -360,8 +435,9 @@ DIRECT_HEAD = "[EDITED DIRECTLY]"
 
 def main(args: list[str]) -> int:
     words = args[2:] if args[1:2] == ["--"] else args[1:]
-    if args[:1] not in (["open"], ["run"], ["merge"]) or (args[0] != "merge" and not words):
-        print("usage: python -m rat.across open -- '<project>=<job>' [...] | run -- '<name>: <command>' [project ...] | merge", file=sys.stderr)
+    if args[:1] not in (["open"], ["run"], ["more"], ["merge"]) or (args[0] in ("open", "run") and not words):
+        print("usage: python -m rat.across open -- '<project>=<job>' [...] | run -- '<name>: <command>' [project ...] | more | merge",
+              file=sys.stderr)
         return 2
     here = children.chat_of_this_turn()
     if here is None:
@@ -380,7 +456,8 @@ def main(args: list[str]) -> int:
             print("\n".join([*lines, *(f"{name}: left out, {why}" for name, why in left.items())]))
             print(ANSWER + _ask_to_merge() if any(" on branch " in line for line in lines) else ANSWER + "There is nothing to merge.")
             return 0
-        opened, left = open_in_projects(store, folder, chat_id, words, int(os.environ.get("RAT_JOB_OWNER") or 0))
+        owner = int(os.environ.get("RAT_JOB_OWNER") or 0)
+        opened, left = more(store, folder, chat_id, owner) if args[0] == "more" else open_in_projects(store, folder, chat_id, words, owner)
     except Refused as why:
         print(f"not done: {why}", file=sys.stderr)
         return 1

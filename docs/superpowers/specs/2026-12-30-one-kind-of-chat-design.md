@@ -56,7 +56,7 @@ their smaller chats moons (`src/engine/universeLayout.ts`).
 - Home chats keep a short memory, like smaller chats do, so that none becomes the one giant chat.
 - Projects and project do not count towards the 3 levels. Projects may open one chat per project instead of 6. The cap of 400,000 tokens per
   request stays, for all of them together.
-- Projects are worked on one after the other at first, not at the same time.
+- Projects are worked on side by side, three at a time (`AT_ONCE` in `rat/children.py`); in one folder still one after the other.
 
 ## Not in this
 
