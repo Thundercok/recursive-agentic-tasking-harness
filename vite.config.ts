@@ -45,6 +45,8 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+        // screenshots kept beside the app (AI Studio exports); nothing references them, so they stay out of the offline cache
+        globIgnores: ['**/assets/aistudio/**'],
         navigateFallbackDenylist: [/^\/api\//],
       },
       devOptions: {
