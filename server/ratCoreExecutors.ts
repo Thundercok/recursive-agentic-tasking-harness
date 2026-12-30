@@ -11,6 +11,21 @@ import {
   SAFE_MODEL_SLUG_RE,
 } from './env.ts';
 
+/** A Web Desk route kept in rat/desk/<module>.py, run as `python -m rat.desk <module>.<function>`. */
+export interface DeskRoute {
+  readonly route: string;
+}
+
+/** Names a function of rat/desk (e.g. `status.get_rat_core_status`) for runRatCorePython in place of a script. */
+export function deskRoute(route: string): DeskRoute {
+  return Object.freeze({ route });
+}
+
+/** The interpreter arguments for a script (`-c <script>`) or a Desk route (`-m rat.desk <route>`). */
+export function pythonArgs(script: string | DeskRoute): string[] {
+  return typeof script === 'string' ? ['-c', script] : ['-m', 'rat.desk', script.route];
+}
+
 export interface PythonRunnerConfig {
   bin: string;
   baseArgs: string[];
@@ -253,7 +268,7 @@ export function parseRatCoreRunBody(rawBody: unknown):
 
 export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, hasRatCore: boolean) {
   async function runRatCorePython<T = Record<string, unknown>>(
-    script: string,
+    script: string | DeskRoute,
     stdinPayload?: unknown,
     timeoutMs = 12000,
     signal?: AbortSignal
@@ -275,7 +290,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
       };
 
       try {
-        const child = spawnGroup(pyBin, ['-c', script], {
+        const child = spawnGroup(pyBin, pythonArgs(script), {
           cwd: ROOT_DIR,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
         });
@@ -341,7 +356,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
   }
 
   function runRatCorePythonStream<T = Record<string, unknown>>(
-    script: string,
+    script: string | DeskRoute,
     stdinPayload: unknown,
     onEvent: (event: Record<string, unknown>) => void,
     timeoutMs = 125000,
@@ -366,7 +381,7 @@ export function createRatCoreExecutors(pythonRunner: PythonRunnerConfig | null, 
       };
 
       try {
-        const child = spawnGroup(pyBin, ['-u', '-c', script], {
+        const child = spawnGroup(pyBin, ['-u', ...pythonArgs(script)], {
           cwd: ROOT_DIR,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
         });

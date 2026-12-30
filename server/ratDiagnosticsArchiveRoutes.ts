@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import type { createRatCoreExecutors } from './ratCoreExecutors.ts';
+import { deskRoute, type createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { getRatReadCache } from './ratReadCache.ts';
 
 const ARCHIVE_TTL_MS = 5000;
@@ -27,24 +27,7 @@ export function registerRatDiagnosticsArchiveRoutes(
       return;
     }
     cache.invalidateAll();
-    const script = [
-      'import base64, json, sys, tempfile',
-      'from pathlib import Path',
-      'from rat.config import load_config',
-      'from rat.images import keep',
-      'payload = json.loads(sys.stdin.read() or "{}")',
-      'ext = str(payload.get("ext") or "png")',
-      'data = base64.b64decode(str(payload.get("b64") or ""))',
-      'cfg = load_config()',
-      'with tempfile.TemporaryDirectory() as tmp:',
-      '    src = Path(tmp) / f"upload.{ext}"',
-      '    src.write_bytes(data)',
-      '    kept = keep(src, cfg.state_dir / "images")',
-      'if kept is None:',
-      '    print(json.dumps({"ok": False, "error": "Image could not be validated."}))',
-      'else:',
-      '    print(json.dumps({"ok": True, "path": str(kept), "name": kept.name}))',
-    ].join('\n');
+    const script = deskRoute('archive.post_rat_images');
     const result = await runRatCorePython(script, { ext: rawExt, b64 }, 10000);
     cache.invalidateAll();
     if (!result.ok) {
@@ -69,30 +52,7 @@ export function registerRatDiagnosticsArchiveRoutes(
       return;
     }
     cache.invalidateAll();
-    const script = [
-      'import base64, hashlib, json, re, sys, time',
-      'from pathlib import Path',
-      'from rat.config import load_config',
-      'ALLOWED = {".doc", ".docx", ".pdf", ".xlsx", ".xls", ".csv", ".tsv", ".txt", ".md", ".json", ".rtf", ".odt"}',
-      'payload = json.loads(sys.stdin.read() or "{}")',
-      'raw_name = Path(str(payload.get("filename") or "file")).name',
-      'ext = Path(raw_name).suffix.lower()',
-      'if ext not in ALLOWED:',
-      '    print(json.dumps({"ok": False, "error": f"Unsupported file type: {ext or raw_name}"}))',
-      '    raise SystemExit(0)',
-      'data = base64.b64decode(str(payload.get("b64") or ""))',
-      'if not data:',
-      '    print(json.dumps({"ok": False, "error": "Empty file."}))',
-      '    raise SystemExit(0)',
-      'stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(raw_name).stem).strip("._-")[:80] or "file"',
-      'tag = hashlib.sha256(data[:4096] + str(len(data)).encode()).hexdigest()[:8]',
-      'out_dir = load_config().state_dir / "attachments"',
-      'out_dir.mkdir(parents=True, exist_ok=True)',
-      'out_name = f"{time.strftime(\'%Y%m%d-%H%M%S\')}-{tag}-{stem}{ext}"',
-      'dest = out_dir / out_name',
-      'dest.write_bytes(data)',
-      'print(json.dumps({"ok": True, "path": str(dest), "name": raw_name, "size": len(data)}))',
-    ].join('\n');
+    const script = deskRoute('archive.post_rat_files');
     const result = await runRatCorePython(script, { filename, b64 }, 15000);
     cache.invalidateAll();
     if (!result.ok) {
@@ -127,11 +87,7 @@ export function registerRatDiagnosticsArchiveRoutes(
   };
 
   app.get('/api/rat/archive', async (_req, res) => {
-    const script = [
-      'import json',
-      'from rat.archive import archive_summary',
-      'print(json.dumps(archive_summary(), ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('archive.get_rat_archive');
     const payload = await cache.getOrLoad(
       'archive:summary',
       ARCHIVE_TTL_MS,
@@ -158,32 +114,7 @@ export function registerRatDiagnosticsArchiveRoutes(
     const includeDeep = req.query.includeDeep !== '0' && req.query.includeDeep !== 'false';
     const files = parseQueryFiles(req.query.files);
     const limit = Math.max(1, Math.min(Number(req.query.limit) || 25, 200));
-    const script = [
-      'import json, sys',
-      'from dataclasses import asdict',
-      'from rat.archive import list_entries',
-      'from rat.archive_state import build_context',
-      'p = json.loads(sys.stdin.read() or "{}")',
-      'try:',
-      '    ctx = build_context(',
-      '        query=str(p.get("context") or ""),',
-      '        repo=str(p.get("repo") or ""),',
-      '        node_id=str(p.get("nodeId") or ""),',
-      '        files=p.get("files") if isinstance(p.get("files"), list) else (),',
-      '    )',
-      '    rows = [asdict(e) for e in list_entries(',
-      '        p.get("source"),',
-      '        str(p.get("q") or ""),',
-      '        int(p.get("limit") or 25),',
-      '        context=ctx,',
-      '        visibility=str(p.get("visibility") or "") or None,',
-      '        work_status=str(p.get("workStatus") or "") or None,',
-      '        include_deep_background=bool(p.get("includeDeep", True)),',
-      '    )]',
-      '    print(json.dumps({"available": True, "entries": rows}, ensure_ascii=False))',
-      'except ValueError as exc:',
-      '    print(json.dumps({"available": False, "error": str(exc), "entries": []}, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('archive.get_rat_archive_entries');
     const cacheKey = `archive:entries:${JSON.stringify([source, query, context, repo, nodeId, files, visibility, workStatus, includeDeep, limit])}`;
     const payload = await cache.getOrLoad(
       cacheKey,
@@ -217,30 +148,7 @@ export function registerRatDiagnosticsArchiveRoutes(
     const includeDeep = req.query.includeDeep !== '0' && req.query.includeDeep !== 'false';
     const files = parseQueryFiles(req.query.files);
     const limit = Math.max(1, Math.min(Number(req.query.limit) || 25, 200));
-    const script = [
-      'import json, sys',
-      'from dataclasses import asdict',
-      'from rat.archive import search_archive',
-      'from rat.archive_state import build_context',
-      'p = json.loads(sys.stdin.read() or "{}")',
-      'try:',
-      '    ctx = build_context(',
-      '        query=str(p.get("context") or p.get("q") or ""),',
-      '        repo=str(p.get("repo") or ""),',
-      '        node_id=str(p.get("nodeId") or ""),',
-      '        files=p.get("files") if isinstance(p.get("files"), list) else (),',
-      '    )',
-      '    hits = [asdict(h) for h in search_archive(',
-      '        str(p["q"]),',
-      '        p.get("source"),',
-      '        int(p.get("limit") or 25),',
-      '        context=ctx,',
-      '        include_deep_background=bool(p.get("includeDeep", True)),',
-      '    )]',
-      '    print(json.dumps({"available": True, "hits": hits}, ensure_ascii=False))',
-      'except ValueError as exc:',
-      '    print(json.dumps({"available": False, "error": str(exc), "hits": []}, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('archive.get_rat_archive_search');
     const cacheKey = `archive:search:${JSON.stringify([query, source, context, repo, nodeId, files, includeDeep, limit])}`;
     const payload = await cache.getOrLoad(
       cacheKey,
@@ -270,16 +178,7 @@ export function registerRatDiagnosticsArchiveRoutes(
       res.status(400).json({ available: false, error: 'Missing source or id parameter.' });
       return;
     }
-    const script = [
-      'import json, sys',
-      'from rat.archive import read_entry',
-      'p = json.loads(sys.stdin.read() or "{}")',
-      'try:',
-      '    data = read_entry(p["source"], p["id"], max_chars=p.get("maxChars", 8000), tail=bool(p.get("tail", True)))',
-      '    print(json.dumps({"available": True, **data}, ensure_ascii=False))',
-      'except (ValueError, FileNotFoundError) as exc:',
-      '    print(json.dumps({"available": False, "error": str(exc)}, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('archive.get_rat_archive_read');
     const cacheKey = `archive:read:${JSON.stringify([source, entryId, maxChars, tail])}`;
     const payload = await cache.getOrLoad(
       cacheKey,
@@ -297,13 +196,7 @@ export function registerRatDiagnosticsArchiveRoutes(
   });
 
   app.get('/api/rat/archive/state', async (_req, res) => {
-    const script = [
-      'import json',
-      'from rat.archive_state import load_archive_state',
-      'from rat.config import load_config',
-      'st = load_archive_state(load_config().state_dir).to_dict()',
-      'print(json.dumps({"available": True, "items": st["items"], "binnedIds": st["binned_ids"]}, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('archive.get_rat_archive_state');
     const payload = await cache.getOrLoad(
       'archive:state',
       ARCHIVE_TTL_MS,
@@ -370,32 +263,7 @@ export function registerRatDiagnosticsArchiveRoutes(
     const repo = typeof body.repo === 'string' ? body.repo.trim().slice(0, 200) : undefined;
     const title = typeof body.title === 'string' ? body.title.trim().slice(0, 160) : undefined;
 
-    const script = [
-      'import json, sys',
-      'from rat.archive import bin_entry, set_archive_entry_state, unbin_entry',
-      'from rat.archive_state import load_archive_state',
-      'from rat.config import load_config',
-      'p = json.loads(sys.stdin.read() or "{}")',
-      'key = str(p["key"])',
-      'act = p.get("action")',
-      'out = {}',
-      'if p.get("hasMetaUpdate"):',
-      '    out.update(set_archive_entry_state(',
-      '        key,',
-      '        visibility=p.get("visibility"),',
-      '        work_status=p.get("workStatus"),',
-      '        related_node_id=p.get("relatedNodeId"),',
-      '        clear_related_node=bool(p.get("clearRelated")),',
-      '        repo=p.get("repo"),',
-      '        title=p.get("title"),',
-      '    ))',
-      'if act == "bin":',
-      '    out.update(bin_entry(key))',
-      'elif act == "unbin":',
-      '    out.update(unbin_entry(key))',
-      'st = load_archive_state(load_config().state_dir).to_dict()',
-      'print(json.dumps({"ok": True, **out, "items": st["items"], "binnedIds": st["binned_ids"]}, ensure_ascii=False))',
-    ].join('\n');
+    const script = deskRoute('archive.archive_entry_update');
 
     const hasMetaUpdate =
       rawVis !== undefined ||
@@ -470,12 +338,7 @@ export function registerRatDiagnosticsArchiveRoutes(
       return;
     }
     cache.invalidateAll();
-    const script = [
-      'import json, sys',
-      'from rat.archive import trash_entry',
-      'payload = json.loads(sys.stdin.read() or "{}")',
-      'print(json.dumps(trash_entry(str(payload.get("source") or ""), str(payload.get("entryId") or ""))))',
-    ].join('\n');
+    const script = deskRoute('archive.post_rat_archive_delete');
     const result = await runRatCorePython(script, { source, entryId }, 10000);
     cache.invalidateAll();
     if (!result.ok) {
