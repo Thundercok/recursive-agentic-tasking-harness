@@ -417,3 +417,19 @@ def test_every_turn_names_what_the_cap_kept_from_starting(w: World, monkeypatch)
         across.more(w.store, w.base, TOP, owner=os.getpid())
         w.run()
         assert "Not started" not in across.reminder(w.store, w.base)
+
+
+def test_a_run_stopped_half_way_records_the_branches_it_kept_and_starts_no_more(w: World, monkeypatch):
+    monkeypatch.setattr(across, "AT_ONCE", 1)
+    real = across._changes
+
+    def changes(copy: Path, command: str) -> str:
+        if copy.name == "beta":  # SIGTERM arrives while beta runs: sys.exit(143) in the main thread
+            raise SystemExit(143)
+        return real(copy, command)
+
+    monkeypatch.setattr(across, "_changes", changes)
+    with pytest.raises(SystemExit):
+        across.run_in_projects(w.store, w.base, TOP, [FORMAT])
+    assert set(w.links()) == {"alpha"}  # its branch is kept, so merge and tidy can find it
+    assert git(w.repos["gamma"], "branch", "--format=%(refname:short)") == "main"  # never started

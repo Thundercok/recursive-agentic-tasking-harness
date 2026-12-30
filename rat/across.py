@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Sequence
@@ -271,7 +272,19 @@ def run_in_projects(store: WorkspaceStore, folder: Path, chat_id: str, words: Se
     left = {n: "this request has work there already" for n in wanted if str(repos[n]) in busy}
     left |= {n: why for n in wanted if n not in left and (why := why_not(repos[n]))}
 
+    stopped = threading.Event()
+    ids: dict[str, str] = {}  # project -> its link, for the kept ones
+
     def one(project: str) -> tuple[str, dict | None]:
+        if stopped.is_set():
+            return "not started: the run was stopped", None
+        try:
+            return _one(project)
+        except BaseException:
+            stopped.set()
+            raise
+
+    def _one(project: str) -> tuple[str, dict | None]:
         repo = repos[project]
         try:
             copy, branch = _copy(repo, family, name)
@@ -288,16 +301,28 @@ def run_in_projects(store: WorkspaceStore, folder: Path, chat_id: str, words: Se
             if why or refused:
                 return f"failed, nothing kept: {why or 'git did not take the commit: ' + refused}", None
             link["changed"] = count
+            if count:  # recorded at once: a run stopped half way must not leave a branch nothing knows of
+                ids[project] = f"x-{uuid.uuid4().hex[:6]}"
+                with editing(store, folder) as links:
+                    links[ids[project]] = link
             return (f"{count} file{'s' * (count != 1)} changed, on branch {branch}", link) if count else ("nothing to change", None)
         finally:
             if not keep:
                 cleanup_worktree(TaskWorktree(repo, copy, branch))
 
     todo = [n for n in wanted if n not in left]
-    with ThreadPoolExecutor(AT_ONCE) as pool:
+    pool = ThreadPoolExecutor(AT_ONCE)
+    try:
         done = dict(zip(todo, pool.map(one, todo)))
-    with editing(store, folder) as links:
-        links.update({f"x-{uuid.uuid4().hex[:6]}": link for _, link in done.values() if link})
+    except BaseException:  # stopped: the projects not started yet are not started
+        stopped.set()
+        pool.shutdown(wait=True, cancel_futures=True)
+        raise
+    pool.shutdown(wait=True)
+    with editing(store, folder) as links:  # in the order of the projects, as the agent was told them
+        for project in todo:
+            if (cid := ids.get(project)) in links:
+                links[cid] = links.pop(cid)
     return [f"{n}: {what}" for n, (what, _) in done.items()], left
 
 
