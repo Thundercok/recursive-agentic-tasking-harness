@@ -473,6 +473,25 @@ def _cmd_steps(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult()
 
 
+def _git_ok(root: Path, *args: str) -> bool:
+    return subprocess.run(["git", *args], cwd=str(root), stdin=subprocess.DEVNULL, capture_output=True,
+                          check=False).returncode == 0
+
+
+def _is_branch(root: Path, name: str) -> bool:
+    """A local branch, or a remote one `git switch` makes a local branch of (refs/remotes/<remote>/<name>)."""
+    if _git_ok(root, "show-ref", "--verify", "--quiet", f"refs/heads/{name}"):
+        return True
+    remotes = subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/remotes/"], cwd=str(root),
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False).stdout.split()
+    return any(ref.split("/", 3)[-1] == name for ref in remotes if ref.count("/") >= 3)
+
+
+def _is_commit(root: Path, name: str) -> bool:
+    """A tag, a commit id or any other name of a commit (`git rev-parse` knows it)."""
+    return _git_ok(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
+
+
 @command("/branch", "/br", args=("/branch",))
 def _cmd_branch(line: str, ctx: CommandContext) -> CommandResult | None:
     parts = line.split(None, 1)
@@ -486,8 +505,9 @@ def _cmd_branch(line: str, ctx: CommandContext) -> CommandResult | None:
             print(f"{C_ERROR}  /branch takes a branch name, not an option: {target}{RESET}")
             return CommandResult()
         # `git switch`, not `git checkout`: checkout of a path such as `.` restores files and drops uncommitted edits.
+        detach = not _is_branch(root, target) and _is_commit(root, target)  # a tag or a commit: no branch to be on
         proc = subprocess.run(
-            ["git", "switch", target],
+            ["git", "switch", "--detach", target] if detach else ["git", "switch", target],
             cwd=str(root),
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -498,7 +518,10 @@ def _cmd_branch(line: str, ctx: CommandContext) -> CommandResult | None:
             err = (proc.stderr.strip().splitlines() or [f"exit {proc.returncode}"])[-1]
             print(f"{C_ERROR}  checkout failed: {err}{RESET}")
             return CommandResult()
-        print(f"{C_OK}  ✓ switched to branch {BOLD}{target}{RESET}")
+        if detach:
+            print(f"{C_OK}  ✓ at {BOLD}{target}{RESET}{C_OK} (detached: no branch; /branch main goes back){RESET}")
+        else:
+            print(f"{C_OK}  ✓ switched to branch {BOLD}{target}{RESET}")
         return CommandResult()
     cur_p = subprocess.run(
         ["git", "rev-parse", "--abbrev-ref", "HEAD"],

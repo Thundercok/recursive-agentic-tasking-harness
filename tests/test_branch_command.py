@@ -89,3 +89,45 @@ def test_branch_with_a_path_never_discards_uncommitted_edits(tmp_path: Path, cap
         out = capsys.readouterr().out
         assert "switched to branch" not in out
         assert (repo / "a.txt").read_text(encoding="utf-8") == "my unsaved work\n"
+
+
+def test_branch_goes_to_a_tag_or_a_commit_detached(tmp_path: Path, capsys) -> None:
+    repo = _init_repo(tmp_path)
+    first = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "tag", "v1")
+    (repo / "a.txt").write_text("two\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "two")
+    ctx = SimpleNamespace(cwd=repo)
+
+    _cmd_branch("/branch v1", ctx)
+    out = capsys.readouterr().out
+    assert _git(repo, "rev-parse", "HEAD") == first and _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert "failed" not in out and "detached" in out and "v1" in out
+
+    _cmd_branch("/branch main", ctx)
+    capsys.readouterr()
+    _cmd_branch(f"/branch {first[:8]}", ctx)
+    out = capsys.readouterr().out
+    assert _git(repo, "rev-parse", "HEAD") == first and "detached" in out
+    assert _git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").splitlines() == ["main"]  # no branch made
+
+    _cmd_branch("/branch main", ctx)
+    assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert "switched to branch" in capsys.readouterr().out
+
+
+def test_branch_of_a_remote_branch_still_makes_the_local_one(tmp_path: Path, capsys) -> None:
+    origin = _init_repo(tmp_path)
+    _git(origin, "branch", "feature")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(origin), str(clone))
+    _cmd_branch("/branch feature", SimpleNamespace(cwd=clone))
+    assert _git(clone, "rev-parse", "--abbrev-ref", "HEAD") == "feature"
+    assert "switched to branch" in capsys.readouterr().out
+
+
+def test_branch_with_a_name_that_is_nothing_says_why(tmp_path: Path, capsys) -> None:
+    repo = _init_repo(tmp_path)
+    _cmd_branch("/branch nope", SimpleNamespace(cwd=repo))
+    out = capsys.readouterr().out
+    assert "failed" in out and _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
