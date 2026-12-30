@@ -164,3 +164,4 @@ What still stops a runaway: `ToolLoopGuard`, the 40 calls, the tokens, `loop_tok
 - Task 1: `unpriced_claude` counts only Claude runs that used tokens; a run that died before its first model call misses no price.
 - Task 3: `plan_turn` also gets `climbed`. Being complex would have started a climbed task on Opus where the user allowed it; it stays on the rung it climbed to.
 - Task 7: the hint stands after the request (`_closing_words`), not beside `jobs.prompt_hint()`. There it would have changed the project instructions, and a resumed thread would have been sent all of them again.
+- Task 8: the tests of `/api/rat/board` and `/api/rat/line` passed only in the main folder and failed in every worktree, also before this plan. Their setup now records the project, as a real turn does.

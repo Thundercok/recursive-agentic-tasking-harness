@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +54,7 @@ test(
         'from rat.store import SessionTurn, WorkspaceStore',
         's = WorkspaceStore(load_config())',
         'p = Path(".").resolve()',
+    's.record_project_visit(p, s.load_state())',  // as a real turn does: a worktree is found by it
         's.append_turn(p, SessionTurn.make("claude_code", "fix check", "Ready.\\n<ask>\\nShip it?\\n1. Yes *\\n2. No\\n</ask>", "verified", model="sonnet"), chat_id="c-ask")',
         's.append_flow(p, "c-ask", FlowResult("proven", "", (Step("do", True, ""), Step("continue", True, ""), Step("rules", True, ""), Step("check", True, ""), Step("fix", True, ""), Step("check", True, ""), Step("prove", True, "")), True, False, "proven"), tokens=10, check_seconds=1.2)',
         'print("{}")',
@@ -65,7 +67,9 @@ test(
     const data = await get(t, true);
     assert.equal(data.available, true);
     assert.ok(data.projects.length >= 1);
-    const repo = data.projects.find((p) => p.project === path.basename(ROOT_DIR));
+    // In a worktree the project is the repo it belongs to.
+    const gitDir = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT_DIR, encoding: 'utf8' }).trim();
+    const repo = data.projects.find((p) => p.project === path.basename(path.dirname(gitDir)));
     assert.ok(repo);
     assert.equal(repo.counts.turns, 1);
     assert.equal(repo.counts.limit, 1);
