@@ -40,7 +40,7 @@ _TEST_CLAIM_RE = re.compile(
 # dotnet test ("Passed!  - Failed: 0") and XCTest ("Executed 5 tests, with 0 failures") summaries count too.
 _TEST_PASS_RAW_RE = re.compile(
     r"\b\d+\s+passed\b|^OK(?:\s+\(.*\))?\s*$"
-    r"|^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))|^PASS\s*$|^\s*\d+\s+pass\s*$|^# pass \d+\s*$"
+    r"|^ok\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))|^PASS\s*$|^\s*\d+\s+pass\s*$|^[#ℹ] pass [1-9]\d*\s*$"
     r"|^\s*\d+\s+passing\b|\b\d+\s+examples?,\s+0\s+failures\b"
     # Maven/Surefire, minitest, dotnet test, XCTest
     r"|\bTests run:\s*[1-9]\d*,\s*Failures:\s*0,\s*Errors:\s*0\b|\b\d+\s+runs?,\s+\d+\s+assertions?,\s+0\s+failures,\s+0\s+errors\b"
@@ -49,13 +49,17 @@ _TEST_PASS_RAW_RE = re.compile(
 )
 _TEST_FAIL_RAW_RE = re.compile(
     r"\b[1-9]\d*\s+(?:failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ (?:FAILURES|ERRORS) =+|^AssertionError\b"
-    r"|^--- FAIL:|^FAIL(?:\s|$)|^\s*[1-9]\d*\s+fail\s*$|^# fail [1-9]\d*\s*$"
+    r"|^--- FAIL:|^FAIL(?:\s|$)|^\s*[1-9]\d*\s+fail\s*$|^[#ℹ] fail [1-9]\d*\s*$"
     r"|^\s*[1-9]\d*\s+failing\b|\b\d+\s+examples?,\s+[1-9]\d*\s+failures?\b|^(?:FAILURES|ERRORS)!\s*$"
     r"|\bTests run:\s*\d+,\s*Failures:\s*(?:[1-9]\d*,\s*Errors:\s*\d+|0,\s*Errors:\s*[1-9])"
     r"|\b\d+\s+runs?,\s+\d+\s+assertions?,\s+(?:[1-9]\d*\s+failures,\s+\d+|0\s+failures,\s+[1-9]\d*)\s+errors\b"
     r"|^\s*Failed!\s+-\s+Failed:\s*[1-9]|\bExecuted\s+\d+\s+tests?,\s+with\s+[1-9]\d*\s+failures?\b",
     re.MULTILINE,
 )
+
+# A runner's own count of failures. "FAIL x" may also come from a script that is meant to fail, or a file that was read.
+_FAIL_COUNT_RE = re.compile(r"\b[1-9]\d*\s+(?:failed|failing|errors?)\b|^\s*[1-9]\d*\s+fail\s*$|^[#ℹ] fail [1-9]|"
+                            r"\b(?:Failures|Failed|Errors):\s*[1-9]|\b[1-9]\d*\s+failures?\b|^--- FAIL:|^FAIL\s+\S+\s+[\d.]+s\s*$|^(?:FAILURES|ERRORS)!", re.MULTILINE)
 
 _AUTOFIX_DONE_RE = re.compile(r"\(\d+ fixed, 0 remaining\)")
 
@@ -66,15 +70,21 @@ def last_test_outcome(evidence: str) -> Literal["pass", "fail"] | None:
     An agent often runs the tests, fixes the failure and runs them again in one turn; only the final run counts.
     A summary line with both ("1 failed, 3 passed") is a failure.
     """
+    return _last_test_run(evidence)[0]
+
+
+def _last_test_run(evidence: str) -> tuple[Literal["pass", "fail"] | None, bool]:
+    """`last_test_outcome`, and whether a failure is one that a test runner counted."""
     outcome: Literal["pass", "fail"] | None = None
+    counted = False
     for line in evidence.splitlines():
         if _AUTOFIX_DONE_RE.search(line):  # "Found 3 errors (3 fixed, 0 remaining)." is a clean lint fix
             continue
         if _TEST_FAIL_RAW_RE.search(line):
-            outcome = "fail"
+            outcome, counted = "fail", bool(_FAIL_COUNT_RE.search(line))
         elif _TEST_PASS_RAW_RE.search(line):
             outcome = "pass"
-    return outcome
+    return outcome, outcome == "fail" and counted
 
 
 _FILE_REF_RE = re.compile(
@@ -106,6 +116,14 @@ _SOFT_NUMBER_RE = re.compile(
     r"|(?:\b(?:about|around|roughly|approximately|approx\.?|nearly|almost)\s+|~\s?)\d[\d,]*(?:\.\d+)?"  # estimates
 )
 
+# What makes a number a claim about this run: what it counts ("12 tests", "19,344 lines") or the deed before it ("moved 120
+# rows"). Any other is mostly advice, a setting or worked out from others: of 22 flagged ones looked at (December 2026) none
+# was made up.
+_COUNTED_RE = re.compile(r"[*`]*\s+(?:[\w-]+\s+){0,2}?(?:tests?|specs?|pass(?:ed|es|ing)?|fail(?:ed|s|ing|ures?)?|errors?|warnings?"
+                         r"|lines?|files?|bugs?|issues?|commits?|lỗi)\b", re.IGNORECASE)
+_DEED_BEFORE_RE = re.compile(r"\b(?:edited|updated|wrote|created|changed|fixed|patched|deleted|removed|added|renamed|moved|migrated|inserted"
+                             r"|appended|dropped|merged|converted|processed)\s+(?:[\w-]+\s+){0,2}[*`]*$", re.IGNORECASE)
+
 _LIST_MARKER_RE = re.compile(r"^\s*\d+[.)]\s+")  # "1. Read the loader": the item number is not a claim
 
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -118,8 +136,8 @@ _NEGATED_EDIT_RE = re.compile(rf"(?:\bnot\b|n't\b|\bnever\b|\bwithout\b)[^.;]{{0
                               re.IGNORECASE)
 # "Want me to run pytest to confirm the test passes?": an offer or a question asserts nothing.
 _QUESTION_RE = re.compile(r"\?[\s*_`)\]]*$")
-# Lines that assert nothing done: the ladder's ESCALATE / SELF_VERIFY protocol, and plans ("I'll set X in y.py").
-_NOT_A_CLAIM_RE = re.compile(r"^\W*(?:ESCALATE|SELF_VERIFY)\s*:|\bI(?:'ll|\u2019ll|\s+will)\b")
+# Lines that assert nothing done: the ladder's ESCALATE / SELF_VERIFY protocol, plans ("I'll set X in y.py"), open questions.
+_NOT_A_CLAIM_RE = re.compile(r"^\W*(?:ESCALATE|SELF_VERIFY)\s*:|\bwhether\b|\bI(?:'ll|\u2019ll|\s+will)\b")
 # Advice to the user ("To fix it, update x.py", "You could edit x.py", "- Change app.py to ..."): nothing was claimed.
 _ADVICE_RE = re.compile(
     r"^(?:[-*+]\s+|\d+[.)]\s+)?(?:(?:to|if)\b[^,]{0,80},\s*)?(?:then\s+|just\s+)?"
@@ -373,6 +391,88 @@ def count_whole_turn(report: VerificationReport, turn_diff: str) -> Verification
                    checks={**report.checks, "files_in_diff": not any(_NOT_IN_DIFF.match(c) for c in left)})
 
 
+def _texts(value: object) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for v in value.values() if isinstance(value, dict) else value:
+            yield from _texts(v)
+
+
+def _unfold(evidence: str) -> str:
+    """The log with each JSON event as its texts: a tool's output is one line of JSON, and what must start or end a line
+    ("# pass 9", "OK", "[main abc1234]") is never found in that."""
+    out: list[str] = []
+    for ln in evidence.split("\n"):
+        if ln.startswith("{"):
+            try:
+                out.extend(_texts(json.loads(ln)))
+                continue
+            except json.JSONDecodeError:
+                pass
+        out.append(ln)
+    return "\n".join(out)
+
+
+_SAYS_FAIL_RE = re.compile(r"\bfail", re.IGNORECASE)  # "it fails on the old code": the failing run was meant
+_OUT_OF_RE = re.compile(r"\b(\d+)\s*/\s*(\d+)\b")
+
+
+def _owns_up(claim: str) -> bool:
+    """The claim itself says that not all passed: "91/93 tests pass"."""
+    return bool(_SAYS_FAIL_RE.search(claim)) or any(int(a) < int(b) for a, b in _OUT_OF_RE.findall(claim))
+
+
+_GIT_WORD_RE = re.compile(r"\b(?:git(?:hub)?|commit(?:s|ted)?|branch(?:es)?|main|master|origin|remote|upstream|prs?|pull\s+requests?|tags?|"
+                          r"rebased?|worktree|repo(?:s|sitory)?|HEAD|v\d+(?:\.\d+)+|[0-9a-f]{7,40})\b|#\d+", re.IGNORECASE)
+_FIRST_WORD_RE = re.compile(r"^\W*(?:I(?:['’]ve|\s+have)?\s+)?(?:also\s+)?$", re.IGNORECASE)
+_PASSIVE_RE = re.compile(r"\b(?:is|are|its\s+\w+|and)\s+$", re.IGNORECASE)  # "the canvas is released": how it works, not a release
+_STATE_RE = re.compile(r"\b(?:already|is|are|was|were)\b", re.IGNORECASE)
+_WRITES_RE = re.compile(r">|\b(?:sed\s+-\S*i|perl\s+-\S*i|tee|mv|cp|rm|touch|patch|install|write|git\s+(?:apply|checkout|restore|rm|mv))\b|write_text|open\(")
+_EDIT_TOOL_RE = re.compile(r"edit|write|replace|create|delete|patch", re.IGNORECASE)
+_COMMAND_KEYS = ("command", "CommandLine", "cmd")
+
+
+def _what_was_run(stdout: str) -> tuple[list[str], str]:
+    """(the shell commands that worked, what may have been written to): from the calls, not from what the agent says."""
+    from rat.skills import extract_stream_tool_trace
+
+    commands: list[str] = []
+    written: list[str] = []
+    for call in extract_stream_tool_trace(stdout, limit=1_000):
+        if not call["ok"]:
+            continue
+        args = call["arguments"]
+        command = next((str(args[k]) for k in _COMMAND_KEYS if args.get(k)), "")
+        if command:
+            commands.append(command)
+            if _WRITES_RE.search(command):
+                written.append(command)
+        elif _EDIT_TOOL_RE.search(call["name"]):
+            written += [str(v) for k, v in args.items() if "path" in k.lower() or "file" in k.lower()]
+    return commands, "\n".join(written)
+
+
+def _is_git_claim(claim: str, said: re.Match[str]) -> bool:
+    """Tiles are merged and files pushed to a device too: the line has to speak of git, or begin with the deed."""
+    word = said.group(0).lower()
+    if not word.startswith(("pushed", "merged", "tagged")) or _FIRST_WORD_RE.match(claim[:said.start()]):
+        return True
+    return bool(_GIT_WORD_RE.search(claim[:said.start()] + claim[said.end():]))
+
+
+def _git_did(word: str, claim: str, commands: list[str]) -> bool:
+    """Did a git command that worked do what `word` says? A look at the log or status backs "is already committed"."""
+    w = word.lower()
+    verb = next((v for stem, v in (("commit", "commit"), ("push", "push"), ("merge", "merge|pull"), ("rebase", "rebase|pull"),
+                                   ("tag", "tag"), ("cherry", "cherry-pick"), ("pull request", "pr"), (" pr", "pr"),
+                                   ("branch", "branch|switch|checkout|worktree"), ("release", "release")) if stem in w), "")
+    if _STATE_RE.search(claim) and not re.search(r"\bI\b", claim):
+        verb += "|log|status|show|branch|rev-list|reflog"
+    ran = re.compile(rf"(?:^|[;&|(\n]|\bthen\b|\bdo\b)\s*(?:\w+=\S*\s+)*(?:git|gh)\b[^;&|\n]*?\s(?:{verb})\b", re.MULTILINE)
+    return bool(verb) and any(ran.search(c) for c in commands)
+
+
 def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     """Verify an AgentResult against evidence the agent did not write: tool output, stderr and the git diff.
 
@@ -380,7 +480,7 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     proves a test claim. So do the lines the diff adds or removes: git wrote them, not the agent's reply.
     """
     evidence = f"{evidence_log(result.stdout, agent_name=result.agent_name, agent_version=result.agent_version)}\n{result.stderr}"
-    action_ev = evidence.replace("\\n", "\n")
+    action_ev = _unfold(evidence)
     number_log = f"{evidence}\n{prompt}\n{_diff_body(result.diff)}"
     diff_files = _extract_diff_files(result.diff)
     unsupported: list[str] = []
@@ -390,19 +490,20 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
     numbers_checked = True
     actions_checked = True
 
-    last_run = last_test_outcome(evidence)
+    last_run, counted_fail = _last_test_run(action_ev)
     has_raw_test_pass = last_run == "pass"
-    has_raw_test_fail = last_run == "fail" or (result.exit_code != 0)
+    has_raw_test_fail = counted_fail or (result.exit_code != 0)
+    commands, written = _what_was_run(result.stdout)
 
     for claim in _claim_lines(result.reported_claims):
         if _QUESTION_RE.search(claim) or _NOT_A_CLAIM_RE.search(claim):
             continue
         # (a) Test-pass claim check
         if _TEST_CLAIM_RE.search(claim):
-            if has_raw_test_fail:
+            if has_raw_test_fail and not (result.exit_code == 0 and _owns_up(claim)):
                 tests_checked = False
                 unsupported.append(f"test_claim_contradicted: {claim}")
-            elif not has_raw_test_pass:
+            elif not has_raw_test_pass and not (last_run == "fail" and _owns_up(claim)):
                 unsupported.append(f"test_claim_no_evidence: {claim}")
 
         # (b) Claimed modified file paths must exist in git diff (ignore read-only explanations)
@@ -411,13 +512,15 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
                 if fref.lower() in _NOT_FILES:
                     continue
                 # A name with a space ("my notes.md") reaches here as its last word ("notes.md").
-                if not _in_files(fref, diff_files):
+                if not _in_files(fref, diff_files) and not re.search(rf"(?<![\w.-]){re.escape(fref.rsplit('/', 1)[-1])}(?![\w-])", written):
                     files_checked = False
                     unsupported.append(f"file_not_in_diff({fref}): {claim}")
 
         # (c) Numbers in claim must appear in raw logs, unless they may come from a picture the user sent
-        for num in () if "[IMAGE: " in prompt else _NUMBER_RE.findall(
-                _SOFT_NUMBER_RE.sub(" ", _LIST_MARKER_RE.sub("", claim, count=1))):
+        said_numbers = _SOFT_NUMBER_RE.sub(" ", _LIST_MARKER_RE.sub("", claim, count=1))
+        for num in () if "[IMAGE: " in prompt else (
+                m.group(1) for m in _NUMBER_RE.finditer(said_numbers)
+                if _COUNTED_RE.match(said_numbers, m.end()) or _DEED_BEFORE_RE.search(said_numbers[:m.start()])):
             if not any(re.search(rf"(?<![0-9.]){re.escape(form)}(?!\d|\.\d)", number_log)
                        for form in dict.fromkeys((num, num.replace(",", "")))):
                 numbers_checked = False
@@ -428,10 +531,13 @@ def verify_result(result: AgentResult, prompt: str = "") -> VerificationReport:
             for kind, claim_re, ev_re in _EXTERNAL_ACTION_CHECKS:
                 if ev_re.search(action_ev):
                     continue
-                if any(
-                    not _NEGATION_LEAD_RE.search(claim[max(0, m.start() - 40):m.start()])
-                    for m in claim_re.finditer(claim)
-                ):
+                said = [m for m in claim_re.finditer(claim)
+                        if not _NEGATION_LEAD_RE.search(claim[max(0, m.start() - 40):m.start()])]
+                if kind == "git_action_no_evidence":
+                    said = [m for m in said if _is_git_claim(claim, m) and not _git_did(m.group(0), claim, commands)]
+                elif kind == "deploy_claim_no_evidence":
+                    said = [m for m in said if not _PASSIVE_RE.search(claim[:m.start()])]
+                if said:
                     actions_checked = False
                     unsupported.append(f"{kind}: {claim}")
 

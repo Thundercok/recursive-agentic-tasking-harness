@@ -71,7 +71,7 @@ _WHY_REASONS = {
     "test_claim_contradicted": ("The agent said tests passed, but the test output shows failures.", "/check last runs the project check again."),
     "test_claim_no_evidence": ("The agent mentioned tests, but no test output was in the run.", "ask it to run them, or /check last."),
     "file_not_in_diff": ("The agent named a file it did not change in this turn's diff.", "/diff shows what really changed."),
-    "number_not_in_raw_log": ("A number in the answer appears nowhere in the tool output.", "/replay shows the raw run."),
+    "number_not_in_raw_log": ("A count in the answer appears nowhere in the tool output.", "/replay shows the raw run."),
     "git_action_no_evidence": ("The agent claimed a git action with no matching git output.", "check git status / git log yourself."),
     "ci_claim_no_evidence": ("The agent claimed CI passed with no matching workflow output.", "check gh run list or your CI page."),
     "deploy_claim_no_evidence": ("The agent claimed a deploy or release with no matching output.", "verify the target environment before acting."),
