@@ -6099,6 +6099,10 @@ export function WorkGraphWorkspace({
                       setSelectedIds([chatId]);
                       setInspectedNodeId(chatId);
                     }}
+                    onMenu={(e, node, pastKey) =>
+                      openTreeMenu(e, { key: `chat:${node.repoId}:${node.id}`, kind: 'chat', repoId: node.repoId, label: node.title, node, pastKey, inside: [] })
+                    }
+                    menuOpen={contextMenu !== null}
                     onOpenFiles={() => {
                       setSelectedIds([]);
                       setPickedFilePath(null);

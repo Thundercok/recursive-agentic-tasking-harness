@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   AlertTriangle,
   Columns2,
@@ -37,6 +37,10 @@ export interface ChatOrbitViewProps {
   liveAvailable?: boolean;
   room: { left: number; top: number; right: number; bottom: number };
   onOpenChat: (chatId: string, pastKey?: string) => void;
+  /** Right click on a chat: its own menu, not the map's. */
+  onMenu: (e: MouseEvent, node: WorkNode, pastKey?: string) => void;
+  /** A menu is open: the card of the chat under the pointer stays away. */
+  menuOpen?: boolean;
   /** Optional shortcut inside the right Core semicircle to jump straight to the Files (HexMap) view. */
   onOpenFiles?: () => void;
   /** Jump directly to a specific territory (`partId`) inside Files (`HexMap`). */
@@ -117,6 +121,8 @@ export function ChatOrbitView({
   liveAvailable = true,
   room,
   onOpenChat,
+  onMenu,
+  menuOpen = false,
   onOpenFiles,
   onOpenTerritory,
   onOpenFile,
@@ -351,6 +357,7 @@ export function ChatOrbitView({
               onMouseLeave={() => leavePlanet(p.node.id)}
               onFocus={() => enterPlanet(p.node.id)}
               onClick={() => onOpenChat(p.node.id, p.pastKey)}
+              onContextMenu={(e) => onMenu(e, p.node, p.pastKey)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
@@ -816,7 +823,7 @@ export function ChatOrbitView({
       )}
 
       {/* Interactive Harness Popover (pointer-events-auto with 180ms grace delay!) */}
-      {!dimmed && hovered && (() => {
+      {!dimmed && !menuOpen && hovered && (() => {
         const parentPlanet = hovered.parentChatId
           ? layout.planets.find((p) => p.node.id === hovered.parentChatId) ?? null
           : null;
@@ -841,6 +848,7 @@ export function ChatOrbitView({
             onMouseEnter={() => enterPlanet(hovered.node.id)}
             onMouseLeave={() => leavePlanet(hovered.node.id)}
             onPointerDown={(e) => e.stopPropagation()}
+            onContextMenu={(e) => onMenu(e, hovered.node, hovered.pastKey)}
             style={{ left: cardLeft, top: cardTop, width: cardW }}
             className="orbit-hover-card pointer-events-auto absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 shadow-2xl backdrop-blur-md"
           >
