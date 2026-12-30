@@ -2,12 +2,9 @@
  * Who works where on the map: every hexagon a running chat changes takes the colour of that chat, one bar gives its name,
  * and a staff stands only where the user is needed: a chat asks, or two chats change the same file.
  */
-import { pathTo, type HexNode, type HexTree } from './hexMap';
+import { isOpen, pathTo, type HexNode, type HexTree } from './hexMap';
 
 export const TINTS = 6; // --chat-1 … --chat-6 in index.css
-
-/** Chats whose changes are not finished: two of them on one file are in each other's way. */
-const OPEN = new Set<HexNode['status']>(['running', 'queued', 'needs_you', 'red']);
 
 export interface ChatOnMap {
   id: string;
@@ -64,7 +61,7 @@ export function chatsOnMap(tree: HexTree, cells: readonly string[], tintsOf: Ret
     return undefined;
   };
 
-  const open = [...tree.values()].filter((n) => n.kind === 'chat' && OPEN.has(n.status) && n.touchedTargets?.some((t) => t.startsWith('file:')));
+  const open = [...tree.values()].filter((n) => isOpen(n) && n.touchedTargets?.some((t) => t.startsWith('file:')));
   open.sort((a, b) => a.id.localeCompare(b.id));
   const running = open.filter((n) => n.status === 'running');
   const tint = tintsOf(running.map((n) => n.id));

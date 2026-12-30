@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { barSpot, chatsOnMap, createTints, shortName, TINTS } from './hexChats';
-import { buildHexTree, type RepoGraphPayload } from './hexMap';
+import { buildHexTree, layLevel, ROOT, type RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
 
 const files = (dir: string, count: number): Array<[string, number, number]> => Array.from({ length: count }, (_, i) => [`${dir}/f${i}.ts`, 1000 - i, 0]);
@@ -45,6 +45,19 @@ test('a file that is not drawn by itself colours what holds it, always the same 
   assert.equal(total, 3);
   assert.ok([...a.chats[0].cells.keys()].every((i) => i >= 1));
   assert.deepEqual([...plan(cells, chat('a', 'running', ['lib/f80.ts'])).chats[0].cells.keys()].every((i) => a.chats[0].cells.has(i)), true);
+});
+
+test('a file that a chat changes has a hexagon of its own in its part, also where most files have none', () => {
+  const far = ['lib/f70.ts', 'lib/f88.ts'];
+  const lib = (...chats: Array<{ node: WorkNode }>) => layLevel(buildHexTree(GRAPH, {}, chats, {}, 2000), ROOT).find((b) => b.node.id === 'part:lib')!.cells;
+  assert.equal(lib().some((n) => n.id === 'file:lib/f88.ts'), false);
+  const cells = lib(chat('a', 'running', far));
+  assert.equal(cells.length, lib().length);
+  assert.equal(new Set(cells.map((n) => n.id)).size, cells.length);
+  for (const f of far) assert.ok(cells.some((n) => n.id === `file:${f}`), f);
+  const painted = [...plan(cells.map((n) => n.id), chat('a', 'running', far)).chats[0].cells.values()];
+  assert.equal(painted.filter((files) => files === 1).length, 2); // and its own hexagon, which stands for no file
+  assert.equal(lib(chat('a', 'done', far)).some((n) => n.id === 'file:lib/f88.ts'), false);
 });
 
 test('a chat whose files are all new is not painted anywhere it does not belong', () => {
