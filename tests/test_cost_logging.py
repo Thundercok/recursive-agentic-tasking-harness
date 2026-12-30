@@ -1,4 +1,4 @@
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from rat.runlog import RunLogEntry, append_entry, read_entries
@@ -257,7 +257,7 @@ RATE = 0.000001  # dollars per weight
 def _priced(times: float = 1.0, model: str = "sonnet", source: str = "provider") -> RunLogEntry:
     """A run of weight 32*100 + 100*50 + 40*200 + 1*3800 = 20,000."""
     return _entry(model=model, cost_usd=20_000 * RATE * times, cost_source=source, input_tokens=100, output_tokens=50,
-                  cache_write_tokens=200, cache_read_tokens=3_800)
+                  cache_write_tokens=200, cache_read_tokens=3_800, timestamp="2026-12-31T00:00:00+00:00")
 
 
 def _stopped():
@@ -327,3 +327,17 @@ def test_the_cost_report_says_what_is_estimated() -> None:
     out = format_report(summarize([billed, guessed], 7, now=now, tz=timezone.utc), 7)
     assert "$1.50" in out and line in out
     assert "estimated" not in format_report(summarize([billed], 7, now=now, tz=timezone.utc), 7)
+
+
+def test_rows_logged_before_claudes_output_tokens_were_fixed_are_not_used_for_an_estimate() -> None:
+    """Before 721087e a Claude row's output_tokens was the figure a message starts with, a few tokens, so its rate per
+    weight came out high, and so did the estimate of a stopped run. Nothing in such a row tells it apart but its time."""
+    import pytest
+
+    from rat.pricing import estimate_from_split
+
+    old = [replace(_priced(3.0), timestamp="2026-12-29T23:00:00+00:00")] * 6
+    old += [replace(_priced(3.0), timestamp="2026-12-30T11:00:00+07:00")]  # 04:00 UTC, before the fix
+    new = [replace(_priced(), timestamp="2026-12-30T05:00:00+00:00")] * 5
+    assert estimate_from_split(_stopped(), "sonnet", old + new) == pytest.approx(1.0)
+    assert estimate_from_split(_stopped(), "sonnet", old) is None  # only rows with the low output: no estimate

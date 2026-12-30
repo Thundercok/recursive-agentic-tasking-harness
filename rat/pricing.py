@@ -10,6 +10,7 @@ import json
 import statistics
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -46,6 +47,19 @@ def estimate_cost(prices: dict[str, float], model: str, agent: str, billable_tok
 
 
 MIN_PRICED = 5  # fewer priced runs of a model say too little about its rate
+# Commit 721087e (2026-12-30 11:46 +07:00): until then a Claude row's output_tokens was the figure a message starts
+# with, a few tokens, so its rate per weight is too high. No field of a row tells it apart, so its time does. A row
+# written later by a checkout that had not pulled that commit yet still counts: the time is the best there is.
+OUTPUT_TOKENS_FIXED = datetime(2026, 12, 30, 4, 46, 14, tzinfo=timezone.utc)
+
+
+def _counts_output_in_full(timestamp: str) -> bool:
+    """The row was logged after Claude's output tokens were counted to the end of each message; False when undated."""
+    try:
+        when = datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        return False
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)) >= OUTPUT_TOKENS_FIXED
 
 
 def _weight(uncached: int | None, output: int | None, cache_write: int | None, cache_read: int | None) -> int:
@@ -55,11 +69,12 @@ def _weight(uncached: int | None, output: int | None, cache_write: int | None, c
 
 def estimate_from_split(split: TokenSplit, model: str, priced: Iterable[RunLogEntry]) -> float | None:
     """Dollars of a run that reported none (RAT stopped it before the CLI's last event), at the median rate of the runs
-    of `model` that the CLI priced; None with fewer than MIN_PRICED of those."""
+    of `model` that the CLI priced since OUTPUT_TOKENS_FIXED; None with fewer than MIN_PRICED of those."""
     weight = _weight(split.input, split.output, split.cache_write, split.cache_read)
     rates = []
     for e in priced:
-        if model and e.model == model and e.cost_usd and e.cost_source not in ("estimated", "table"):
+        if (model and e.model == model and e.cost_usd and e.cost_source not in ("estimated", "table")
+                and _counts_output_in_full(e.timestamp)):
             if w := _weight(e.input_tokens, e.output_tokens, e.cache_write_tokens, e.cache_read_tokens):
                 rates.append(e.cost_usd / w)
     if not weight or len(rates) < MIN_PRICED:
