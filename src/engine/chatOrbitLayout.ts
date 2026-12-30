@@ -235,6 +235,13 @@ function chooseOutwardLabelPlacement(moonX: number, moonY: number, parentX: numb
   return dy < 0 ? 'top' : 'bottom';
 }
 
+/** The large sun at the right edge, the same for a project and for Projects. */
+export function sunPlace(width: number, height: number, right: number, cy: number): { cx: number; cy: number; r: number; edgeX: number } {
+  const r = Math.min(460, Math.max(300, height * 0.56));
+  const edgeX = width - right - Math.min(235, Math.max(176, width * 0.18));
+  return { cx: edgeX + r, cy, r, edgeX };
+}
+
 export function computeChatOrbitLayout(
   project: string,
   chats: readonly ChatOrbitInput[],
@@ -249,11 +256,7 @@ export function computeChatOrbitLayout(
   const safeLeft = Math.max(108, room.left + 92);
   const midY = (safeTop + safeBottom) / 2;
 
-  const coreR = Math.min(460, Math.max(300, H * 0.56));
-  const coreVisible = Math.min(235, Math.max(176, W * 0.18));
-  const coreCx = W - room.right + coreR - coreVisible;
-  const coreCy = midY;
-  const edgeX = coreCx - coreR;
+  const { cx: coreCx, cy: coreCy, r: coreR, edgeX } = sunPlace(W, H, room.right, midY);
 
   let running = 0;
   let needsYou = 0;

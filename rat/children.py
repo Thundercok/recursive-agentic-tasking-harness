@@ -1,7 +1,7 @@
 """Chats that a chat opens by itself, for the parts of its job: `python -m rat.children open -- '<job>' '<job>'`.
 
-An agent runs that inside its turn and ends the turn. ExecutionManager.run_children starts the children one after the
-other and, when all of them have ended, sends their results to the chat that opened them, which then goes on. A child
+An agent runs that inside its turn and ends the turn. ExecutionManager.run_children starts the children, in one folder one
+after the other and in the copies of several projects (rat.across) side by side, and, when all of them have ended, sends their results to the chat that opened them, which then goes on. A child
 may open its own children. Depth, number and tokens are limited for the whole family.
 
 The state is the links file of `rat.subchat`: a child opened here has "by": "agent", and the chat the user types in has
@@ -28,6 +28,7 @@ from rat.turn_budget import loop_token_budget
 MAX_LEVELS = 3  # the chat the user types in is level 1
 MAX_CHILDREN = 6
 MAX_FAMILY = 12
+AT_ONCE = 3  # chats that work side by side, each in its own project; a cap on tokens is overrun by two of them at most
 STALE_S = 3600.0  # left waiting this long after RAT was closed: not started by surprise when it opens again
 WAKE_HEAD = "[SMALLER CHATS ENDED"
 SETTLED = frozenset({"done", "failed", "cancelled", "skipped"})  # the others: waiting, running, open, asks
@@ -95,7 +96,8 @@ def family_of(links: Links, chat_id: str) -> str:
 
 
 def spent(store, project: Path, links: Links, family: str) -> int:
-    """Tokens of every chat opened for one request, also of those that work in other projects and what these opened."""
+    """Tokens of every chat opened for one request, also of those that work in other projects and what these opened;
+    without those the user has seen before they said to go on (rat.across more)."""
     above = next((Path(link["above"]) for link in links.values() if link.get("above") and link.get("family") == family), None)
     if above is not None:
         return spent(store, above, subchat.load_links(store, above), family)
@@ -104,7 +106,18 @@ def spent(store, project: Path, links: Links, family: str) -> int:
         folder = folder_of(project, links[cid])
         inside = [c for c in _family(subchat.load_links(store, folder), family)] if links[cid].get("in") else []
         total += sum(t.tokens or 0 for c in (cid, *inside) for t in store.load_turns(folder, chat_id=c))
-    return total
+    return total - _seen(links, family)
+
+
+def _seen(links: Links, family: str) -> int:
+    return max((int(links[c].get("seen") or 0) for c in _family(links, family)), default=0)
+
+
+def go_on_over_cap(store, project: Path, links: Links, family: str, again: Sequence[str]) -> None:
+    """The user said yes to a cap's worth more for this request: what is spent so far no longer counts for it."""
+    seen = spent(store, project, links, family) + _seen(links, family)
+    for cid in again:
+        links[cid]["seen"] = seen
 
 
 def open_children(store, project: Path, parent_id: str, tasks: Sequence[str], owner: int) -> list[str]:
@@ -223,10 +236,15 @@ def skip_over_cap(store, project: Path, links: Links) -> None:
                     f"not started: the shared cap of {loop_token_budget():,} tokens is used up", False, head="skipped"))
 
 
-def next_waiting(links: Links) -> str | None:
-    """The deepest one first, so a branch is finished before the next one starts; else in the order they were opened."""
+def to_start(links: Links) -> list[str]:
+    """The chats to start while none works in the folder of the links: those in projects' copies side by side, else one.
+    The deepest one first, so a branch is finished before the next one starts; else in the order they were opened."""
     ready = [c for c, link in links.items() if by_agent(link) and link["status"] == "waiting" and is_mine(link)]
-    return max(ready, key=lambda c: len(subchat.ancestors(links, c)), default=None)
+    ready.sort(key=lambda c: -len(subchat.ancestors(links, c)))
+    # "open" too: that one waits for smaller chats, which work in its copy
+    at_work = sum(by_agent(link) and bool(link.get("in")) and link["status"] in ("running", "open") for link in links.values())
+    apart = [c for c in ready if links[c].get("in")][:max(0, AT_ONCE - at_work)]
+    return apart or ([] if at_work else [c for c in ready if not links[c].get("in")][:1])
 
 
 def finished_parents(links: Links) -> list[str]:

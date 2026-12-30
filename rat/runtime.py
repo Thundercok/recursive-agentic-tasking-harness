@@ -523,7 +523,7 @@ class ExecutionManager:
             return any(r.project_dir == project for r in self._runs.values())
 
     def run_children(self, only: Path | None = None) -> None:
-        """Start the next chat that an agent opened, and wake each chat whose children have all ended. `only`: in this
+        """Start the next chats that agents opened, and wake each chat whose children have all ended. `only`: in this
         one project."""
         with self._lock:
             if self._draining:
@@ -567,20 +567,22 @@ class ExecutionManager:
                         link["told"] = True
                 if children.by_agent(links.get(parent)):
                     links[parent]["status"] = "running"
-            places = {project, *(children.folder_of(project, link) for link in links.values())}
-            child = None if wake or any(self.running_in(p) for p in places) else children.next_waiting(links)
-            if child is not None:
+            start = [] if wake or self.running_in(project) else children.to_start(links)
+            for child in start:
                 links[child]["status"] = "running"
                 self._note_child(project, links[child], "started")
         for parent, message in wake.items():
             children.goes_on(store, links, parent)
             self.submit(project, parent, message)
-        if child is not None:
-            cfg = self.sessions.get_config(project, links[child]["parent"])
-            cfg = replace(cfg, mode="build") if cfg.mode == AUTO else cfg
-            folder = children.folder_of(project, links[child])
-            self.sessions.set_config(folder, child, cfg, as_default=False)
-            self.submit(folder, child, subchat.subchat_framing(links[child]["task"]), config=cfg)
+        for child in start:
+            try:
+                cfg = self.sessions.get_config(project, links[child]["parent"])
+                cfg = replace(cfg, mode="build") if cfg.mode == AUTO else cfg
+                folder = children.folder_of(project, links[child])
+                self.sessions.set_config(folder, child, cfg, as_default=False)
+                self.submit(folder, child, subchat.subchat_framing(links[child]["task"]), config=cfg)
+            except Exception:  # the others still start; this one is noted as lost (_note_lost)
+                warn("runtime: smaller chat %s not started", child)
 
     def _note_child(self, project: Path, link: dict, how: str) -> None:
         from rat.children import name_of

@@ -22,6 +22,8 @@ interface HexMapProps {
   pickedPartId?: string | null;
   /** Incrementing this counter returns HexMap to the root territory overview. */
   resetTick?: number;
+  /** True while one is on the way here from the chats: what was picked is gone to after that. */
+  hold?: boolean;
   /** When false, falls back directly to deterministic stub RepoGraph data without erroring. */
   liveAvailable?: boolean;
   room: Room;
@@ -51,6 +53,7 @@ export function HexMap({
   pickedFilePath = null,
   pickedPartId = null,
   resetTick = 0,
+  hold = false,
   liveAvailable = true,
   room,
   onFocus,
@@ -156,11 +159,11 @@ export function HexMap({
   const wentTo = useRef<string | null>(null);
   useEffect(() => {
     if (!goTo) wentTo.current = null;
-    if (!goTo || goTo === wentTo.current || !tree.has(goTo)) return;
+    if (hold || !goTo || goTo === wentTo.current || !tree.has(goTo)) return;
     wentTo.current = goTo;
     if (goTo.startsWith('part:')) void sceneRef.current?.go(goTo);
     else sceneRef.current?.reveal(goTo);
-  }, [goTo, tree]);
+  }, [goTo, hold, tree]);
 
   const resetDone = useRef(resetTick); // a new map starts at the project
   useEffect(() => {

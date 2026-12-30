@@ -41,8 +41,8 @@ and does it outside RAT, in Claude Code in `~/Documents/Github`, because RAT has
 ## Order of work, each step usable alone
 
 All four steps are built (2026-12-30; steps 3 and 4 are `rat/across.py`: `open`, `run`, `merge`). "Uncommitted work" means changes to files git knows;
-a project with only new, unknown files is worked on. The Projects screen is a universe: each project a system inside it, its chats planets,
-their smaller chats moons (`src/engine/universeLayout.ts`).
+a project with only new, unknown files is worked on. The Projects screen is one solar system: Projects is the sun, each project a planet on its
+orbit, with a piece of its ring for each chat (`src/engine/universeLayout.ts`).
 
 1. Projects and each project have a home chat; writing there answers there. The sidebar shows the tree above, in the same step.
 2. Chats started from the web desk can open smaller chats. Today only the terminal runs them.
@@ -56,7 +56,7 @@ their smaller chats moons (`src/engine/universeLayout.ts`).
 - Home chats keep a short memory, like smaller chats do, so that none becomes the one giant chat.
 - Projects and project do not count towards the 3 levels. Projects may open one chat per project instead of 6. The cap of 400,000 tokens per
   request stays, for all of them together.
-- Projects are worked on one after the other at first, not at the same time.
+- Projects are worked on side by side, three at a time (`AT_ONCE` in `rat/children.py`); in one folder still one after the other.
 
 ## Not in this
 
