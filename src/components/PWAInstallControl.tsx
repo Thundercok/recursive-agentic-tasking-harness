@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallControlProps {
   variant?: 'settings' | 'compact';
@@ -104,20 +104,5 @@ export function PWAInstallControl({
       Open RAT in Safari on iPad or Chrome/Edge to install it to your home screen for full-screen
       supervision.
     </p>
-  );
-}
-
-export function OfflineIndicator() {
-  const isOnline = useOnlineStatus();
-  if (isOnline) return null;
-
-  return (
-    <div
-      role="status"
-      data-testid="offline-indicator"
-      className="shrink-0 border-b border-[var(--warning)]/40 bg-[var(--bg-subtle)] px-4 py-2 text-[13px] text-[var(--warning)]"
-    >
-      Offline — showing cached view. Live agent actions resume when reconnected.
-    </div>
   );
 }

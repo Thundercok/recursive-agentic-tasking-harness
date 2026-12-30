@@ -5,6 +5,7 @@ import { patchGraphSnapshot, readGraphSnapshot } from './engine/graphCache';
 import { hasChat, SAMPLE_LINE_DATA, type LineData } from './engine/line';
 import { readKeepAwakePref, writeKeepAwakePref } from './engine/pwaHelpers';
 import type { RepoTurnRequest } from './engine/repoTurn';
+import { useReachable } from './hooks/useReachable';
 import { STOPPED, stopChatElsewhere, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
@@ -26,7 +27,6 @@ import {
   type WorkGraphOverlay,
   type WorkNode,
 } from './engine/workGraph';
-import { OfflineIndicator } from './components/PWAInstallControl';
 import { SettingsView } from './components/SettingsView';
 
 const ONLY_A_SAMPLE = 'These projects are a sample. RAT is not running, so nothing was sent.';
@@ -155,16 +155,13 @@ function RatApp() {
     refreshInFlightRef.current = true;
     const isLight = opts?.light === true;
     if (!isLight) setLineLoading(true);
+    let answered = true;
     void refreshUsage();
     if (!isLight) void refreshArchiveData();
     try {
       const res = await apiFetch(`/api/rat/line?archived=1${isLight ? '' : '&boards=10'}`);
       setAuthRequired(res.status === 401);
       if (!res.ok) {
-        if (!isLight) {
-          setLineData(SAMPLE_LINE_DATA);
-          setLineIsSample(true);
-        }
         return;
       }
       const payload = (await res.json()) as Partial<LineData> & { available?: boolean; boards?: BoardProjectPayload[] };
@@ -186,14 +183,10 @@ function RatApp() {
         setLineIsSample(true);
       }
     } catch {
-      if (!isLight) {
-        setLineData(SAMPLE_LINE_DATA);
-        setBoardPayloads([]);
-        setLineIsSample(true);
-      }
+      answered = false; // out of reach: what was read last stays, and the line at the top says so
     } finally {
       refreshInFlightRef.current = false;
-      setLineSettled(true);
+      if (answered) setLineSettled(true);
       if (!isLight) setLineLoading(false);
     }
   }, [refreshArchiveData, refreshUsage]);
@@ -201,6 +194,11 @@ function RatApp() {
   useEffect(() => {
     void refreshLineData();
   }, [refreshLineData]);
+
+  const reachable = useReachable(() => {
+    void refreshLineData();
+    void readHealth();
+  });
 
   const handleSaveApiToken = useCallback(
     (e: FormEvent) => {
@@ -507,8 +505,15 @@ function RatApp() {
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Offline connectivity notice */}
-        <OfflineIndicator />
+        {!reachable && (
+          <div
+            role="status"
+            data-testid="unreachable-line"
+            className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-1.5 text-[12.5px] text-[var(--warning)]"
+          >
+            RAT is not reachable. Trying again; nothing can be sent until it is back.
+          </div>
+        )}
 
         {/* Remote API token prompt when 401 is returned */}
         {authRequired && (
@@ -619,6 +624,7 @@ function RatApp() {
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}
+            reachable={reachable}
             loading={lineLoading}
             onRefresh={(opts?: { light?: boolean }) => void refreshLineData(opts)}
             onDispatchWorkStep={handleDispatchWorkStep}

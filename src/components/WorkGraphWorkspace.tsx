@@ -227,6 +227,8 @@ export interface WorkGraphWorkspaceProps {
   savedOverlay?: WorkGraphOverlay;
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
   liveAvailable: boolean;
+  /** False while RAT's server does not answer: nothing can be sent then. */
+  reachable: boolean;
   loading: boolean;
   onRefresh: (opts?: { light?: boolean }) => void;
   onDispatchWorkStep: (params: DispatchWorkStep) => string;
@@ -368,6 +370,7 @@ export function WorkGraphWorkspace({
   savedOverlay,
   onChangeOverlay,
   liveAvailable,
+  reachable,
   loading,
   onRefresh,
   onDispatchWorkStep: dispatchStep,
@@ -2766,7 +2769,7 @@ export function WorkGraphWorkspace({
   const handleResolveNeedsYou = useCallback(
     (node: WorkNode, answer: string) => {
       const trimmed = answer.trim();
-      if (!trimmed) return;
+      if (!trimmed || !reachable) return;
       const convId = onAnswerWorkStep(node, trimmed, laneSettings);
       const nextWaiting = pickNextAfterResolve(waitingItems, node.id);
       const wasInspecting = inspectedNodeId === node.id;
@@ -2799,6 +2802,7 @@ export function WorkGraphWorkspace({
       inspectedNodeId,
       laneSettings,
       onAnswerWorkStep,
+      reachable,
       waitingItems,
     ]
   );
@@ -2868,7 +2872,7 @@ export function WorkGraphWorkspace({
     const text = promptDraft.trim();
     const imgPrefix = dockImages.map((img) => img.path).join('\n');
     const raw = [imgPrefix, text].filter(Boolean).join('\n\n');
-    if (!raw) return;
+    if (!raw || !reachable) return;
 
     // Intercept RAT CLI slash commands (/build, /plan, /effort, /agent, /race, /group, /autogroup, /merge, /quota, /diet, /lean, /doctor, /handoff, /trim, /undo, etc.)
     if (text.startsWith('/') && dockImages.length === 0) {
@@ -3007,6 +3011,7 @@ export function WorkGraphWorkspace({
     pendingSpawn,
     positionedById,
     promptDraft,
+    reachable,
     selectedAgent,
     selectedNodes,
     singleSelectedNeedsYou,
@@ -3567,6 +3572,7 @@ export function WorkGraphWorkspace({
   }, [activeRepo.repoId, next.action?.key, promptDraft]);
 
   const handleDockButton = () => {
+    if (!reachable) return;
     if (isReplyingInDeepChat || dockButton.click === 'send') {
       handleSubmitDock();
       return;
@@ -7655,9 +7661,8 @@ export function WorkGraphWorkspace({
                   type="button"
                   data-testid="dock-send-btn"
                   disabled={
-                    isReplyingInDeepChat
-                      ? !promptDraft.trim() && dockImages.length === 0
-                      : dockButton.disabled
+                    !reachable ||
+                    (isReplyingInDeepChat ? !promptDraft.trim() && dockImages.length === 0 : dockButton.disabled)
                   }
                   title={isReplyingInDeepChat ? 'Send message (Enter)' : dockButton.title}
                   onClick={handleDockButton}
