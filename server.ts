@@ -22,6 +22,7 @@ import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from '.
 import { requestGuard } from './server/requestGuard.ts';
 import { apiTokenFromEnv, apiTokenGuard, exposureNotice, openBindRefusal } from './server/apiToken.ts';
 import { killAllGroups } from './server/childGroups.ts';
+import { APP_VERSION } from './server/appVersion.ts';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -90,7 +91,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      version: '1.0.0',
+      version: APP_VERSION,
       hasGeminiKey: Boolean(getGeminiApiKey()),
       geminiKeySource: geminiKeySource(),
       hasPythonBridge: Boolean(pythonRunner) && pythonBridge.ok !== false,
@@ -322,7 +323,7 @@ async function startServer() {
   const bound = server.address();
   const shownPort = bound && typeof bound === 'object' ? bound.port : port;
   const url = `http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${shownPort}`;
-  console.log(`RAT host v1.0.0 (${isProduction ? 'production' : 'development'}) listening on ${url}`);
+  console.log(`RAT host v${APP_VERSION} (${isProduction ? 'production' : 'development'}) listening on ${url}`);
   const exposure = exposureNotice(HOST, apiTokenFromEnv(), url);
   if (exposure) (exposure.startsWith('warning') ? console.warn : console.log)(exposure);
 

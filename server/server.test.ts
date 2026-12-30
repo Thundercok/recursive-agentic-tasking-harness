@@ -1,3 +1,4 @@
+import { readAppVersion } from './appVersion.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
@@ -92,7 +93,7 @@ test('Express API server routes enforce health, security headers, JSON errors, a
   assert.equal(healthRes.headers.get('x-powered-by'), null);
   const healthJson = (await healthRes.json()) as { ok: boolean; version: string };
   assert.equal(healthJson.ok, true);
-  assert.equal(healthJson.version, '1.0.0');
+  assert.equal(healthJson.version, readAppVersion());
 
   // 2. Malformed JSON returns structured 400 JSON instead of HTML stack trace
   const badJsonRes = await fetch(`${baseUrl}/api/rat/exec`, {

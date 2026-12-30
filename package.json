@@ -1,7 +1,7 @@
 {
   "name": "rat-desk-web",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "HOST=127.0.0.1 PORT=3000 NODE_ENV=development tsx server.ts",
