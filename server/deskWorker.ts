@@ -52,6 +52,7 @@ function lastLine(text: string): string {
 }
 
 class DeskWorker {
+  private readonly pool: DeskWorkerPool;
   readonly child: ChildProcessWithoutNullStreams;
   readonly envKey: string;
   ready = false;
@@ -62,12 +63,8 @@ class DeskWorker {
   private stderrTail = '';
   private readyWaiters: Array<(ok: boolean, why: string) => void> = [];
 
-  constructor(
-    private readonly pool: DeskWorkerPool,
-    child: ChildProcessWithoutNullStreams,
-    key: string,
-    startTimeoutMs: number
-  ) {
+  constructor(pool: DeskWorkerPool, child: ChildProcessWithoutNullStreams, key: string, startTimeoutMs: number) {
+    this.pool = pool;
     this.child = child;
     this.envKey = key;
     child.unref(); // an idle worker must not keep the server (or a test) alive; a pending request's timer does
@@ -164,7 +161,10 @@ export class DeskWorkerPool {
   private readonly killFn: NonNullable<DeskWorkerPoolOptions['kill']>;
   private readonly timedOut: (ms: number) => string;
 
-  constructor(private readonly opts: DeskWorkerPoolOptions) {
+  private readonly opts: DeskWorkerPoolOptions;
+
+  constructor(opts: DeskWorkerPoolOptions) {
+    this.opts = opts;
     const fromEnv = Number.parseInt(process.env.RAT_DESK_WORKERS ?? '', 10);
     this.size = Math.max(1, Math.min(8, opts.size ?? (Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : 2)));
     this.startTimeoutMs = opts.startTimeoutMs ?? 20_000;

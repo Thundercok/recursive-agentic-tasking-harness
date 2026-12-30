@@ -22,7 +22,11 @@ export class RatReadCache {
   private readonly stale = new WeakSet<Promise<unknown>>();
   private epoch = 0;
 
-  constructor(private readonly maxEntries = MAX_CACHE_ENTRIES) {}
+  private readonly maxEntries: number;
+
+  constructor(maxEntries = MAX_CACHE_ENTRIES) {
+    this.maxEntries = maxEntries;
+  }
 
   private makeKey(key: string): string {
     return `${isStubModeEnabled() ? 'stub' : 'live'}:${key}`;
