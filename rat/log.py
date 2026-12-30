@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import os
-from logging.handlers import RotatingFileHandler
 
 _logger = logging.getLogger("rat")
 _ready = False
@@ -17,6 +16,8 @@ def _setup() -> None:
     _logger.propagate = False
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     try:
+        from logging.handlers import RotatingFileHandler  # here, not at the top: it pulls in socket (~5 ms per process)
+
         from rat.config import load_config
         path = load_config().state_dir / "rat.log"
         path.parent.mkdir(parents=True, exist_ok=True)

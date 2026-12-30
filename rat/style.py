@@ -62,3 +62,18 @@ MODE_STYLES: dict[str, str] = {
 def paint(text: str, style: str) -> str:
     """`style` + text + reset; plain text when colors are off."""
     return f"{style}{text}{RESET}" if style else text
+
+
+_SUB_BLOCKS = (" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█")
+
+
+def smooth_bar(remaining_pct: float, width: int = 10) -> str:
+    """80-step sub-block progress bar (visibly moves on every ~1.25% change)."""
+    clamped = max(0.0, min(100.0, remaining_pct))
+    eighths = round((clamped / 100.0) * width * 8)
+    full, rem = divmod(eighths, 8)
+    if full >= width:
+        return "█" * width
+    if rem > 0:
+        return ("█" * full) + _SUB_BLOCKS[rem] + ("░" * (width - full - 1))
+    return ("█" * full) + ("░" * (width - full))

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.request
 
 from rat.adapters import ollama
 
@@ -24,7 +25,7 @@ def test_prewarm_ollama_posts_empty_prompt_and_keep_alive(monkeypatch):
         return _FakeResp()
 
     monkeypatch.setattr(ollama.shutil, "which", lambda _name: "/usr/local/bin/ollama")
-    monkeypatch.setattr(ollama.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
     assert ollama.prewarm_ollama("qwen3:4b-instruct", keep_alive="15m") is True
     assert seen == [
@@ -46,6 +47,6 @@ def test_prewarm_ollama_swallows_connection_errors(monkeypatch):
         raise urllib.error.URLError("connection refused")
 
     monkeypatch.setattr(ollama.shutil, "which", lambda _name: "/usr/local/bin/ollama")
-    monkeypatch.setattr(ollama.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
     assert ollama.prewarm_ollama("qwen3:4b-instruct") is False

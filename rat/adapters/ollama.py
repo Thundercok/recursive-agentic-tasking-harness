@@ -7,8 +7,6 @@ import shutil
 import subprocess
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from rat import lifeline
@@ -55,6 +53,9 @@ def prewarm_ollama(
     """Load `model` into Ollama's memory without generating tokens. Best-effort; returns True on 200."""
     if not model or shutil.which("ollama") is None:
         return False
+    import urllib.error  # here, not at the top: urllib.request pulls in http.client and ssl (~15 ms on every engine import)
+    import urllib.request
+
     payload = json.dumps({"model": model, "prompt": "", "stream": False, "keep_alive": keep_alive}).encode("utf-8")
     req = urllib.request.Request(endpoint, data=payload, headers={"Content-Type": "application/json"}, method="POST")
     try:

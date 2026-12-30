@@ -10,14 +10,25 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from rat.adapters.base import Budget
 from rat.config import check_state_dir, load_config
 from rat.lanes import LANES
-from rat.engine import WakeupEngine
 from rat.runlog import read_entries
 from rat.vitals import find_latest_sessions, inspect_antigravity_session, inspect_claude_session
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, paint
+
+if TYPE_CHECKING:
+    from rat.engine import WakeupEngine
+
+
+def __getattr__(name: str):
+    # rat.engine pulls in every adapter (~0.2 s); import it only once a command needs an engine, not for --help.
+    if name == "WakeupEngine":
+        from rat.engine import WakeupEngine
+
+        return WakeupEngine
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 _LANE_NAMES: tuple[str, ...] = tuple(ln.name for ln in LANES)
@@ -126,7 +137,7 @@ def cmd_status(engine: WakeupEngine) -> int:
             bc = C_ERROR if r.d7_rem < 15 else (C_WARN if r.d7_rem < 40 else C_OK)
             t = "~" if r.quota_source == "estimated" else ""
             d7_col = f"{t}{r.d7_rem:.0f}%".rjust(4)
-            from rat.ui.text import smooth_bar  # rat.ui pulls in rich and prompt_toolkit: not for every command
+            from rat.style import smooth_bar  # not rat.ui.text: the rat.ui package pulls in rich and prompt_toolkit
 
             detail = f"7d left {d7_col} {_c(smooth_bar(r.d7_rem, 10), bc)}"
             if r.h5_rem is not None:
@@ -325,6 +336,8 @@ def cmd_run(engine: WakeupEngine, args: argparse.Namespace) -> int:
     if not workdir.is_dir():
         print(f"rat: --workdir {workdir} is not a folder.", file=sys.stderr)
         return 2
+    from rat.adapters.base import Budget
+
     budget = Budget(max_steps=10, max_seconds=args.timeout)
 
     if args.race:
@@ -665,6 +678,29 @@ def main(argv: list[str] | None = None) -> int:
         return 141
 
 
+def _engine_for(cmd: str | None, cfg) -> WakeupEngine:
+    """The engine a command needs. history, quota, vitals, efficiency and clean read only the config and the store, so
+    they get just those: rat.engine imports every adapter (~0.15 s) before anything is printed."""
+    if cmd in ("history", "quota", "vitals", "efficiency", "clean"):
+        from rat.store import WorkspaceStore
+
+        return SimpleNamespace(cfg=cfg, store=WorkspaceStore(cfg))  # type: ignore[return-value]
+    from rat.engine import WakeupEngine
+
+    return WakeupEngine(cfg)
+
+
+class _VersionAction(argparse.Action):
+    """`--version`, looked up only when asked: importlib.metadata costs ~20 ms on every other command."""
+
+    def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, help="show program's version number and exit"):
+        super().__init__(option_strings=option_strings, dest=dest, default=default, nargs=0, help=help)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser._print_message(f"rat {_version()}\n", sys.stdout)
+        parser.exit()
+
+
 def _main(argv: list[str] | None = None) -> int:
     raw_argv = _normalize_argv(list(sys.argv[1:] if argv is None else argv))
     argv = raw_argv
@@ -684,7 +720,7 @@ def _main(argv: list[str] | None = None) -> int:
         epilog=_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p.add_argument("--version", action="version", version=f"rat {_version()}")
+    p.add_argument("--version", action=_VersionAction)
     p.add_argument("-p", "--project", dest="top_project", default=None, metavar="PROJECT",
                    help="open the shell in this project, or run a task there (a folder, or a project name rat knows)")
     sub = p.add_subparsers(dest="cmd", metavar="{shell,status,vitals,efficiency,router,history,quota,evolve,run,job}")
@@ -820,7 +856,7 @@ def _main(argv: list[str] | None = None) -> int:
         if args.lane != "credits" and not 0 <= args.seven_day <= 100:
             p_quota.error(f"{args.seven_day} is not a percent between 0 and 100")
 
-    engine = WakeupEngine(cfg)
+    engine = _engine_for(args.cmd, cfg)
 
     if args.cmd in (None, "shell"):
         proj: Path | None = None

@@ -382,19 +382,8 @@ def _is_narration(markdown_text: str) -> bool:
     return not t.startswith(("#", "-", "*", "|", "```", ">", "1.", "!")) and "![" not in t
 
 
-_SUB_BLOCKS = (" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█")
-
-
-def smooth_bar(remaining_pct: float, width: int = 10) -> str:
-    """80-step sub-block progress bar (visibly moves on every ~1.25% change)."""
-    clamped = max(0.0, min(100.0, remaining_pct))
-    eighths = round((clamped / 100.0) * width * 8)
-    full, rem = divmod(eighths, 8)
-    if full >= width:
-        return "█" * width
-    if rem > 0:
-        return ("█" * full) + _SUB_BLOCKS[rem] + ("░" * (width - full - 1))
-    return ("█" * full) + ("░" * (width - full))
+# smooth_bar lives in rat.style so `rat status` can draw bars without importing rich and prompt_toolkit.
+from rat.style import _SUB_BLOCKS, smooth_bar  # noqa: E402,F401
 
 
 def diff_stats(diff_text: str) -> tuple[int, int, int]:
