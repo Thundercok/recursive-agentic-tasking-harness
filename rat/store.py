@@ -63,6 +63,17 @@ class ChatMeta:
     failed: bool = False  # the last turn was rejected
     refused: bool = False  # the last message never got an answer (`SessionTurn.refused`); the rest is from before it
     capped: bool = False  # the last turn was cut off at its cap (`SessionTurn.capped`)
+    changed_ns: int = 0  # its file's mtime: which of two chats came later when both were updated in the same second
+
+
+def newest_key(meta: ChatMeta) -> tuple[float, int]:
+    """Sort key for "the newest chat": `updated_at` holds whole seconds, so two chats of one second are told apart by
+    their files' mtime."""
+    try:
+        at = datetime.fromisoformat(meta.updated_at).timestamp()
+    except ValueError:  # as rat.coupling.epoch: an unreadable time sorts first
+        at = 0.0
+    return at, meta.changed_ns
 
 
 _LIMIT_HIT = re.compile(r"\s*You['’]ve hit your [\w -]{0,40}limit\b", re.I)  # Claude Code's own words, at the start of its reply
@@ -681,7 +692,7 @@ class WorkspaceStore(QuotaCache):
 
         line, asks = reply_preview(last[-1].response) if last else ("", False)
         meta = ChatMeta(cid, title, updated, count, last[-1].agent if last else "", last[-1].model if last else "",
-                        line, asks, bool(last) and last[-1].failed, refused, bool(last) and last[-1].capped)
+                        line, asks, bool(last) and last[-1].failed, refused, bool(last) and last[-1].capped, st.st_mtime_ns)
         self._chat_meta_cache[key] = (*sig, meta)
         return meta
 

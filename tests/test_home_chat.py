@@ -110,3 +110,22 @@ def test_the_inbox_is_no_project_and_has_no_home_chat(home):
     home.store.record_project_visit(inbox, home.sessions.state)
     _say(home, inbox, "c-1")
     assert "home" not in _line(home)["_inbox"]
+
+
+def test_two_home_chats_of_the_same_second_are_told_apart_by_which_was_written_last(home):
+    import os
+
+    _say(home, home.repo, "home-old-name")
+    _say(home, home.repo, "home-app")
+    for cid in ("home-old-name", "home-app"):  # both turns in one second, as on a fast machine
+        fp = home.store._chat_file(home.repo, cid)
+        rows = fp.read_text().splitlines()
+        fp.write_text("\n".join(r.replace(r[r.index('"timestamp": "') + 14:r.index('"', r.index('"timestamp": "') + 14)],
+                                          "2026-12-30T12:00:00+00:00") for r in rows) + "\n")
+    t = time.time_ns()
+    os.utime(home.store._chat_file(home.repo, "home-old-name"), ns=(t, t))
+    os.utime(home.store._chat_file(home.repo, "home-app"), ns=(t + 1_000_000, t + 1_000_000))
+    app = _line(home)["app"]
+    assert app["home"]["id"] == "home-app"
+    os.utime(home.store._chat_file(home.repo, "home-old-name"), ns=(t + 2_000_000, t + 2_000_000))
+    assert _line(home)["app"]["home"]["id"] == "home-old-name"

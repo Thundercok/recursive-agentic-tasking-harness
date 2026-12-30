@@ -18,7 +18,7 @@ from rat.coupling import WINDOW_HOURS, couplings, epoch, imports_of, recent_edit
 from rat.home_chat import PROJECTS
 from rat.lanes import canonical
 from rat.order import offers_order
-from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
+from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered, newest_key
 from rat.turn_spec import TurnSpec, live_turns
 
 MAX_SESSIONS = 40
@@ -469,7 +469,7 @@ def board(
                 if prev is None or epoch(c.updated_at) > epoch(prev[0].updated_at):
                     by_id[c.chat_id] = (c, main_root, is_arch, sdir)
     cap = 80 if include_archived else MAX_SESSIONS
-    ordered_chats = sorted(by_id.values(), key=lambda item: epoch(item[0].updated_at), reverse=True)[:cap]
+    ordered_chats = sorted(by_id.values(), key=lambda item: newest_key(item[0]), reverse=True)[:cap]
     shown = {item[0].chat_id for item in ordered_chats}
 
     running = {

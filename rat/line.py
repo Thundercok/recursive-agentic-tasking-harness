@@ -42,7 +42,7 @@ from rat.coupling import WINDOW_HOURS, epoch
 from rat.home_chat import PROJECTS, PROJECTS_TITLE, home_id, is_home
 from rat.lanes import canonical
 from rat.log import warn
-from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered
+from rat.store import ChatMeta, WakeupState, WorkspaceStore, last_answered, newest_key
 from rat.subchat import load_links
 from rat.turn_spec import live_turns
 
@@ -206,7 +206,7 @@ def _merge_chats(
 
     def keep(c: ChatMeta, chat_dir: Path, archived: bool, sdir: Path | None) -> None:
         prev, new = by_id.get(c.chat_id), (c, chat_dir, archived, sdir)
-        if prev is not None and epoch(c.updated_at) <= epoch(prev[0].updated_at):
+        if prev is not None and newest_key(c) <= newest_key(prev[0]):
             prev, new = new, prev
         by_id[c.chat_id] = new
         if prev is not None and c.chat_id == "default":  # every folder had one: another chat, not an older copy
@@ -259,7 +259,7 @@ def _project_line(
     by_id = _merge_chats(store, main_root, member_dirs, extra_sdirs, cutoff)
 
     max_jobs = len(by_id) if include_all_archived else MAX_JOBS_PER_REPO  # a graph of everything leaves nothing out
-    newest = sorted(by_id.values(), key=lambda item: epoch(item[0].updated_at), reverse=True)
+    newest = sorted(by_id.values(), key=lambda item: newest_key(item[0]), reverse=True)
     home = next((item for item in newest if is_home(item[0].chat_id)), None)  # by any name: the repo may have been renamed
     ordered = [item for item in newest if item is not home][:max_jobs]
 
