@@ -4,32 +4,24 @@ The route's script renamed "the active chat" of `Path(".")`, which is the server
 the chat the user had selected: renaming a node in any repo renamed an unrelated chat of the RAT checkout. The route
 now renames the chat it is given (`project` + `chatId`) and refuses without one.
 
-These tests run the route's own script, cut out of the TypeScript source, as the server does (python -c, payload on
-stdin, cwd = the checkout), so they test the shipped code.
+These tests call the route's function (rat/desk/chat_cli.py) as the server runs it (its payload, cwd = the checkout),
+so they test the shipped code.
 """
 from __future__ import annotations
 
-import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 from rat.config import load_config
 from rat.store import WorkspaceStore
 
-from tests.test_tree_desk_answer_race import route_script
+from tests.desk_call import desk_json
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI_ACTION = ("server/ratDiagnosticsChatCliRoutes.ts", "app.post('/api/rat/cli-action'")
+CLI_ACTION = "chat_cli.post_rat_cli_action"
 
 
 def _run(state: Path, payload: dict) -> dict:
-    env = dict(os.environ, RAT_STATE_DIR=str(state), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8")
-    out = subprocess.run([sys.executable, "-c", route_script(*CLI_ACTION)], input=json.dumps(payload),
-                         capture_output=True, text=True, env=env, cwd=str(ROOT), timeout=60)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout.strip().splitlines()[-1])
+    return desk_json(CLI_ACTION, payload, state=state)
 
 
 def _setup(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:

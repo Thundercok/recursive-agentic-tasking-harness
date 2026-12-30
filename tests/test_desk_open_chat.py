@@ -4,15 +4,10 @@ GET /api/rat-core/status, GET /api/rat/cli-state and POST /api/rat/cli-action (d
 folder the server runs in (the RAT checkout), so the drawer showed the health and skills of an unrelated chat. They
 now take `project` + `chatId` as /rename does and resolve them with `find_project`; without them they show no chat.
 
-The routes run as the server runs them: rat.desk functions in this process, the scripts still in the TypeScript cut
-out of it (payload on stdin, cwd = the checkout).
+The routes' functions (rat/desk) run as the server runs them (their payload, cwd = the checkout).
 """
 from __future__ import annotations
 
-import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 from rat.config import load_config
@@ -20,23 +15,15 @@ from rat.skills import Skill, save_skill, skills_path_for
 from rat.store import SessionTurn, WorkspaceStore
 
 from tests.desk_call import desk_json
-from tests.test_tree_desk_answer_race import route_script
 
 ROOT = Path(__file__).resolve().parents[1]
 STATUS = "status.get_rat_core_status"
-CLI_STATE = ("server/ratDiagnosticsChatCliRoutes.ts", "app.get('/api/rat/cli-state'")
-CLI_ACTION = ("server/ratDiagnosticsChatCliRoutes.ts", "app.post('/api/rat/cli-action'")
+CLI_STATE = "chat_cli.get_rat_cli_state"
+CLI_ACTION = "chat_cli.post_rat_cli_action"
 
 
-def _run(route: tuple[str, str] | str, state: Path, payload: dict) -> dict:
-    if isinstance(route, str):  # a rat.desk route
-        return desk_json(route, payload, state=state, env={"RAT_ORDER": "ollama"})
-    env = dict(os.environ, RAT_STATE_DIR=str(state), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8",
-               RAT_ORDER="ollama")
-    out = subprocess.run([sys.executable, "-c", route_script(*route)], input=json.dumps(payload),
-                         capture_output=True, text=True, env=env, cwd=str(ROOT), timeout=90)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout.strip().splitlines()[-1])
+def _run(route: str, state: Path, payload: dict) -> dict:
+    return desk_json(route, payload, state=state, env={"RAT_ORDER": "ollama"})
 
 
 def _turn(i: int) -> SessionTurn:

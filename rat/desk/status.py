@@ -20,10 +20,8 @@ __all__ = [
 def get_rat_core_status(payload: dict) -> None:
     """GET /api/rat-core/status."""
     import json
-    from pathlib import Path
     from rat.board import desk_chat
     from rat.config import load_config
-    from rat.worktree import read_diff
     from rat.engine import WakeupEngine
     cfg = load_config()
     eng = WakeupEngine(cfg)
@@ -118,7 +116,6 @@ def get_rat_core_models(payload: dict) -> None:
     """GET /api/rat-core/models."""
     import json
     from rat.config import load_config
-    from rat.worktree import read_diff
     from rat.models import models_for_agent
     agent = str(payload.get("agent") or "agy-claude")
     cfg = load_config()
@@ -134,7 +131,6 @@ def get_rat_core_history(payload: dict) -> None:
     """GET /api/rat-core/history."""
     import json
     from rat.config import load_config
-    from rat.worktree import read_diff
     from rat.runlog import read_entries
     limit = max(1, min(80, int(payload.get("limit") or 25)))
     cfg = load_config()
@@ -155,7 +151,6 @@ def get_rat_core_history(payload: dict) -> None:
 def get_rat_core_raw(payload: dict) -> None:
     """GET /api/rat-core/raw."""
     import json
-    from pathlib import Path
     from rat.config import load_config
     from rat.worktree import read_diff
     task_id = str(payload.get("taskId") or "").strip()
@@ -197,7 +192,6 @@ def get_rat_core_trees(payload: dict) -> None:
     """GET /api/rat-core/trees."""
     import json
     from rat.config import load_config
-    from rat.worktree import read_diff
     from rat.tree import list_trees
     cfg = load_config()
     print(json.dumps({"available": True, "trees": [{
@@ -212,7 +206,6 @@ def get_rat_core_trees_by_id(payload: dict) -> None:
     """GET /api/rat-core/trees/:id."""
     import json
     from rat.config import load_config
-    from rat.worktree import read_diff
     from rat.tree import load_tree, read_events
     cfg = load_config()
     try:

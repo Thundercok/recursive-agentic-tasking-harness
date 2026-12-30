@@ -6,10 +6,6 @@ the run log's dollars since the cap was set reach it, as the per-chat token budg
 """
 from __future__ import annotations
 
-import json
-import os
-import subprocess
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,19 +17,14 @@ from rat.runlog import RunLogEntry, append_entry
 from rat.store import WorkspaceStore
 from rat.turn_plan import check_budget
 
-from tests.test_tree_desk_answer_race import route_script
+from tests.desk_call import desk_json
 
-ROOT = Path(__file__).resolve().parents[1]
-CLI_ACTION = ("server/ratDiagnosticsChatCliRoutes.ts", "app.post('/api/rat/cli-action'")
-CLI_STATE = ("server/ratDiagnosticsChatCliRoutes.ts", "app.get('/api/rat/cli-state'")
+CLI_ACTION = "chat_cli.post_rat_cli_action"
+CLI_STATE = "chat_cli.get_rat_cli_state"
 
 
 def _action(state: Path, payload: dict) -> dict:
-    env = dict(os.environ, RAT_STATE_DIR=str(state), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8")
-    out = subprocess.run([sys.executable, "-c", route_script(*CLI_ACTION)], input=json.dumps(payload),
-                         capture_output=True, text=True, env=env, cwd=str(ROOT), timeout=60)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout.strip().splitlines()[-1])
+    return desk_json(CLI_ACTION, payload, state=state)
 
 
 def _row(cfg, cost: float | None, at: datetime) -> None:
@@ -121,8 +112,5 @@ def test_the_drawer_shows_what_was_spent_against_the_cap(tmp_path: Path, monkeyp
     monkeypatch.setenv("RAT_STATE_DIR", str(state))
     _row(load_config(), 1.5, datetime.now(timezone.utc) + timedelta(seconds=1))
     assert _action(state, {"action": "budget"})["spentUsd"] == pytest.approx(1.5)
-    env = dict(os.environ, RAT_STATE_DIR=str(state), PYTHONPATH=str(ROOT))
-    out = subprocess.run([sys.executable, "-c", route_script(*CLI_STATE)], capture_output=True, text=True, env=env,
-                         cwd=str(ROOT), timeout=60)
-    got = json.loads(out.stdout.strip().splitlines()[-1])
+    got = desk_json(CLI_STATE, state=state)
     assert got["budgetUsd"] == 4.0 and got["budgetSpentUsd"] == pytest.approx(1.5)

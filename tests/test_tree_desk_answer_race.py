@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -41,12 +42,16 @@ def route_script(ts_file: str, route: str, var: str = "script") -> str:
     return "\n".join(lines)
 
 
-ANSWER = ("server/ratDiagnosticsChatCliRoutes.ts", "app.post('/api/rat-core/trees/:id/answer'")
+ANSWER = "chat_cli.post_rat_core_trees_by_id_answer"  # rat/desk/chat_cli.py
 
 
 def run_route(script: str, state: Path, payload: dict) -> subprocess.CompletedProcess:
+    """Run a route in its own process, as the server does: these tests are about two processes at once (the run's
+    lock, two answers together), so the route must not share this one. `script` is a rat.desk route
+    ("<module>.<function>", run as `python -m rat.desk`) or a script cut out of the TypeScript."""
     env = dict(os.environ, RAT_STATE_DIR=str(state), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8")
-    return subprocess.run([sys.executable, "-c", script], input=json.dumps(payload), capture_output=True, text=True,
+    argv = ["-m", "rat.desk", script] if re.fullmatch(r"\w+\.\w+", script) else ["-c", script]
+    return subprocess.run([sys.executable, *argv], input=json.dumps(payload), capture_output=True, text=True,
                           env=env, cwd=str(ROOT), timeout=60)
 
 
@@ -65,7 +70,7 @@ def test_answer_route_refuses_while_the_run_holds_its_lock(tmp_path):
     state = tmp_path / "state"
     run = waiting_run(state, tmp_path)
     with T.running_lock(state, run.tree.id):  # the live run's lock, as TreeRun.run() holds it
-        out = run_route(route_script(*ANSWER), state, {"id": run.tree.id, "nodeId": "", "answer": "yes"})
+        out = run_route(ANSWER, state, {"id": run.tree.id, "nodeId": "", "answer": "yes"})
     assert out.returncode == 0, out.stderr
     data = json.loads(out.stdout)
     assert data.get("ok") is False and data.get("busy"), (
@@ -76,7 +81,7 @@ def test_an_answer_from_the_desk_is_not_undone_by_the_runs_next_save(tmp_path):
     state = tmp_path / "state"
     run = waiting_run(state, tmp_path)
     with T.running_lock(state, run.tree.id):  # the run is alive (TreeRun.run holds this for its whole life)
-        out = run_route(route_script(*ANSWER), state, {"id": run.tree.id, "nodeId": "root", "answer": "yes"})
+        out = run_route(ANSWER, state, {"id": run.tree.id, "nodeId": "root", "answer": "yes"})
         data = json.loads(out.stdout)
         run.emit("budget_raised", run.tree.root, "cap now $4.00")  # the run writes its next event
     on_disk = json.loads(T.tree_file(state, run.tree.id).read_text())
@@ -90,7 +95,7 @@ def test_desk_and_run_never_give_out_the_same_event_seq(tmp_path):
     state = tmp_path / "state"
     run = waiting_run(state, tmp_path)
     with T.running_lock(state, run.tree.id):
-        run_route(route_script(*ANSWER), state, {"id": run.tree.id, "nodeId": "root", "answer": "yes"})
+        run_route(ANSWER, state, {"id": run.tree.id, "nodeId": "root", "answer": "yes"})
         run.emit("budget_raised", run.tree.root, "cap now $4.00")
     seqs = [ev["seq"] for ev in T.read_events(state, run.tree.id)]
     assert len(seqs) == len(set(seqs)), f"two writers gave out the same event seq: {seqs}"
@@ -100,7 +105,7 @@ def test_two_desk_answers_at_once_both_succeed(tmp_path):
     """Every route script writes `<id>.json.tmp`: two at once share it, and the later os.replace finds it gone."""
     state = tmp_path / "state"
     run = waiting_run(state, tmp_path)
-    script = route_script(*ANSWER)
+    script = ANSWER
     failures = []
     for _ in range(15):
         with ThreadPoolExecutor(max_workers=6) as pool:
