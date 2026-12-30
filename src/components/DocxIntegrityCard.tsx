@@ -27,7 +27,7 @@ export function DocxIntegrityCard({
   return (
     <section
       aria-label="Document content integrity verification"
-      className="rounded-[9px] border border-[var(--border)] bg-[var(--bg-subtle)]/75 overflow-hidden"
+      className="rounded-[9px] border border-[var(--border)] bg-[var(--bg-subtle)] overflow-hidden"
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-[var(--border)]">
         <div className="flex items-center gap-2 min-w-0">
@@ -117,7 +117,7 @@ export function DocxIntegrityCard({
 
       {/* Altered body paragraphs amber callout */}
       {report.alteredBodyParagraphs.length > 0 ? (
-        <div className="border-t border-[var(--warning)]/30 bg-[var(--warning)]/[0.07]">
+        <div className="border-t border-[var(--warning)]/30 bg-[var(--warning)]/10">
           <button
             type="button"
             onClick={() => setShowAltered((v) => !v)}

@@ -296,7 +296,7 @@ const RailBody = memo(function RailBody({
 
       {/* Waiting on you count + Untangle */}
       {waitingItems.length > 0 && (
-        <div className="flex items-center justify-between gap-2 px-2 pb-1 text-[11px] font-medium">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border)]/60 px-2 pb-1.5 text-[11px] font-medium">
           <button
             type="button"
             data-testid="rail-waiting-next"
@@ -336,10 +336,7 @@ const RailBody = memo(function RailBody({
                 : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)]'
             }`}
           >
-            <span className="truncate">
-              {inboxDisplayName}
-              <span className="ml-1.5 text-[11px] font-normal text-[var(--muted)]">notes</span>
-            </span>
+            <span className="truncate">{inboxDisplayName}</span>
             {inboxCount > 0 && (
               <span className="font-mono text-[11px] tabular-nums text-[var(--muted)]">{inboxCount}</span>
             )}
@@ -496,20 +493,20 @@ const RailBody = memo(function RailBody({
           </div>
         )}
 
-        {!noWorkYet && (
-          <button
-            type="button"
-            data-testid="harness-stats-toggle"
-            onClick={() => {
-              onCloseBinnedDrawer();
-              onOpenControls();
-            }}
-            className="flex w-full items-center justify-between rounded-[6px] px-2 py-1.5 text-left text-[var(--muted)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--ink)] cursor-pointer"
-          >
-            <span>Controls &amp; stats</span>
+        <button
+          type="button"
+          data-testid="harness-stats-toggle"
+          onClick={() => {
+            onCloseBinnedDrawer();
+            onOpenControls();
+          }}
+          className="flex w-full items-center justify-between rounded-[6px] px-2 py-1.5 text-left text-[var(--muted)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--ink)] cursor-pointer"
+        >
+          <span>Controls &amp; stats</span>
+          {!noWorkYet && (
             <span className="font-mono text-[11px] tabular-nums">{totalTurns} turns</span>
-          </button>
-        )}
+          )}
+        </button>
 
         <button
           type="button"

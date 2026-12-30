@@ -28,6 +28,28 @@
   --chat-5: #B9D3B4;
   --chat-6: #E3B4C6;
   --font-serif: "Newsreader", "Iowan Old Style", "Charter", "Palatino", Georgia, serif;
+  /* Cosmic sky & star palette (exact obsidian values preserved) */
+  --sky-star-live: #FFFFFF;
+  --sky-star-attn: #E89273;
+  --sky-star-bad: #E06C65;
+  --sky-star-done: #87CEAB;
+  --sky-star-calm: #D8D7CE;
+  --sky-artifact-doc: #8EB8FF;
+  --sky-artifact-diff: #FFE4B5;
+  --sky-artifact-default: #F2F1EA;
+  --sky-node-subchat: #F0A286;
+  --sky-node-check: #8DD3AF;
+  --cos-sphere-live-0: #FFFFFF;
+  --cos-sphere-live-1: #D5D4CC;
+  --cos-sphere-live-2: #56554E;
+  --cos-sphere-calm-0: #9A9991;
+  --cos-sphere-calm-1: #57564F;
+  --cos-sphere-calm-2: #262622;
+  --cos-halo-live-0: #FFFFFF;
+  --cos-halo-live-1: #D7E6FF;
+  --cos-halo-calm-0: #F5F5F2;
+  --cos-halo-calm-1: #B8B7AE;
+  --cos-badge-attn-ink: #141413;
 }
 
 :root[data-theme="light"] {
@@ -53,6 +75,28 @@
   --chat-4: #A07C12;
   --chat-5: #55794E;
   --chat-6: #A64D70;
+  /* Crisp ink-on-parchment cosmic tokens so stars & hexes read cleanly in light mode */
+  --sky-star-live: #1F1F1D;
+  --sky-star-attn: #B9502C;
+  --sky-star-bad: #B43B35;
+  --sky-star-done: #2E6B4E;
+  --sky-star-calm: #605E57;
+  --sky-artifact-doc: #2F5EA8;
+  --sky-artifact-diff: #9E6518;
+  --sky-artifact-default: #52514B;
+  --sky-node-subchat: #B9502C;
+  --sky-node-check: #2E6B4E;
+  --cos-sphere-live-0: #6C6B64;
+  --cos-sphere-live-1: #3F3E3A;
+  --cos-sphere-live-2: #1A1A18;
+  --cos-sphere-calm-0: #9C9A91;
+  --cos-sphere-calm-1: #6E6D66;
+  --cos-sphere-calm-2: #3A3A36;
+  --cos-halo-live-0: #55544E;
+  --cos-halo-live-1: #6D7E99;
+  --cos-halo-calm-0: #8D8B83;
+  --cos-halo-calm-1: #A5A39B;
+  --cos-badge-attn-ink: #F8F8F6;
 }
 
 *,
@@ -125,7 +169,7 @@ a:focus-visible {
 }
 
 @media (pointer: coarse) {
-  :where(button, select, input:not([type="checkbox"], [type="radio"])) {
+  :where(button, select, input:not([type="checkbox"], [type="radio"])):not([data-compact="true"]) {
     min-block-size: 44px;
   }
 }
@@ -153,9 +197,6 @@ button:active:not(:disabled) {
   .rat-zoom-in {
     animation: none;
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
@@ -347,7 +388,7 @@ button:active:not(:disabled) {
 .orbit-chat-badge.is-attn { fill: var(--accent); stroke: var(--bg); }
 .orbit-chat-badge-text { text-anchor: middle; font-size: 9.5px; font-weight: 700; fill: var(--ink); stroke: none !important; }
 .orbit-chat-badge.is-live + .orbit-chat-badge-text { fill: var(--bg); }
-.orbit-chat-badge.is-attn + .orbit-chat-badge-text { fill: #141413; }
+.orbit-chat-badge.is-attn + .orbit-chat-badge-text { fill: var(--cos-badge-attn-ink); }
 
 .orbit-chat-pill { fill: color-mix(in srgb, var(--bg-subtle) 92%, transparent); stroke: var(--border); stroke-width: 1.1; transition: stroke .18s ease, fill .18s ease; }
 .orbit-chat-pill.is-attn { stroke: color-mix(in srgb, var(--accent) 55%, var(--border)); fill: color-mix(in srgb, var(--accent) 12%, var(--bg-subtle)); }

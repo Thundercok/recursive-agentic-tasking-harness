@@ -260,7 +260,7 @@ export const HexMap = memo(function HexMap({
         <div
           data-testid="hex-shared-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[380px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/96 px-3 py-2 text-[12.5px] shadow-xl"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[380px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
             {hoverInfo.shared.files.slice(0, 4).map((f) => f.slice(f.lastIndexOf('/') + 1)).join(', ')}
@@ -274,7 +274,7 @@ export const HexMap = memo(function HexMap({
         <div
           data-testid="hex-chat-pin-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[320px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/96 px-3 py-2 text-[12.5px] shadow-xl"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[320px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="flex items-center gap-2">
             <span
@@ -293,7 +293,7 @@ export const HexMap = memo(function HexMap({
         <div
           data-testid="hex-link-readout"
           style={{ left: room.left, bottom: room.bottom + 14 }}
-          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[340px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)]/96 px-3 py-2 text-[12.5px] shadow-xl"
+          className="orbit-hover-card pointer-events-none absolute z-20 max-w-[340px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="flex items-center justify-between gap-3">
             <span className="truncate font-medium text-[var(--ink)]">{hoverInfo.node.label}</span>
@@ -327,7 +327,7 @@ export const HexMap = memo(function HexMap({
         </div>
       ) : totalLinks > 0 && !failed ? (
         <div
-          style={{ left: room.left, bottom: room.bottom + 14 }}
+          style={{ left: room.left, bottom: room.bottom + 10 }}
           className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)] max-lg:hidden"
         >
           <span className="font-mono tabular-nums">{totalLinks.toLocaleString('en')} import link{totalLinks === 1 ? '' : 's'}</span>
@@ -338,13 +338,13 @@ export const HexMap = memo(function HexMap({
 
       {/* What the open part or file says about itself; a file can be looked at whole */}
       {here && here.kind !== 'chat' && (onReadNode || onPreviewFile) && (
-        <div style={{ left: room.left, top: room.top + 118 }} className="absolute z-20 flex items-center gap-1.5">
+        <div style={{ left: room.left, top: Math.max(96, room.top + 36) }} className="absolute z-20 flex items-center gap-1.5">
           {onReadNode && (here.kind === 'part' || here.kind === 'file') && (
             <button
               type="button"
               data-testid="hex-read-focused-node-btn"
               onClick={() => onReadNode(here)}
-              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
             >
               <BookOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>Read about it</span>
@@ -355,7 +355,7 @@ export const HexMap = memo(function HexMap({
               type="button"
               data-testid="hex-preview-focused-file-btn"
               onClick={() => onPreviewFile(file)}
-              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/90 px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--ink)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
             >
               <Eye className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>Open file</span>
@@ -367,8 +367,8 @@ export const HexMap = memo(function HexMap({
       {/* Heatmap view toggle (bottom-right, matching ChatOrbitView's filter control) */}
       <div
         data-testid="hex-heatmap-toggle"
-        style={{ right: room.right, bottom: room.bottom + 14 }}
-        className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/96 p-0.5 text-[11px]"
+        style={{ right: room.right, bottom: room.bottom + 10 }}
+        className="rat-thin-scroll absolute z-20 flex max-w-[calc(100%-32px)] items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11px] shadow-sm"
       >
         {(
           [

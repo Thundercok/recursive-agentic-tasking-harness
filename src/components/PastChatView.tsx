@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { ESCAPE_PRIORITY } from '../engine/escapeStack';
 import { agentName } from '../engine/turnSetup';
 import type { RawLogEntry } from '../engine/workGraph';
+import { useEscapeLayer } from '../hooks/useEscapeLayer';
 import { MarkdownPreview } from './MarkdownPreview';
 
 interface PastChatViewProps {
@@ -23,6 +25,7 @@ interface PastChatViewProps {
 
 /** A chat that is over, to read: it looks like an open one, and opens at its end. */
 export function PastChatView({ title, about, messages, text, empty, agent, files, style, actions, onClose }: PastChatViewProps) {
+  useEscapeLayer(true, ESCAPE_PRIORITY.pastChat, onClose);
   const box = useRef<HTMLDivElement>(null);
   const last = messages.at(-1)?.id;
   useLayoutEffect(() => {
@@ -42,7 +45,7 @@ export function PastChatView({ title, about, messages, text, empty, agent, files
         </div>
         <div className="flex shrink-0 items-center gap-3 text-[12.5px] text-[var(--muted)]">
           {actions}
-          <button type="button" aria-label="Close past chat" data-testid="past-chat-close" onClick={onClose} className="px-1 text-[15px] leading-none hover:text-[var(--ink)] cursor-pointer">
+          <button type="button" data-compact="true" aria-label="Close past chat" data-testid="past-chat-close" onClick={onClose} className="rounded-[6px] px-2 py-1 text-[16px] leading-none hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer">
             ×
           </button>
         </div>

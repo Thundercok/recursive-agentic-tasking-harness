@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { apiFetch, saveApiToken } from './engine/apiToken';
 import { makeId, type ConversationMessage, type WorkspaceConversation } from './engine/workspaceStore';
 import { patchGraphSnapshot, readGraphSnapshot } from './engine/graphCache';
@@ -27,7 +27,9 @@ import {
   type WorkGraphOverlay,
   type WorkNode,
 } from './engine/workGraph';
-import { SettingsView } from './components/SettingsView';
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
 
 const ONLY_A_SAMPLE = 'These projects are a sample. RAT is not running, so nothing was sent.';
 
@@ -507,6 +509,36 @@ function RatApp() {
     [archiveState.available, setWorkspace]
   );
 
+  const handleRefreshUsageSync = useCallback(() => {
+    void refreshUsage({ sync: true });
+  }, [refreshUsage]);
+
+  const handleRefreshLine = useCallback(
+    (opts?: { light?: boolean }) => {
+      void refreshLineData(opts);
+    },
+    [refreshLineData]
+  );
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    setSettingsOpen(false);
+  }, []);
+
+  const handleToggleStubModeClick = useCallback(() => {
+    void handleToggleStubMode();
+  }, [handleToggleStubMode]);
+
+  const handleImportWorkspaceFile = useCallback(
+    (file: File) => {
+      void persistence.importWorkspaceFromFile(file);
+    },
+    [persistence]
+  );
+
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -592,17 +624,19 @@ function RatApp() {
 
         {settingsOpen ? (
           <main className="min-h-0 flex-1 overflow-hidden">
-            <SettingsView
-              onBack={() => setSettingsOpen(false)}
-              stubMode={stubMode}
-              superviseMode={touch}
-              keepAwakeEnabled={keepAwakeEnabled}
-              wakeLockSupported={wakeLock.supported}
-              onToggleKeepAwake={handleToggleKeepAwake}
-              onToggleStubMode={() => void handleToggleStubMode()}
-              onExportWorkspace={persistence.exportWorkspace}
-              onImportWorkspace={(file) => void persistence.importWorkspaceFromFile(file)}
-            />
+            <Suspense fallback={null}>
+              <SettingsView
+                onBack={handleCloseSettings}
+                stubMode={stubMode}
+                superviseMode={touch}
+                keepAwakeEnabled={keepAwakeEnabled}
+                wakeLockSupported={wakeLock.supported}
+                onToggleKeepAwake={handleToggleKeepAwake}
+                onToggleStubMode={handleToggleStubModeClick}
+                onExportWorkspace={persistence.exportWorkspace}
+                onImportWorkspace={handleImportWorkspaceFile}
+              />
+            </Suspense>
           </main>
         ) : !lineSettled ? (
           <main
@@ -625,17 +659,17 @@ function RatApp() {
             undelivered={undelivered}
             turnNotes={turnNotes}
             onStopTurn={stopTurn}
-            onRefreshUsage={() => void refreshUsage({ sync: true })}
+            onRefreshUsage={handleRefreshUsageSync}
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}
             reachable={reachable}
             loading={lineLoading}
-            onRefresh={(opts?: { light?: boolean }) => void refreshLineData(opts)}
+            onRefresh={handleRefreshLine}
             onDispatchWorkStep={handleDispatchWorkStep}
             onAnswerWorkStep={handleAnswerWorkStep}
             onSendNodeChat={handleAnswerWorkStep}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={handleOpenSettings}
           />
         )}
       </div>
@@ -644,7 +678,7 @@ function RatApp() {
         <div
           role="status"
           data-testid="toast-message"
-          className="rat-safe-toast fixed z-50 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[12.5px] text-[var(--ink)] shadow-md"
+          className="rat-safe-toast fixed z-70 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[12.5px] text-[var(--ink)] shadow-md"
         >
           {toast}
         </div>

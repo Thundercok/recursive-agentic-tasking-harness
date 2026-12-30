@@ -108,7 +108,7 @@ export function WorkGraphQuickSwitcher({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/28 px-4 pt-[11vh]"
+      className="fixed inset-0 z-60 flex items-start justify-center bg-black/28 px-4 pt-[11vh]"
     >
       <div className="flex w-full max-w-[560px] flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[0_18px_48px_rgba(20,20,19,0.18)]">
         {/* Search Bar */}
@@ -167,7 +167,7 @@ export function WorkGraphQuickSwitcher({
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => onSelect(entry)}
                   className={`flex w-full items-center justify-between gap-3 rounded-[8px] px-3 py-2 text-left transition-colors cursor-pointer ${
-                    isSelected ? 'bg-[var(--bg-hover)]/85' : 'hover:bg-[var(--bg-subtle)]'
+                    isSelected ? 'bg-[var(--bg-hover)]' : 'hover:bg-[var(--bg-subtle)]'
                   }`}
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -214,7 +214,7 @@ export function WorkGraphQuickSwitcher({
         </div>
 
         {/* Footer Hint */}
-        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--bg-subtle)]/55 px-4 py-2 font-mono text-[11px] text-[var(--muted)]">
+        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 font-mono text-[11px] text-[var(--muted)]">
           <span>↑↓ navigate · ↵ jump &amp; zoom</span>
           <span>0 tokens</span>
         </div>

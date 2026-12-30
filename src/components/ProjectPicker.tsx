@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { apiFetch } from '../engine/apiToken';
+import { ESCAPE_PRIORITY } from '../engine/escapeStack';
 import { onApplePlatform } from '../engine/keyboardShortcuts';
 import type { LineProject } from '../engine/line';
 import { formatShortAge } from '../engine/workGraph';
+import { useEscapeLayer } from '../hooks/useEscapeLayer';
 
 const SHOWN = 6;
 
@@ -22,6 +24,7 @@ export function ProjectPicker({ found, onPicked, onCancel, onPreviewSample }: Pr
   const [folder, setFolder] = useState('');
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState('');
+  useEscapeLayer(Boolean(onCancel), ESCAPE_PRIORITY.projectPicker, () => onCancel?.());
   const now = Date.now() / 1000;
   const rows = all ? found : found.slice(0, SHOWN);
 
@@ -57,7 +60,7 @@ export function ProjectPicker({ found, onPicked, onCancel, onPreviewSample }: Pr
             Which project do you want to work on?
           </h2>
           {onCancel && (
-            <button type="button" aria-label="Close" onClick={onCancel} className="text-[16px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer">
+            <button type="button" data-compact="true" aria-label="Close" onClick={onCancel} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[18px] leading-none text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer">
               ×
             </button>
           )}

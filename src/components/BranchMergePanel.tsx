@@ -83,9 +83,12 @@ export function BranchMergePanel({
   const [note, setNote] = useState('');
   const [diffViewMode, setDiffViewMode] = useState<'combined' | 'split'>('combined');
 
+  const pairKey = `${nodeA.id}::${nodeB.id}`;
   useEffect(() => {
     setTitle(defaultMergedBranchTitle(summary));
-  }, [nodeA.id, nodeB.id, summary]);
+    // Only reset the title when switching which two branches are being merged — never clobber edits on diff refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pairKey]);
 
   const combinedFilesForDiff = useMemo(
     () =>
@@ -151,7 +154,7 @@ export function BranchMergePanel({
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
         {/* Visual 2 -> 1 Parent Comparison Strip */}
-        <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)]/55 p-3.5">
+        <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3.5">
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--border)]/70">
             <span className="font-mono text-[11px] uppercase tracking-[0.04em] text-[var(--muted)]">
               Parent branches merging into 1
@@ -370,8 +373,8 @@ export function BranchMergePanel({
                     onClick={() => setStrategy(opt.id)}
                     className={`w-full rounded-[7px] border px-3 py-2 text-left transition-colors cursor-pointer ${
                       active
-                        ? 'border-[var(--accent)] bg-[var(--accent-subtle)]/75'
-                        : 'border-[var(--border)] bg-[var(--bg)] hover:bg-[var(--bg-subtle)]/60'
+                        ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] hover:bg-[var(--bg-subtle)]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium text-[var(--ink)]">
@@ -433,7 +436,7 @@ export function BranchMergePanel({
                 note: note.trim(),
               })
             }
-            className="rounded-[7px] bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 transition-opacity cursor-pointer"
+            className="rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 transition-opacity cursor-pointer"
           >
             Confirm 2→1 Merge
           </button>

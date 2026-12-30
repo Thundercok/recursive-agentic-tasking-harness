@@ -1,6 +1,11 @@
-import type { GraphBounds, ViewportTransform } from './graphLayout';
-import type { PositionedNode, WorkNode } from './workGraph';
+import type { GraphBounds, PositionedNode, WorkNode } from './workGraph';
 import { isSettledStatus } from './workGraph';
+
+export interface ViewportTransform {
+  x: number;
+  y: number;
+  scale: number;
+}
 
 export type CanvasViewMode = 'all' | 'frontier';
 

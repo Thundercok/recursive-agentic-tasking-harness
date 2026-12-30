@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { modelStem } from '../engine/modelPicks';
 import { describeSetup, type TurnSetup } from '../engine/turnSetup';
 
@@ -28,11 +28,11 @@ function Part({ onClick, title, testId, children }: { onClick?: () => void; titl
 }
 
 /** Always in sight under a message box: what the next message runs with. */
-export function SetupLine({ setup, onNextMode, onChange, onPickModel }: SetupLineProps) {
+export const SetupLine = memo(function SetupLine({ setup, onNextMode, onChange, onPickModel }: SetupLineProps) {
   if (!setup) return null;
   const text = describeSetup(onPickModel ? { ...setup, model: null } : setup); // the model has its own button then
   return (
-    <div data-testid="setup-line" className="mt-2 flex items-center gap-3 text-[12.5px] text-[var(--ink-secondary)]">
+    <div data-testid="setup-line" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12px] text-[var(--ink-secondary)]">
       <Part onClick={onNextMode} testId="setup-mode" title={onNextMode ? 'Next mode' : 'This chat’s mode'}>
         <span className="font-semibold" style={{ color: text.readOnly ? 'var(--ok)' : 'var(--accent)' }}>
           {text.mode}
@@ -49,4 +49,4 @@ export function SetupLine({ setup, onNextMode, onChange, onPickModel }: SetupLin
       )}
     </div>
   );
-}
+});

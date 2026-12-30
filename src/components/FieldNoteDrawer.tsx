@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, X } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
+import { ESCAPE_PRIORITY } from '../engine/escapeStack';
+import { useEscapeLayer } from '../hooks/useEscapeLayer';
 import {
   buildFieldNote,
   buildWikiBreadcrumbs,
@@ -101,16 +103,7 @@ export function FieldNoteDrawer({ target, repoLabel, chats, version, liveAvailab
     };
   }, [key, liveAvailable, target]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // A file opened from here lies on top, and closes first
-      if (e.key !== 'Escape' || document.querySelector('[aria-label^="Artifact viewer"]')) return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  useEscapeLayer(true, ESCAPE_PRIORITY.fieldNoteDrawer, onClose);
 
   const note = useMemo(() => buildFieldNote(target, repoLabel, graph, chats.map((c) => c.node)), [chats, graph, repoLabel, target]);
   const files = read?.key === key ? read.data : null;
@@ -125,23 +118,23 @@ export function FieldNoteDrawer({ target, repoLabel, chats, version, liveAvailab
       className="fixed top-[60px] right-4 bottom-[164px] z-[45] flex w-[min(400px,calc(100vw-32px))] flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)] text-[12.5px] shadow-[0_14px_38px_rgba(0,0,0,0.25)]"
     >
       <header className="flex items-center gap-1 border-b border-[var(--border)] px-2.5 py-2">
-        <button type="button" data-testid="field-note-back" disabled={!onBack} onClick={onBack} aria-label="Back" title="Back" className={step}>
+        <button type="button" data-compact="true" data-testid="field-note-back" disabled={!onBack} onClick={onBack} aria-label="Back" title="Back" className={step}>
           <ArrowLeft className="h-3.5 w-3.5" />
         </button>
-        <button type="button" data-testid="field-note-forward" disabled={!onForward} onClick={onForward} aria-label="Forward" title="Forward" className={step}>
+        <button type="button" data-compact="true" data-testid="field-note-forward" disabled={!onForward} onClick={onForward} aria-label="Forward" title="Forward" className={step}>
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
         <nav aria-label="Where this is" className="ml-1 flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-[11px] text-[var(--muted)]">
           {crumbs.slice(0, -1).map((c) => (
             <span key={c.label} className="flex min-w-0 items-center gap-1">
-              <button type="button" onClick={() => onNavigate(c.target)} title={c.label} className="truncate hover:text-[var(--ink)] cursor-pointer">
+              <button type="button" data-compact="true" onClick={() => onNavigate(c.target)} title={c.label} className="truncate hover:text-[var(--ink)] cursor-pointer">
                 {c.label}
               </button>
               <span aria-hidden="true">›</span>
             </span>
           ))}
         </nav>
-        <button type="button" data-testid="field-note-close" onClick={onClose} aria-label="Close" title="Close (Esc)" className={step}>
+        <button type="button" data-compact="true" data-testid="field-note-close" onClick={onClose} aria-label="Close" title="Close (Esc)" className={step}>
           <X className="h-3.5 w-3.5" />
         </button>
       </header>

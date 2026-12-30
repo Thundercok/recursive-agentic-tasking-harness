@@ -33,9 +33,9 @@ export function CosmicDefs() {
         <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
       </radialGradient>
       <radialGradient id="cos-halo-live">
-        <stop offset="0" stopColor="#FFFFFF" stopOpacity=".62" />
-        <stop offset=".44" stopColor="#D7E6FF" stopOpacity=".22" />
-        <stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
+        <stop offset="0" stopColor="var(--cos-halo-live-0, #FFFFFF)" stopOpacity=".58" />
+        <stop offset=".44" stopColor="var(--cos-halo-live-1, #D7E6FF)" stopOpacity=".20" />
+        <stop offset="1" stopColor="var(--cos-halo-live-0, #FFFFFF)" stopOpacity="0" />
       </radialGradient>
       <radialGradient id="cos-halo-bad">
         <stop offset="0" stopColor="#FFB8B2" stopOpacity=".56" />
@@ -48,9 +48,9 @@ export function CosmicDefs() {
         <stop offset="1" stopColor="#5E9F80" stopOpacity="0" />
       </radialGradient>
       <radialGradient id="cos-halo-calm">
-        <stop offset="0" stopColor="#F5F5F2" stopOpacity=".36" />
-        <stop offset=".5" stopColor="#B8B7AE" stopOpacity=".09" />
-        <stop offset="1" stopColor="#B8B7AE" stopOpacity="0" />
+        <stop offset="0" stopColor="var(--cos-halo-calm-0, #F5F5F2)" stopOpacity=".34" />
+        <stop offset=".5" stopColor="var(--cos-halo-calm-1, #B8B7AE)" stopOpacity=".09" />
+        <stop offset="1" stopColor="var(--cos-halo-calm-1, #B8B7AE)" stopOpacity="0" />
       </radialGradient>
 
       {/* Shaded 3D sphere gradients */}
@@ -60,9 +60,9 @@ export function CosmicDefs() {
         <stop offset="1" stopColor="#682E1D" />
       </radialGradient>
       <radialGradient id="cos-sphere-live" cx=".30" cy=".36" r=".84">
-        <stop offset="0" stopColor="#FFFFFF" />
-        <stop offset=".46" stopColor="#D5D4CC" />
-        <stop offset="1" stopColor="#56554E" />
+        <stop offset="0" stopColor="var(--cos-sphere-live-0, #FFFFFF)" />
+        <stop offset=".46" stopColor="var(--cos-sphere-live-1, #D5D4CC)" />
+        <stop offset="1" stopColor="var(--cos-sphere-live-2, #56554E)" />
       </radialGradient>
       <radialGradient id="cos-sphere-bad" cx=".30" cy=".36" r=".84">
         <stop offset="0" stopColor="#FFBCB6" />
@@ -75,9 +75,9 @@ export function CosmicDefs() {
         <stop offset="1" stopColor="#1F3A2D" />
       </radialGradient>
       <radialGradient id="cos-sphere-calm" cx=".30" cy=".36" r=".84">
-        <stop offset="0" stopColor="#9A9991" />
-        <stop offset=".52" stopColor="#57564F" />
-        <stop offset="1" stopColor="#262622" />
+        <stop offset="0" stopColor="var(--cos-sphere-calm-0, #9A9991)" />
+        <stop offset=".52" stopColor="var(--cos-sphere-calm-1, #57564F)" />
+        <stop offset="1" stopColor="var(--cos-sphere-calm-2, #262622)" />
       </radialGradient>
     </defs>
   );

@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { FileText } from 'lucide-react';
+import { Bookmark, FileText, Trash2, X } from 'lucide-react';
 import {
   CLI_MODES,
   filterCliCommands,
@@ -35,6 +35,67 @@ import { SlashCommandMenu } from './SlashCommandMenu';
 
 const DRAFT_STORAGE_PREFIX = 'rat_dock_draft:';
 const DRAFT_SAVE_DEBOUNCE_MS = 250;
+const PROMPT_HISTORY_KEY = 'rat_prompt_history_v1';
+const MAX_PROMPT_HISTORY = 25;
+const PROMPT_SNIPPETS_KEY = 'rat_prompt_snippets_v1';
+
+interface PromptSnippet {
+  id: string;
+  label: string;
+  text: string;
+  builtin?: boolean;
+}
+
+const DEFAULT_SNIPPETS: readonly PromptSnippet[] = [
+  {
+    id: 'builtin-review',
+    label: 'Review diff for bugs',
+    text: 'Review the latest diff carefully for bugs, edge cases, and regressions. List only actionable issues.',
+    builtin: true,
+  },
+  {
+    id: 'builtin-tests',
+    label: 'Write focused unit tests',
+    text: 'Write focused unit tests covering the happy path and key edge cases for these changes.',
+    builtin: true,
+  },
+  {
+    id: 'builtin-root-cause',
+    label: 'Explain root cause',
+    text: 'Explain the exact root cause briefly and propose the smallest safe fix.',
+    builtin: true,
+  },
+  {
+    id: 'builtin-refactor',
+    label: 'Refactor cleanly',
+    text: 'Refactor this code to be simpler and easier to maintain without changing external behavior.',
+    builtin: true,
+  },
+];
+
+function readSavedSnippets(): PromptSnippet[] {
+  try {
+    const raw = window.localStorage.getItem(PROMPT_SNIPPETS_KEY);
+    if (!raw) return [...DEFAULT_SNIPPETS];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...DEFAULT_SNIPPETS];
+    const custom = parsed.filter(
+      (item): item is PromptSnippet =>
+        Boolean(item && typeof item.id === 'string' && typeof item.label === 'string' && typeof item.text === 'string')
+    );
+    return custom.length > 0 ? custom : [...DEFAULT_SNIPPETS];
+  } catch {
+    return [...DEFAULT_SNIPPETS];
+  }
+}
+
+function writeSavedSnippets(list: readonly PromptSnippet[]): void {
+  try {
+    window.localStorage.setItem(PROMPT_SNIPPETS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
 
 function readStoredDraft(key: string): string {
   try {
@@ -52,6 +113,30 @@ function writeStoredDraft(key: string, value: string): void {
   } catch {
     // ignore storage quota/privacy errors
   }
+}
+
+function readPromptHistory(): string[] {
+  try {
+    const raw = window.localStorage.getItem(PROMPT_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, MAX_PROMPT_HISTORY);
+  } catch {
+    return [];
+  }
+}
+
+function pushPromptHistory(prev: string[], raw: string): string[] {
+  const text = raw.trim();
+  if (!text) return prev;
+  const next = [text, ...prev.filter((item) => item !== text)].slice(0, MAX_PROMPT_HISTORY);
+  try {
+    window.localStorage.setItem(PROMPT_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+  return next;
 }
 
 export interface DockAttachmentItem {
@@ -127,7 +212,6 @@ export interface WorkspacePromptDockProps {
   onCloseInspectedOrSelection: () => void;
   onClearDomain: () => void;
   onOpenMerge: (firstId: string, secondId: string) => void;
-  onGroupSelected: () => void;
   onClearSelection: () => void;
   onSplitNode: (node: WorkNode) => void;
   onOpenNodeChat: (node: WorkNode) => void;
@@ -212,7 +296,6 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       onCloseInspectedOrSelection,
       onClearDomain,
       onOpenMerge,
-      onGroupSelected,
       onClearSelection,
       onSplitNode,
       onOpenNodeChat,
@@ -265,9 +348,55 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
     const [slashIndex, setSlashIndex] = useState(0);
     const [mentionIndex, setMentionIndex] = useState(0);
     const [dismissedMenuForDraft, setDismissedMenuForDraft] = useState<string | null>(null);
+    const [snippetsOpen, setSnippetsOpen] = useState(false);
+    const [inboxTemplatesOpen, setInboxTemplatesOpen] = useState(false);
+    const [snippets, setSnippets] = useState<PromptSnippet[]>(() => readSavedSnippets());
+    const [snippetLabel, setSnippetLabel] = useState('');
 
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const snippetsBoxRef = useRef<HTMLDivElement | null>(null);
+    const promptHistoryRef = useRef<string[] | null>(null);
+    const historyCursorRef = useRef<number>(-1);
+    const historyDraftBackupRef = useRef<string>('');
+
+    useEffect(() => {
+      if (!snippetsOpen) return;
+      const onPointerDown = (e: PointerEvent) => {
+        const target = e.target as Node | null;
+        if (snippetsBoxRef.current && target && !snippetsBoxRef.current.contains(target)) {
+          setSnippetsOpen(false);
+        }
+      };
+      const onKeyDown = (e: globalThis.KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          setSnippetsOpen(false);
+        }
+      };
+      window.addEventListener('pointerdown', onPointerDown, true);
+      window.addEventListener('keydown', onKeyDown, true);
+      return () => {
+        window.removeEventListener('pointerdown', onPointerDown, true);
+        window.removeEventListener('keydown', onKeyDown, true);
+      };
+    }, [snippetsOpen]);
+
+    const getHistory = useCallback((): string[] => {
+      if (promptHistoryRef.current === null) {
+        promptHistoryRef.current = readPromptHistory();
+      }
+      return promptHistoryRef.current;
+    }, []);
+
+    const recordHistory = useCallback(
+      (raw: string) => {
+        promptHistoryRef.current = pushPromptHistory(getHistory(), raw);
+        historyCursorRef.current = -1;
+        historyDraftBackupRef.current = '';
+      },
+      [getHistory]
+    );
 
     const schedulePersistDraft = useCallback((key: string, value: string) => {
       if (persistTimerRef.current !== null) {
@@ -442,6 +571,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       const current = localDraft;
       if (isReplyingInDeepChat) {
         if (!current.trim() && attachments.length === 0) return;
+        if (current.trim()) recordHistory(current);
         setDraft('');
         onSubmitDraft(current);
         return;
@@ -451,9 +581,10 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         return;
       }
       if (!current.trim() && attachments.length === 0) return;
+      if (current.trim()) recordHistory(current);
       setDraft('');
       onSubmitDraft(current);
-    }, [attachments.length, isReplyingInDeepChat, localDraft, onPressDockButtonWhenEmpty, onSubmitDraft, setDraft]);
+    }, [attachments.length, isReplyingInDeepChat, localDraft, onPressDockButtonWhenEmpty, onSubmitDraft, recordHistory, setDraft]);
 
     const handleKeyDown = useCallback(
       (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -524,21 +655,73 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
           }
         }
 
+        // Terminal-style sent prompt history (ArrowUp / ArrowDown)
+        if (
+          !modelPickerOpen &&
+          !e.shiftKey &&
+          !e.altKey &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.nativeEvent.isComposing
+        ) {
+          if (e.key === 'ArrowUp') {
+            const history = getHistory();
+            if (history.length > 0) {
+              const el = e.currentTarget;
+              const onFirstLine = !el.value.slice(0, el.selectionStart ?? 0).includes('\n');
+              const browsing = historyCursorRef.current >= 0;
+              if (browsing || localDraft.length === 0 || onFirstLine) {
+                const nextIdx = Math.min(history.length - 1, historyCursorRef.current + 1);
+                if (!browsing) historyDraftBackupRef.current = localDraft;
+                if (nextIdx !== historyCursorRef.current) {
+                  e.preventDefault();
+                  historyCursorRef.current = nextIdx;
+                  const val = history[nextIdx];
+                  setDraft(val);
+                  window.requestAnimationFrame(() => {
+                    const ta = textareaRef.current;
+                    if (ta) ta.setSelectionRange(val.length, val.length);
+                  });
+                  return;
+                }
+              }
+            }
+          } else if (e.key === 'ArrowDown' && historyCursorRef.current >= 0) {
+            e.preventDefault();
+            const history = getHistory();
+            const nextIdx = historyCursorRef.current - 1;
+            historyCursorRef.current = nextIdx;
+            const val = nextIdx >= 0 ? history[nextIdx] : historyDraftBackupRef.current;
+            setDraft(val);
+            window.requestAnimationFrame(() => {
+              const ta = textareaRef.current;
+              if (ta) ta.setSelectionRange(val.length, val.length);
+            });
+            return;
+          }
+        }
+
         // Alt+Enter pins note without invoking model
         if (e.key === 'Enter' && e.altKey && !singleSelectedNeedsYou && !isReplyingInDeepChat) {
           if (localDraft.trim()) {
             e.preventDefault();
             const draft = localDraft;
+            recordHistory(draft);
             setDraft('');
             onPinNote(draft);
           }
           return;
         }
 
-        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+        const isSubmitEnter =
+          e.key === 'Enter' &&
+          !e.nativeEvent.isComposing &&
+          (!e.shiftKey || e.metaKey || e.ctrlKey);
+        if (isSubmitEnter) {
           e.preventDefault();
           if (localDraft.startsWith('/')) {
             const cmd = localDraft.trim();
+            recordHistory(cmd);
             setDraft('');
             void onRunSlashCommand(cmd);
             return;
@@ -549,6 +732,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       },
       [
         confirmingPush,
+        getHistory,
         handleSelectMention,
         isReplyingInDeepChat,
         localDraft,
@@ -562,6 +746,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         onPinNote,
         onRunSlashCommand,
         reachable,
+        recordHistory,
         setDraft,
         singleSelectedNeedsYou,
         slashIndex,
@@ -717,14 +902,6 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                       )}
                       <button
                         type="button"
-                        data-testid="dock-group-btn"
-                        onClick={onGroupSelected}
-                        className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[12.5px] text-[var(--ink)] hover:border-[var(--ink-secondary)] cursor-pointer whitespace-nowrap"
-                      >
-                        Group
-                      </button>
-                      <button
-                        type="button"
                         aria-label="Clear selected branches"
                         onClick={onClearSelection}
                         className="shrink-0 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
@@ -785,16 +962,29 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                         </span>
                       )}
                     </span>
-                    {homeChat && (
-                      <button
-                        type="button"
-                        data-testid="dock-new-chat-btn"
-                        onClick={onToggleHomeOrNewChat}
-                        className="shrink-0 whitespace-nowrap text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
-                      >
-                        {toHomeChat ? 'New chat' : `To ${hereName} instead`}
-                      </button>
-                    )}
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      {activeRepoId === '_inbox' && !localDraft.trim() && (
+                        <button
+                          type="button"
+                          aria-expanded={inboxTemplatesOpen}
+                          data-testid="dock-inbox-templates-toggle"
+                          onClick={() => setInboxTemplatesOpen((v) => !v)}
+                          className="shrink-0 whitespace-nowrap text-[12px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
+                        >
+                          {inboxTemplatesOpen ? 'Hide templates' : 'Templates'}
+                        </button>
+                      )}
+                      {homeChat && (
+                        <button
+                          type="button"
+                          data-testid="dock-new-chat-btn"
+                          onClick={onToggleHomeOrNewChat}
+                          className="shrink-0 whitespace-nowrap text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
+                        >
+                          {toHomeChat ? 'New chat' : `To ${hereName} instead`}
+                        </button>
+                      )}
+                    </div>
                   </>
                 )}
               </div>
@@ -830,10 +1020,11 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
 
             {dryNotice}
 
-            {activeRepoId === '_inbox' && !localDraft.trim() ? (
+            {activeRepoId === '_inbox' && inboxTemplatesOpen && !localDraft.trim() ? (
               <InboxTemplateStrip
                 onApplyTemplate={(tpl) => {
                   setDraft(tpl);
+                  setInboxTemplatesOpen(false);
                   textareaRef.current?.focus();
                 }}
               />
@@ -881,6 +1072,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 data-testid="dock-prompt-input"
                 value={localDraft}
                 onChange={(e) => {
+                  historyCursorRef.current = -1;
                   setDismissedMenuForDraft(null);
                   setDraft(e.target.value);
                 }}
@@ -980,21 +1172,155 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 )}
               </div>
 
-              {!singleSelectedNeedsYou && !isReplyingInDeepChat && localDraft.trim() && (
-                <button
-                  type="button"
-                  data-testid="dock-pin-btn"
-                  onClick={() => {
-                    const draft = localDraft;
-                    setDraft('');
-                    onPinNote(draft);
-                  }}
-                  title="Save to graph as context without running a model (Alt+Enter)"
-                  className="shrink-0 mt-2 text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
-                >
-                  Pin note
-                </button>
-              )}
+              <div className="mt-2 flex shrink-0 items-center gap-2.5">
+                <div ref={snippetsBoxRef} className="relative">
+                  <button
+                    type="button"
+                    data-testid="dock-snippets-btn"
+                    aria-label="Prompt snippets"
+                    aria-expanded={snippetsOpen}
+                    title="Saved prompt snippets"
+                    onClick={() => setSnippetsOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[11.5px] whitespace-nowrap transition-colors cursor-pointer ${
+                      snippetsOpen
+                        ? 'border-[var(--accent)]/60 bg-[var(--bg-hover)] text-[var(--ink)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <Bookmark className="h-3 w-3" />
+                    <span>Snippets</span>
+                  </button>
+                  {snippetsOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="Saved prompt snippets"
+                      data-testid="dock-snippets-popover"
+                      className="absolute right-0 bottom-full z-50 mb-2 w-[min(310px,calc(100vw-48px))] overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg)] shadow-2xl"
+                    >
+                      <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-1.5">
+                        <span className="font-mono text-[11px] font-medium text-[var(--ink)]">
+                          Prompt snippets
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Close snippets"
+                          onClick={() => setSnippetsOpen(false)}
+                          className="rounded p-0.5 text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="rat-thin-scroll max-h-[220px] overflow-y-auto p-1.5 space-y-1">
+                        {snippets.map((sn) => (
+                          <div
+                            key={sn.id}
+                            className="group flex items-start gap-1 rounded-[7px] px-2 py-1.5 hover:bg-[var(--bg-subtle)]"
+                          >
+                            <button
+                              type="button"
+                              data-testid={`snippet-insert-${sn.id}`}
+                              onClick={() => {
+                                const cur = localDraft.trim();
+                                setDraft(cur ? `${cur}\n\n${sn.text}` : sn.text);
+                                setSnippetsOpen(false);
+                                textareaRef.current?.focus();
+                              }}
+                              className="min-w-0 flex-1 text-left cursor-pointer"
+                            >
+                              <div className="truncate text-[12px] font-medium text-[var(--ink)]">
+                                {sn.label}
+                              </div>
+                              <div className="line-clamp-2 text-[11px] text-[var(--muted)]">
+                                {sn.text}
+                              </div>
+                            </button>
+                            {!sn.builtin && (
+                              <button
+                                type="button"
+                                aria-label={`Delete snippet ${sn.label}`}
+                                onClick={() => {
+                                  setSnippets((prev) => {
+                                    const next = prev.filter((item) => item.id !== sn.id);
+                                    writeSavedSnippets(next);
+                                    return next;
+                                  });
+                                }}
+                                className="mt-0.5 shrink-0 rounded p-1 text-[var(--muted)] opacity-0 hover:text-[var(--danger)] group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      {localDraft.trim() && (
+                        <div className="border-t border-[var(--border)] bg-[var(--bg-subtle)] p-2">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              aria-label="Snippet title"
+                              data-testid="dock-snippet-title-input"
+                              value={snippetLabel}
+                              onChange={(e) => setSnippetLabel(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key !== 'Enter') return;
+                                e.preventDefault();
+                                const text = localDraft.trim();
+                                if (!text) return;
+                                const label = snippetLabel.trim() || text.slice(0, 32);
+                                const next = [
+                                  { id: `custom-${Date.now()}`, label, text },
+                                  ...snippets,
+                                ];
+                                setSnippets(next);
+                                writeSavedSnippets(next);
+                                setSnippetLabel('');
+                              }}
+                              placeholder="Name current draft…"
+                              className="min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+                            />
+                            <button
+                              type="button"
+                              data-testid="dock-snippet-save-btn"
+                              onClick={() => {
+                                const text = localDraft.trim();
+                                if (!text) return;
+                                const label = snippetLabel.trim() || text.slice(0, 32);
+                                const next = [
+                                  { id: `custom-${Date.now()}`, label, text },
+                                  ...snippets,
+                                ];
+                                setSnippets(next);
+                                writeSavedSnippets(next);
+                                setSnippetLabel('');
+                              }}
+                              className="shrink-0 rounded-[6px] bg-[var(--btn-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {!singleSelectedNeedsYou && !isReplyingInDeepChat && localDraft.trim() && (
+                  <button
+                    type="button"
+                    data-testid="dock-pin-btn"
+                    onClick={() => {
+                      const draft = localDraft;
+                      setDraft('');
+                      onPinNote(draft);
+                    }}
+                    title="Save to graph as context without running a model (Alt+Enter)"
+                    className="shrink-0 text-[12px] text-[var(--muted)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer"
+                  >
+                    Pin note
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

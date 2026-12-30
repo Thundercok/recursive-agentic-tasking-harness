@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react';
+import { formatTokenCount } from '../engine/uiDisplay';
 import type { RawLogEntry } from '../engine/workGraph';
 
 export interface ActivityStepItem {
@@ -30,7 +31,7 @@ export interface TurnActivityTimelineProps {
   onPreviewFile?: (filePath: string, diffText?: string) => void;
 }
 
-export function TurnActivityTimeline({
+export const TurnActivityTimeline = memo(function TurnActivityTimeline({
   entry,
   files = [],
   isRunning = false,
@@ -72,7 +73,7 @@ export function TurnActivityTimeline({
       list.push({
         id: 'check',
         label: 'Verified check suite passed',
-        detail: entry.tokens ? `${Math.round(entry.tokens / 1000)}k tokens` : 'exit 0',
+        detail: formatTokenCount(entry.tokens) ? `${formatTokenCount(entry.tokens)} tokens` : 'exit 0',
         status: 'done',
       });
     } else if (entry?.checkPassed === false) {
@@ -110,7 +111,7 @@ export function TurnActivityTimeline({
   return (
     <div
       data-testid="turn-activity-timeline"
-      className="my-2 overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/55 text-[12.5px]"
+      className="my-2 overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[12.5px]"
     >
       <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
         <button
@@ -212,4 +213,4 @@ export function TurnActivityTimeline({
       ) : null}
     </div>
   );
-}
+});

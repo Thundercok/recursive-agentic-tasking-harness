@@ -15,11 +15,11 @@ export interface InboxConstellationProps {
 type SkyFilter = 'all' | 'constellations' | 'docx' | 'diff' | 'active';
 
 const TONE_COLOR: Record<StarTone, string> = {
-  live: '#FFFFFF',
-  attn: '#E89273',
-  bad: '#E06C65',
-  done: '#87CEAB',
-  calm: '#D8D7CE',
+  live: 'var(--sky-star-live)',
+  attn: 'var(--sky-star-attn)',
+  bad: 'var(--sky-star-bad)',
+  done: 'var(--sky-star-done)',
+  calm: 'var(--sky-star-calm)',
 };
 
 const TONE_HALO: Record<StarTone, string> = {
@@ -316,10 +316,10 @@ export const InboxConstellation = memo(function InboxConstellation({
                         d={miniHexPath(s.x, s.y, s.r * 1.48)}
                         fill={
                           DOCX_PATH_RE.test(s.label)
-                            ? '#8EB8FF'
+                            ? 'var(--sky-artifact-doc)'
                             : s.kind === 'diff'
-                              ? '#FFE4B5'
-                              : '#F2F1EA'
+                              ? 'var(--sky-artifact-diff)'
+                              : 'var(--sky-artifact-default)'
                         }
                         stroke="var(--bg)"
                         strokeWidth={0.8}
@@ -329,7 +329,13 @@ export const InboxConstellation = memo(function InboxConstellation({
                         cx={s.x}
                         cy={s.y}
                         r={s.r}
-                        fill={s.kind === 'subchat' ? '#F0A286' : s.kind === 'check' ? '#8DD3AF' : '#F2F1EA'}
+                        fill={
+                          s.kind === 'subchat'
+                            ? 'var(--sky-node-subchat)'
+                            : s.kind === 'check'
+                              ? 'var(--sky-node-check)'
+                              : 'var(--sky-artifact-default)'
+                        }
                       />
                     )}
                   </g>
@@ -375,9 +381,9 @@ export const InboxConstellation = memo(function InboxConstellation({
       {/* Bottom-right artifact & status filter pill */}
       {filterCounts.total > 0 ? (
         <div
-          style={{ right: room.right, bottom: room.bottom + 14 }}
+          style={{ right: room.right, bottom: room.bottom + 10 }}
           data-testid="inbox-filter-bar"
-          className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/96 p-0.5 text-[11px]"
+          className="rat-thin-scroll absolute z-20 flex max-w-[calc(100%-32px)] items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11px] shadow-sm"
         >
           {(
             [
@@ -393,7 +399,7 @@ export const InboxConstellation = memo(function InboxConstellation({
               type="button"
               data-testid={`inbox-filter-${id}`}
               onClick={() => setFilter(id)}
-              className={`rounded-full px-2.5 py-0.5 transition-colors cursor-pointer ${
+              className={`shrink-0 rounded-full px-2.5 py-0.5 whitespace-nowrap transition-colors cursor-pointer ${
                 filter === id
                   ? 'bg-[var(--accent-subtle)] text-[var(--ink)] font-medium'
                   : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -423,7 +429,7 @@ export const InboxConstellation = memo(function InboxConstellation({
           onMouseEnter={cancelHide}
           onMouseLeave={scheduleHide}
           data-testid="inbox-constellation-popover"
-          className="orbit-hover-card pointer-events-auto absolute z-30 w-[276px] rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 shadow-2xl"
+          className="orbit-hover-card pointer-events-auto absolute z-30 w-[276px] rounded-[12px] border border-[var(--border)] bg-[var(--bg)] p-3 shadow-2xl"
         >
           <div className="flex items-start justify-between gap-2">
             <span className="text-[12.5px] font-semibold leading-snug text-[var(--ink)]">{hovered.title}</span>

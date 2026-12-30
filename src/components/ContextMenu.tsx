@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { ESCAPE_PRIORITY } from '../engine/escapeStack';
+import { useEscapeLayer } from '../hooks/useEscapeLayer';
 
 export interface ContextMenuItem {
   id: string;
@@ -23,7 +25,7 @@ interface ContextMenuProps {
 }
 
 /** Crisp native-feeling right-click context menu clamped to viewport bounds. */
-export function ContextMenu({ menu, onClose }: ContextMenuProps) {
+export const ContextMenu = memo(function ContextMenu({ menu, onClose }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [focusIdx, setFocusIdx] = useState(0);
 
@@ -43,6 +45,8 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
     };
   }, [menu]);
 
+  useEscapeLayer(Boolean(menu), ESCAPE_PRIORITY.contextMenu, onClose);
+
   useEffect(() => {
     if (!menu) return;
     const enabled = menu.items
@@ -53,11 +57,6 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-        return;
-      }
       if (e.key === 'ArrowDown' && enabled.length > 0) {
         e.preventDefault();
         const cur = enabled.indexOf(focusIdx);
@@ -93,7 +92,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
       role="menu"
       data-testid="context-menu"
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[60] min-w-[196px] rounded-[9px] border border-[var(--border)] bg-[var(--bg)]/98 p-1 shadow-xl backdrop-blur-md select-none"
+      className="fixed z-[60] min-w-[196px] rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-1 shadow-xl select-none"
       style={{ left: pos.left, top: pos.top }}
     >
       {menu.header && (
@@ -134,4 +133,4 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
       ))}
     </div>
   );
-}
+});

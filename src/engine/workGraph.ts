@@ -8,10 +8,18 @@ import {
   type LineJob,
   type Step,
 } from './line';
-import type { GraphBounds } from './graphLayout';
 import { WAITING_NOTE } from './repoTurn';
 import { isUntangleChat } from './untangle';
 import type { WorkspaceConversation, WorkspaceProject } from './workspaceStore';
+
+export interface GraphBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
 
 export const NODE_WIDTH = 248;
 export const NODE_HEIGHT = 92;

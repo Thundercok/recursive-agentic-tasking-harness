@@ -62,7 +62,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={this.handleRetry}
-              className="h-8 rounded-[6px] bg-[var(--accent)] px-3 text-[12.5px] font-medium text-white hover:opacity-90 cursor-pointer"
+              className="h-8 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
             >
               Try again
             </button>

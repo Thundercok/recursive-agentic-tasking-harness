@@ -157,7 +157,7 @@ export function SettingsView({
                 data-testid="settings-keep-awake-toggle"
                 className={`${controlH} shrink-0 rounded-[6px] px-3.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer ${
                   keepAwakeEnabled
-                    ? 'bg-[var(--btn-primary)] text-white hover:opacity-90'
+                    ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)] hover:opacity-90'
                     : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
@@ -207,7 +207,7 @@ export function SettingsView({
             data-testid="settings-stubs-toggle"
             className={`${controlH} shrink-0 rounded-[6px] px-3.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer ${
               stubMode
-                ? 'bg-[var(--btn-primary)] text-white hover:opacity-90'
+                ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)] hover:opacity-90'
                 : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
             }`}
           >

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import type { TouchedFileStat } from '../engine/workGraph';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 
@@ -22,7 +22,7 @@ interface CheckpointItemProps {
 }
 
 /** What the open chat has changed so far and what can be done from here: one line under its vitals until it is opened. */
-export function CheckpointItem({ nodeId, summary, files, diff, open, onToggle, actions, children }: CheckpointItemProps) {
+export const CheckpointItem = memo(function CheckpointItem({ nodeId, summary, files, diff, open, onToggle, actions, children }: CheckpointItemProps) {
   const changed = files.length > 0 ? `${files.length} file${files.length === 1 ? '' : 's'}` : diff ? 'diff' : '';
   return (
     <div data-testid="checkpoint-item" className="mt-2 text-[12.5px]">
@@ -62,4 +62,4 @@ export function CheckpointItem({ nodeId, summary, files, diff, open, onToggle, a
       )}
     </div>
   );
-}
+});

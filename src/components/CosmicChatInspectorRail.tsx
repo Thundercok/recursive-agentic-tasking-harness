@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -11,6 +11,7 @@ import {
   FolderGit2,
   GitBranch,
   Paperclip,
+  X,
 } from 'lucide-react';
 import { chatOrbTone, type ChatOrbTone } from '../engine/chatOrbitLayout';
 import { ownWords } from '../engine/chatLog';
@@ -19,9 +20,10 @@ import { buildPlanetWrapRing } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
 import type { MadeFile } from '../hooks/useChatLogs';
+import { formatTokenCount } from '../engine/uiDisplay';
 import { formatNodeStatusLabel, formatShortAge, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import { ChatHealthBars } from './ChatHealthBars';
-import { CosmicDefs, miniHexPath } from './CosmicDefs';
+import { CosmicDefs } from './CosmicDefs';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 
 export interface AttachedDocument {
@@ -126,6 +128,8 @@ export interface CosmicChatInspectorRailProps {
   onForkSubchat?: () => void;
   widthPx: number;
   rightInsetPx: number;
+  asDrawer?: boolean;
+  onCloseDrawer?: () => void;
 }
 
 export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
@@ -154,9 +158,18 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
   onForkSubchat,
   widthPx,
   rightInsetPx,
+  asDrawer = false,
+  onCloseDrawer,
 }: CosmicChatInspectorRailProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>('files');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const isInbox = repoId === '_inbox';
   const tone = chatOrbTone(node);
@@ -192,13 +205,17 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
   const totalArtifacts = node.files.length + attachedDocs.length + made.length;
   // What RAT wrote itself is not a turn of the user's
   const turns = messages.filter((m) => m.role === 'user' && m.by !== 'rat').length;
-  const usedText = tokens ? `${Math.round(tokens / 1000)}k` : '—';
+  const usedText = formatTokenCount(tokens) || '—';
 
   const copyFilePath = async (filePath: string) => {
     try {
       await navigator.clipboard.writeText(filePath);
       setCopiedPath(filePath);
-      setTimeout(() => setCopiedPath((cur) => (cur === filePath ? null : cur)), 1500);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(
+        () => setCopiedPath((cur) => (cur === filePath ? null : cur)),
+        1500
+      );
     } catch {
       // clipboard unavailable
     }
@@ -257,16 +274,32 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
       data-testid="chat-right-focus-panel"
       onPointerDown={(e) => e.stopPropagation()}
       style={{
-        top: '52px', // under the buttons at the top, level with the first message
-        right: `${rightInsetPx}px`,
-        width: `${widthPx}px`,
-        maxHeight: 'calc(100vh - 70px)',
+        top: asDrawer ? '12px' : '52px',
+        right: `${asDrawer ? 12 : rightInsetPx}px`,
+        width: `${asDrawer ? Math.min(widthPx, 320) : widthPx}px`,
+        maxWidth: asDrawer ? 'calc(100vw - 24px)' : undefined,
+        maxHeight: asDrawer ? 'calc(100dvh - 24px)' : 'calc(100dvh - 68px)',
       }}
-      className="pointer-events-auto fixed z-40 hidden flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 text-[12.5px] shadow-[0_6px_22px_rgba(20,20,19,0.08)] md:flex"
+      className={`pointer-events-auto fixed flex flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)] text-[12.5px] ${
+        asDrawer
+          ? 'z-50 shadow-[0_12px_40px_rgba(0,0,0,0.42)]'
+          : 'z-40 shadow-[0_8px_24px_rgba(0,0,0,0.22)]'
+      }`}
     >
+      {asDrawer && onCloseDrawer && (
+        <button
+          type="button"
+          aria-label="Close inspector panel"
+          data-testid="inspector-drawer-close-btn"
+          onClick={onCloseDrawer}
+          className="absolute top-2.5 right-2.5 z-10 flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      )}
       {/* The chat's planet, over what it holds */}
-      <div className="flex shrink-0 flex-col items-center justify-center border-b border-[var(--border)]/80 px-4 pt-2 pb-2.5">
-        <svg width={180} height={106} viewBox="-90 -53 180 106" className="overflow-visible" aria-hidden="true">
+      <div className="flex shrink-0 flex-col items-center justify-center border-b border-[var(--border)] px-3.5 pt-2 pb-2">
+        <svg width={164} height={92} viewBox="-90 -53 180 106" className="overflow-visible" aria-hidden="true">
           <CosmicDefs />
           <ellipse cx={0} cy={0} rx={78} ry={30} fill="none" stroke="var(--ink)" strokeOpacity={0.07} strokeDasharray="3 5" />
           <circle r={46} fill={TONE_HALO[tone]} opacity={0.85} className={tone === 'live' ? 'orbit-pulse' : undefined} />
@@ -357,17 +390,17 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
 
       <div className="flex min-h-0 flex-1 flex-col">
         {(onOpenFilesMap || onForkSubchat) ? (
-          <div className="flex items-center justify-between gap-3 border-b border-[var(--border)]/80 px-4 py-2 text-[11px]">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2 text-[11px]">
               {!isInbox && onOpenFilesMap ? (
                 <button
                   type="button"
                   data-testid="inspector-open-files-map-btn"
                   onClick={onOpenFilesMap}
-                  className="inline-flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
                 >
-                  <FolderGit2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                   <span>Files map</span>
-                  <ArrowUpRight className="h-3 w-3 opacity-70" />
+                  <ArrowUpRight className="h-3 w-3 shrink-0 opacity-70" />
                 </button>
               ) : null}
               {onForkSubchat && !node.isCollapsedStack ? (
@@ -375,9 +408,9 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
                   type="button"
                   data-testid="inspector-fork-subchat-btn"
                   onClick={onForkSubchat}
-                  className="inline-flex items-center gap-1 text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-[var(--ink-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
                 >
-                  <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                   <span>Fork sub-chat</span>
                 </button>
               ) : null}
@@ -388,7 +421,7 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
         <div
           role="tablist"
           aria-label="Chat inspector tabs"
-          className="grid grid-cols-3 border-b border-[var(--border)]/80 bg-[var(--bg-subtle)]/55 p-1 gap-1"
+          className="grid grid-cols-3 border-b border-[var(--border)] bg-[var(--bg-subtle)] p-1 gap-1"
         >
           {(
             [
@@ -407,10 +440,10 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
               aria-selected={activeTab === t.id}
               data-testid={`inspector-tab-${t.id}`}
               onClick={() => setActiveTab(t.id)}
-              className={`rounded-[6px] py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`whitespace-nowrap rounded-[6px] px-1 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                 activeTab === t.id
                   ? 'bg-[var(--bg)] text-[var(--ink)] shadow-xs border border-[var(--border)]'
-                  : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                  : 'border border-transparent text-[var(--muted)] hover:text-[var(--ink)]'
               }`}
             >
               {t.label}
@@ -419,7 +452,7 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [scrollbar-width:thin]">
+        <div className="rat-thin-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
           {/* TAB 1: FILES & DIFFS */}
           {activeTab === 'files' ? (
             <div data-testid="inspector-artifacts-section" className="space-y-3.5">
@@ -514,6 +547,8 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
                           {onPreviewFile ? (
                             <button
                               type="button"
+                              data-compact="true"
+                              aria-label={`Preview ${doc.name}`}
                               onClick={() => onPreviewFile(doc.path)}
                               title="Preview"
                               className="flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
@@ -523,6 +558,8 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
                           ) : null}
                           <button
                             type="button"
+                            data-compact="true"
+                            aria-label={`Copy path for ${doc.name}`}
                             onClick={() => void copyFilePath(doc.path)}
                             title="Copy path"
                             className="flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
@@ -536,6 +573,8 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
                           {onAttachToReply ? (
                             <button
                               type="button"
+                              data-compact="true"
+                              aria-label={`Attach ${doc.name} to reply`}
                               onClick={() => onAttachToReply(doc.path)}
                               title="Attach to reply"
                               className="flex h-6 w-6 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] cursor-pointer"
@@ -559,73 +598,10 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
                     diff={effectiveDiff}
                     autoExpandFirst={Boolean(effectiveDiff)}
                     highlightPaths={node.sharedFile ? [node.sharedFile] : undefined}
+                    onPreviewFile={onPreviewFile}
+                    onOpenFileInMap={!isInbox ? onOpenFileInMap : undefined}
+                    rowTestIdPrefix="artifact-file"
                   />
-                  {/* Compact horizontal artifact action strip (avoids repeating the full vertical file list) */}
-                  <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {node.files.slice(0, 5).map((f) => {
-                      const fileName = f.path.slice(f.path.lastIndexOf('/') + 1);
-                      return (
-                        <div
-                          key={`act-${f.path}`}
-                          data-testid={`artifact-file-${f.path}`}
-                          className="group inline-flex items-center gap-1 rounded-full border border-[var(--border)]/80 bg-[var(--bg-subtle)]/60 px-2 py-0.5 hover:border-[var(--accent)]/50"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onPreviewFile?.(f.path, effectiveDiff)}
-                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
-                            title={`Open ${f.path} in Artifact Viewer`}
-                          >
-                            <svg width={12} height={12} viewBox="-9 -9 18 18" className="shrink-0" aria-hidden="true">
-                              <path
-                                d={miniHexPath(0, 0, 7.2)}
-                                fill="var(--accent-subtle)"
-                                stroke="var(--accent)"
-                                strokeWidth={1.1}
-                              />
-                            </svg>
-                            <span className="truncate font-mono text-[11px] text-[var(--ink-secondary)] group-hover:text-[var(--accent)]">
-                              {fileName}
-                            </span>
-                          </button>
-                          <div className="flex shrink-0 items-center gap-0.5">
-                            {onPreviewFile ? (
-                              <button
-                                type="button"
-                                onClick={() => onPreviewFile(f.path, effectiveDiff)}
-                                title="Preview file & diff"
-                                className="flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                              >
-                                <Eye size={11.5} />
-                              </button>
-                            ) : null}
-                            {!isInbox && onOpenFileInMap ? (
-                              <button
-                                type="button"
-                                onClick={() => onOpenFileInMap(f.path)}
-                                title="Jump to Files map"
-                                className="flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
-                              >
-                                <ArrowUpRight size={11.5} />
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={() => void copyFilePath(f.path)}
-                              title="Copy path"
-                              className="flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                            >
-                              {copiedPath === f.path ? (
-                                <Check size={11} className="text-[var(--ok)]" />
-                              ) : (
-                                <Copy size={11} />
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
               ) : attachedDocs.length + made.length === 0 ? (
                 <p className="text-[12.5px] text-[var(--muted)]">
@@ -713,7 +689,7 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
                 <button
                   type="button"
                   onClick={() => onResolveConflict(node.sharedFile!)}
-                  className="flex w-full items-center justify-between gap-2 rounded-[7px] border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2.5 py-2 text-left text-[11px] text-[var(--warning)] hover:bg-[var(--warning)]/18 cursor-pointer"
+                  className="flex w-full items-center justify-between gap-2 rounded-[7px] border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2.5 py-2 text-left text-[11px] text-[var(--warning)] hover:bg-[var(--warning)]/20 cursor-pointer"
                 >
                   <span className="truncate font-mono">Resolve conflict: {node.sharedFile}</span>
                   <Download size={12} className="shrink-0 rotate-[-90deg]" />

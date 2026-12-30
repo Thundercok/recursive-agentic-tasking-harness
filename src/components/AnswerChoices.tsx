@@ -33,13 +33,13 @@ export function AnswerChoices({ node, position, total, prevItem, nextItem, onJum
           {total > 1 && (
             <span className="flex items-center tabular-nums">
               {prevItem && (
-                <button type="button" aria-label="Previous question" onClick={() => onJumpToItem(prevItem)} className={NAV}>
+                <button type="button" data-compact="true" aria-label="Previous question" onClick={() => onJumpToItem(prevItem)} className={NAV}>
                   ‹
                 </button>
               )}
               {position}/{total}
               {nextItem && (
-                <button type="button" aria-label="Next question" onClick={() => onJumpToItem(nextItem)} className={NAV}>
+                <button type="button" data-compact="true" aria-label="Next question" onClick={() => onJumpToItem(nextItem)} className={NAV}>
                   ›
                 </button>
               )}

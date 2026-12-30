@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
 import { Keyboard, X } from 'lucide-react';
+import { ESCAPE_PRIORITY } from '../engine/escapeStack';
 import { WORKSPACE_SHORTCUT_LIST } from '../engine/keyboardShortcuts';
+import { useEscapeLayer } from '../hooks/useEscapeLayer';
 
 export interface ShortcutsModalProps {
   open: boolean;
@@ -8,17 +9,7 @@ export interface ShortcutsModalProps {
 }
 
 export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
+  useEscapeLayer(open, ESCAPE_PRIORITY.shortcutsModal, onClose);
 
   if (!open) return null;
 
@@ -31,7 +22,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       aria-label="Keyboard shortcuts"
       data-testid="shortcuts-modal"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-60 flex items-center justify-center bg-black/45 px-4 backdrop-blur-[2px]"
     >
       <div
         onClick={(e) => e.stopPropagation()}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { apiFetch } from '../engine/apiToken';
 import {
   AGENT_LABEL, currentPick, effortsOf, filterPicks, modelPicks, modelStem, resolvePick, type AgentModels, type ModelPick,
@@ -20,7 +20,7 @@ interface ModelPickerProps extends PickedSetup {
 let known: AgentModels[] | null = null; // shown at once the next time, then refreshed
 
 /** Every model of every agent, like `/model` in the terminal. Opens above the line it belongs to. */
-export function ModelPicker({ agent, model, effort, onPick, onClose }: ModelPickerProps) {
+export const ModelPicker = memo(function ModelPicker({ agent, model, effort, onPick, onClose }: ModelPickerProps) {
   const [groups, setGroups] = useState<AgentModels[] | null>(known);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -163,4 +163,4 @@ export function ModelPicker({ agent, model, effort, onPick, onClose }: ModelPick
       )}
     </div>
   );
-}
+});

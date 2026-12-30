@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { litCells, memoryTone, onTrackTone, type ChatHealth, type Tone } from '../engine/usage';
 import { CellBar, TONE_COLOR } from './CellBar';
 
@@ -8,7 +9,7 @@ interface ChatHealthBarsProps {
 }
 
 /** One chat's two measures: room left in it, and whether it still gets things right. They fail apart. */
-export function ChatHealthBars({ health, busy, onFreshChat }: ChatHealthBarsProps) {
+export const ChatHealthBars = memo(function ChatHealthBars({ health, busy, onFreshChat }: ChatHealthBarsProps) {
   const bars: { name: string; hint: string; pct: number; tone: Tone }[] = [];
   if (health.memoryPct !== null) {
     bars.push({ name: 'Memory', hint: 'Room left in this chat', pct: health.memoryPct, tone: memoryTone(health.memoryPct) });
@@ -47,4 +48,4 @@ export function ChatHealthBars({ health, busy, onFreshChat }: ChatHealthBarsProp
       )}
     </div>
   );
-}
+});

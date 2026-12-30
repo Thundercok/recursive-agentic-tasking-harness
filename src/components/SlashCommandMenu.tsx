@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   CLI_CATEGORY_LABELS,
   type WorkGraphCliCommandDef,
@@ -11,7 +12,7 @@ interface SlashCommandMenuProps {
   testId?: string;
 }
 
-export function SlashCommandMenu({
+export const SlashCommandMenu = memo(function SlashCommandMenu({
   commands,
   activeIndex,
   onSelect,
@@ -27,7 +28,7 @@ export function SlashCommandMenu({
       data-testid={testId}
       className="mb-1.5 max-h-[260px] overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--bg)] shadow-[0_10px_28px_rgba(20,20,19,0.10)]"
     >
-      <div className="flex items-center justify-between border-b border-[var(--border)]/70 px-3 py-1.5 font-mono text-[11px] text-[var(--muted)]">
+      <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-1.5 font-mono text-[11px] text-[var(--muted)]">
         <span>RAT CLI commands</span>
         <span>↑↓ navigate · Tab fill · Enter run</span>
       </div>
@@ -73,4 +74,4 @@ export function SlashCommandMenu({
       </div>
     </div>
   );
-}
+});

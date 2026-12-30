@@ -65,9 +65,10 @@ export function UsageCard({ pools, activePool, onRefresh }: UsageCardProps) {
           {ordered.length > 1 && (
             <button
               type="button"
+              data-compact="true"
               aria-label="Previous quota pool"
               onClick={() => step(-1)}
-              className="px-0.5 leading-none hover:text-[var(--ink)] cursor-pointer"
+              className="px-1 leading-none hover:text-[var(--ink)] cursor-pointer"
             >
               ‹
             </button>
@@ -76,9 +77,10 @@ export function UsageCard({ pools, activePool, onRefresh }: UsageCardProps) {
           {ordered.length > 1 && (
             <button
               type="button"
+              data-compact="true"
               aria-label="Next quota pool"
               onClick={() => step(1)}
-              className="px-0.5 leading-none hover:text-[var(--ink)] cursor-pointer"
+              className="px-1 leading-none hover:text-[var(--ink)] cursor-pointer"
             >
               ›
             </button>
@@ -87,24 +89,38 @@ export function UsageCard({ pools, activePool, onRefresh }: UsageCardProps) {
 
         <div className="flex items-center gap-2">
           {ordered.length > 1 && (
-            <span className="flex items-center gap-1" aria-hidden="true">
-              {ordered.map((p, i) => (
-                <button
-                  key={p.pool}
-                  type="button"
-                  title={SHORT_NAMES[p.pool] ?? p.pool}
-                  onClick={() => setSelectedPool(p.pool)}
-                  className="h-[5px] w-[5px] rounded-full cursor-pointer"
-                  style={{
-                    backgroundColor: i === currentIdx ? 'var(--ink)' : 'var(--border)',
-                  }}
-                />
-              ))}
-            </span>
+            <div role="tablist" aria-label="Quota pools" className="flex items-center">
+              {ordered.map((p, i) => {
+                const poolLabel = SHORT_NAMES[p.pool] ?? p.pool;
+                const active = i === currentIdx;
+                return (
+                  <button
+                    key={p.pool}
+                    type="button"
+                    data-compact="true"
+                    role="tab"
+                    aria-selected={active}
+                    aria-label={`${poolLabel} quota`}
+                    title={poolLabel}
+                    onClick={() => setSelectedPool(p.pool)}
+                    className="flex h-5 w-4 items-center justify-center rounded-full cursor-pointer"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-[5px] w-[5px] rounded-full transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--ink)' : 'var(--border)',
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
           )}
           {onRefresh && (
             <button
               type="button"
+              data-compact="true"
               aria-label="Sync live usage"
               title="Sync live Claude & Antigravity usage"
               disabled={syncing}

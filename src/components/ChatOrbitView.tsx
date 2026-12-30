@@ -22,6 +22,7 @@ import { buildChatFileMoons, resolveChatTerritoryIds } from '../engine/chatTerri
 import { buildPlanetWrapRing, type RingStepState } from '../engine/planetRingGeometry';
 import { agentName } from '../engine/turnSetup';
 import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
+import { formatTokenCount } from '../engine/uiDisplay';
 import { formatShortAge, liesBack, type WorkNode } from '../engine/workGraph';
 import { SunFiles } from './SunFiles';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
@@ -506,7 +507,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
                   aria-hidden="true"
                 >
                   <circle r={5.2} fill="var(--warning)" stroke="var(--bg)" strokeWidth={1.4} />
-                  <text y={2.8} textAnchor="middle" fill="#181715" fontSize="7.5" fontWeight="800" fontFamily="var(--font-mono)">
+                  <text y={2.8} textAnchor="middle" fill="var(--cos-badge-attn-ink, #141413)" fontSize="7.5" fontWeight="800" fontFamily="var(--font-mono)">
                     !
                   </text>
                 </g>
@@ -667,9 +668,9 @@ export const ChatOrbitView = memo(function ChatOrbitView({
       {/* Shared-File Conflict Radar Banner (only when 2+ active chats edit the same file) */}
       {layout.conflicts.length > 0 && (
         <div
-          style={{ left: room.left, top: room.top + 8 }}
+          style={{ left: room.left, right: room.right, top: room.top + 8 }}
           data-testid="orbit-conflict-radar"
-          className="absolute z-20 flex flex-wrap items-center gap-2"
+          className="rat-thin-scroll absolute z-20 flex items-center gap-2 overflow-x-auto"
         >
           {layout.conflicts.slice(0, 2).map((c) => (
             <button
@@ -680,13 +681,13 @@ export const ChatOrbitView = memo(function ChatOrbitView({
                 e.stopPropagation();
                 onResolveConflict?.(c.filePath);
               }}
-              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--warning)]/45 bg-[var(--bg)]/96 px-2.5 py-1 text-[11px] font-medium text-[var(--warning)] shadow-md transition-colors hover:border-[var(--warning)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--warning)]/45 bg-[var(--bg)] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-[var(--warning)] shadow-md transition-colors hover:border-[var(--warning)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span className="font-mono tabular-nums">
-                {c.chatIds.length} chats editing {c.filePath}
+                {c.chatIds.length} chats · {c.filePath}
               </span>
-              <span className="text-[11px] opacity-80">· Compare</span>
+              <span className="hidden text-[11px] opacity-80 sm:inline">· Compare</span>
             </button>
           ))}
         </div>
@@ -695,8 +696,8 @@ export const ChatOrbitView = memo(function ChatOrbitView({
       {/* Calm bottom-right filter controls */}
       {totalCounts.total > 0 && (
         <div
-          style={{ right: room.right, bottom: room.bottom + 14 }}
-          className="absolute z-20 flex items-center gap-0.5 rounded-full border border-[var(--border)] bg-[var(--bg)]/96 p-0.5 text-[11px]"
+          style={{ right: room.right, bottom: room.bottom + 10 }}
+          className="rat-thin-scroll absolute z-20 flex max-w-[calc(100%-32px)] items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11px] shadow-sm"
         >
           {(
             [
@@ -709,8 +710,8 @@ export const ChatOrbitView = memo(function ChatOrbitView({
               key={id}
               type="button"
               onClick={() => setFilter(id)}
-              className={`rounded-full px-2.5 py-0.5 transition-colors cursor-pointer ${
-                filter === id ? 'bg-[var(--accent-subtle)] text-[var(--ink)]' : 'text-[var(--muted)] hover:text-[var(--ink)]'
+              className={`shrink-0 rounded-full px-2.5 py-0.5 whitespace-nowrap transition-colors cursor-pointer ${
+                filter === id ? 'bg-[var(--accent-subtle)] text-[var(--ink)] font-medium' : 'text-[var(--muted)] hover:text-[var(--ink)]'
               }`}
             >
               {label}
@@ -760,10 +761,16 @@ export const ChatOrbitView = memo(function ChatOrbitView({
             data-testid="orbit-interactive-popover"
             onMouseEnter={() => enterPlanet(hovered.node.id)}
             onMouseLeave={() => leavePlanet(hovered.node.id)}
+            onFocus={() => enterPlanet(hovered.node.id)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                leavePlanet(hovered.node.id);
+              }
+            }}
             onPointerDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => onMenu(e, hovered.node, hovered.pastKey)}
             style={{ left: cardLeft, top: cardTop, width: cardW }}
-            className="orbit-hover-card pointer-events-auto absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 shadow-2xl"
+            className="orbit-hover-card pointer-events-auto absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)] p-3 shadow-2xl"
           >
             {/* Header: Title + age */}
             <div className="flex items-start justify-between gap-2">
@@ -794,7 +801,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
               {hovered.totalTokens > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>{(hovered.totalTokens / 1000).toFixed(1)}k tok</span>
+                  <span>{formatTokenCount(hovered.totalTokens, { unit: true })}</span>
                 </>
               )}
             </div>
@@ -809,7 +816,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
               <button
                 type="button"
                 onClick={() => onResolveConflict?.(hovered.conflictFiles[0])}
-                className="mt-1.5 flex w-full items-center gap-1.5 rounded-[6px] border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2 py-1 text-left font-mono text-[11px] text-[var(--warning)] hover:bg-[var(--warning)]/16 cursor-pointer"
+                className="mt-1.5 flex w-full items-center gap-1.5 rounded-[6px] border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2 py-1 text-left font-mono text-[11px] text-[var(--warning)] hover:bg-[var(--warning)]/20 cursor-pointer"
               >
                 <AlertTriangle className="h-3 w-3 shrink-0" />
                 <span className="truncate">Shared conflict: {hovered.conflictFiles.join(', ')}</span>

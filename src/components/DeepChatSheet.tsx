@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Check, Copy, FileText } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, FileText, PanelRight, Pin, Search, X } from 'lucide-react';
 import { chatMessages, ownWords } from '../engine/chatLog';
 import {
   openGraphActions,
@@ -18,14 +18,39 @@ import {
   withoutGraphBlocks,
   type GraphChatAction,
 } from '../engine/graphChatActions';
+import { ESCAPE_PRIORITY } from '../engine/escapeStack';
 import { agentName } from '../engine/turnSetup';
+import { formatTokenCount } from '../engine/uiDisplay';
 import { deriveCleanNodeTitle, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import type { ChatLog } from '../hooks/useChatLogs';
+import { useEscapeLayer } from '../hooks/useEscapeLayer';
 import { ChatHealthBars } from './ChatHealthBars';
 import { CosmicChatInspectorRail, extractAttachedDocs } from './CosmicChatInspectorRail';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { MarkdownPreview } from './MarkdownPreview';
 import { TurnActivityTimeline } from './TurnActivityTimeline';
+
+const PINNED_TURNS_KEY = 'rat_pinned_turns_v1';
+
+function readPinnedTurnsMap(): Record<string, string[]> {
+  try {
+    const raw = window.localStorage.getItem(PINNED_TURNS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, string[]>;
+  } catch {
+    return {};
+  }
+}
+
+function writePinnedTurnsMap(map: Record<string, string[]>): void {
+  try {
+    window.localStorage.setItem(PINNED_TURNS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
 
 export interface DeepChatStageLayout {
   chatLeft: number;
@@ -51,6 +76,7 @@ export interface DeepChatSheetProps {
   turnNote?: string;
   sidebarCollapsed: boolean;
   chatIsNarrow: boolean;
+  showPinnedRail: boolean;
   viewportWidth: number;
   stage: DeepChatStageLayout;
   railWidthPx: number;
@@ -126,13 +152,13 @@ function getStatusPill(status: WorkNode['status']): { label: string; className: 
     case 'needs_you':
       return {
         label: 'Needs you',
-        className: 'border-[var(--warning)]/50 bg-[var(--warning)]/14 text-[var(--warning)]',
+        className: 'border-[var(--warning)]/50 bg-[var(--warning)]/15 text-[var(--warning)]',
         dotClass: 'bg-[var(--warning)]',
       };
     case 'red':
       return {
         label: 'Failed',
-        className: 'border-[var(--danger)]/50 bg-[var(--danger)]/14 text-[var(--danger)]',
+        className: 'border-[var(--danger)]/50 bg-[var(--danger)]/15 text-[var(--danger)]',
         dotClass: 'bg-[var(--danger)]',
       };
     case 'proven':
@@ -167,6 +193,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
   turnNote,
   sidebarCollapsed,
   chatIsNarrow,
+  showPinnedRail,
   viewportWidth,
   stage,
   railWidthPx,
@@ -207,19 +234,48 @@ export const DeepChatSheet = memo(function DeepChatSheet({
     [messages]
   );
 
+  const localAsideRef = useRef<HTMLElement | null>(null);
   const internalScrollRef = useRef<HTMLDivElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const turnRefsRef = useRef<Map<string, HTMLElement>>(new Map());
   const isNearBottomRef = useRef(true);
   const lastNodeIdRef = useRef<string | null>(null);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
 
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findCursor, setFindCursor] = useState(0);
+  const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
+
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  const [pinnedTurnIds, setPinnedTurnIds] = useState<string[]>(() => readPinnedTurnsMap()[node.id] ?? []);
+  const [jumpedTurnId, setJumpedTurnId] = useState<string | null>(null);
+  const jumpTimerRef = useRef<number | null>(null);
+  const turnCursorRef = useRef<number>(-1);
+
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const effectiveDiffRef = useRef(effectiveDiff);
+  effectiveDiffRef.current = effectiveDiff;
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (jumpTimerRef.current !== null) window.clearTimeout(jumpTimerRef.current);
     };
   }, []);
+
+  const setMergedAsideRef = useCallback(
+    (el: HTMLElement | null) => {
+      localAsideRef.current = el;
+      if (asideRef) {
+        (asideRef as React.MutableRefObject<HTMLElement | null>).current = el;
+      }
+    },
+    [asideRef]
+  );
 
   const setMergedScrollRef = useCallback(
     (el: HTMLDivElement | null) => {
@@ -229,6 +285,163 @@ export const DeepChatSheet = memo(function DeepChatSheet({
       }
     },
     [chatScrollRef]
+  );
+
+  const setTurnRef = useCallback((id: string, el: HTMLElement | null) => {
+    if (el) turnRefsRef.current.set(id, el);
+    else turnRefsRef.current.delete(id);
+  }, []);
+
+  // Reset find, drawer, jump cursor & pinned list when switching chats
+  useEffect(() => {
+    setFindOpen(false);
+    setFindQuery('');
+    setFindCursor(0);
+    setInspectorDrawerOpen(false);
+    setJumpedTurnId(null);
+    turnCursorRef.current = -1;
+    setPinnedTurnIds(readPinnedTurnsMap()[node.id] ?? []);
+    turnRefsRef.current.clear();
+  }, [node.id]);
+
+  const scrollToTurnById = useCallback((turnId: string) => {
+    const el = turnRefsRef.current.get(turnId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setJumpedTurnId(turnId);
+    if (jumpTimerRef.current !== null) window.clearTimeout(jumpTimerRef.current);
+    jumpTimerRef.current = window.setTimeout(() => {
+      setJumpedTurnId((cur) => (cur === turnId ? null : cur));
+    }, 1200);
+  }, []);
+
+  const togglePinTurn = useCallback(
+    (turnId: string) => {
+      setPinnedTurnIds((prev) => {
+        const next = prev.includes(turnId) ? prev.filter((id) => id !== turnId) : [...prev, turnId];
+        const map = readPinnedTurnsMap();
+        if (next.length > 0) map[node.id] = next;
+        else delete map[node.id];
+        writePinnedTurnsMap(map);
+        return next;
+      });
+    },
+    [node.id]
+  );
+
+  // Keyboard shortcuts: j / k jumps smoothly to next / previous turn when not typing
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'j' && key !== 'k') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      const list = messagesRef.current.filter((m) => m.by !== 'rat');
+      if (list.length === 0) return;
+      e.preventDefault();
+      const delta = key === 'j' ? 1 : -1;
+      const cur = turnCursorRef.current;
+      const nextIdx = cur < 0 ? (delta > 0 ? 0 : list.length - 1) : (cur + delta + list.length) % list.length;
+      turnCursorRef.current = nextIdx;
+      scrollToTurnById(list[nextIdx].id);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [scrollToTurnById]);
+
+  // Auto-close slide-over drawer when viewport widens enough for the pinned rail
+  useEffect(() => {
+    if (showPinnedRail && inspectorDrawerOpen) setInspectorDrawerOpen(false);
+  }, [inspectorDrawerOpen, showPinnedRail]);
+
+  // Close inspector drawer on Escape before dismissing the whole chat sheet
+  useEscapeLayer(inspectorDrawerOpen, ESCAPE_PRIORITY.inspectorDrawer, () => {
+    setInspectorDrawerOpen(false);
+  });
+
+  // Scoped Cmd/Ctrl + F inside the chat sheet
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f') return;
+      const aside = localAsideRef.current;
+      if (!aside) return;
+      const active = document.activeElement;
+      const target = e.target as Node | null;
+      const inside =
+        (active && aside.contains(active)) ||
+        (target && aside.contains(target)) ||
+        active === document.body ||
+        active === document.documentElement;
+      if (!inside) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setFindOpen(true);
+      window.requestAnimationFrame(() => {
+        findInputRef.current?.focus();
+        findInputRef.current?.select();
+      });
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  const findMatches = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!findOpen || !q) return [] as string[];
+    const hits: string[] = [];
+    for (const entry of messages) {
+      let haystack = '';
+      if (entry.by === 'rat') {
+        haystack = `${entry.content ?? ''} ${entry.detail ?? ''}`;
+      } else if (entry.role === 'user') {
+        haystack = ownWords(entry.content, node.repoId);
+      } else {
+        haystack = withoutGraphBlocks(entry.content);
+      }
+      if (haystack.toLowerCase().includes(q)) hits.push(entry.id);
+    }
+    return hits;
+  }, [findOpen, findQuery, messages, node.repoId]);
+
+  const findMatchSet = useMemo(() => new Set(findMatches), [findMatches]);
+  const safeFindCursor =
+    findMatches.length > 0 ? ((findCursor % findMatches.length) + findMatches.length) % findMatches.length : 0;
+  const activeMatchId = findOpen && findQuery.trim() ? (findMatches[safeFindCursor] ?? null) : null;
+
+  useEffect(() => {
+    setFindCursor(0);
+  }, [findQuery]);
+
+  useEffect(() => {
+    if (!activeMatchId) return;
+    const el = turnRefsRef.current.get(activeMatchId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeMatchId, safeFindCursor]);
+
+  const stepFindMatch = useCallback(
+    (delta: number) => {
+      if (findMatches.length === 0) return;
+      setFindCursor((prev) => (prev + delta + findMatches.length) % findMatches.length);
+    },
+    [findMatches.length]
+  );
+
+  const handleOpenMarkdownFile = useCallback(
+    (filePath: string) => {
+      const matched = messagesRef.current.find(
+        (m) => m.diff && m.diff.trim() && (m.content.includes(filePath) || m.diff.includes(filePath))
+      );
+      onOpenArtifact({
+        filePath,
+        project: repoId,
+        diffText: matched?.diff || effectiveDiffRef.current,
+      });
+    },
+    [onOpenArtifact, repoId]
   );
 
   const handleCopyTurn = useCallback((turnId: string, text: string) => {
@@ -281,81 +494,62 @@ export const DeepChatSheet = memo(function DeepChatSheet({
     }
   }, [lastMessageSig, node.id]);
 
-  const handleForkLatest = () => {
+  const madeRef = useRef(cachedLog?.made);
+  madeRef.current = cachedLog?.made;
+
+  const handleForkLatest = useCallback(() => {
+    const msgs = messagesRef.current;
     const lastTurn: RawLogEntry =
-      messages[messages.length - 1] ?? {
+      msgs[msgs.length - 1] ?? {
         id: `seed-${node.id}`,
         role: 'assistant',
         agent: node.agent,
         content: node.summary || node.title,
       };
     onForkFromTurn(node, lastTurn);
-  };
+  }, [node, onForkFromTurn]);
 
-  const handlePreviewFile = (filePath: string, diffText?: string) => {
-    onOpenArtifact({
-      filePath,
-      project: repoId,
-      diffText,
-      compareInputs: cachedLog?.made?.some((f) => f.path === filePath)
-        ? extractAttachedDocs(messages, repoId)
-            .map((d) => d.path)
-            .filter((p) => /\.docx?$/i.test(p))
-        : undefined,
-    });
-  };
+  const handlePreviewFile = useCallback(
+    (filePath: string, diffText?: string) => {
+      onOpenArtifact({
+        filePath,
+        project: repoId,
+        diffText,
+        compareInputs: madeRef.current?.some((f) => f.path === filePath)
+          ? extractAttachedDocs(messagesRef.current, repoId)
+              .map((d) => d.path)
+              .filter((p) => /\.docx?$/i.test(p))
+          : undefined,
+      });
+    },
+    [onOpenArtifact, repoId]
+  );
 
-  // Layout geometry honoring sidebarCollapsed (0px vs 220px) and true Wide Reading Mode (chatExpanded)
+  // Single-source-of-truth geometry: mainPane NEVER extends under the pinned right rail
   const leftRailOffset = sidebarCollapsed ? 0 : 220;
-  const showRightRail = viewportWidth >= 768 && (!chatExpanded || viewportWidth >= 1500);
   const readingMaxWidthClass = chatExpanded ? 'max-w-[920px]' : 'max-w-[680px]';
   const statusPill = getStatusPill(node.status);
+  const inspectorArtifactCount =
+    node.files.length + (cachedLog?.made?.length ?? 0) + extractAttachedDocs(messages, repoId).length;
 
   const mainPaneStyle = useMemo(() => {
     const isDesktop = viewportWidth >= 768;
     if (!isDesktop) {
       return { background: 'var(--bg)' };
     }
-    if (chatExpanded) {
-      const reservedRight = showRightRail ? railWidthPx + stage.rightInset * 2 : 0;
-      const avail = Math.max(420, viewportWidth - leftRailOffset - reservedRight);
-      const panelWidth = showRightRail ? Math.min(avail, 976) : avail;
-      const panelLeft = leftRailOffset + Math.max(0, Math.round((avail - panelWidth) / 2));
-      return {
-        left: `${panelLeft}px`,
-        width: `${panelWidth}px`,
-        background: 'var(--bg)',
-      };
-    }
-    if (chatIsNarrow) {
-      return {
-        left: `${leftRailOffset}px`,
-        width: `calc(100vw - ${leftRailOffset}px)`,
-        background: 'var(--bg)',
-      };
-    }
+    const reservedRight = showPinnedRail ? railWidthPx + stage.rightInset * 2 : 0;
+    const avail = Math.max(320, viewportWidth - leftRailOffset - reservedRight);
     return {
-      left: `${leftRailOffset + stage.chatLeft - 28}px`,
-      width: `${stage.chatWidth + 56}px`,
-      background:
-        'linear-gradient(to right, transparent 0%, color-mix(in srgb, var(--bg) 78%, transparent) 10%, color-mix(in srgb, var(--bg) 96%, transparent) 18%, color-mix(in srgb, var(--bg) 96%, transparent) 82%, color-mix(in srgb, var(--bg) 78%, transparent) 90%, transparent 100%)',
+      left: `${leftRailOffset}px`,
+      width: `${avail}px`,
+      background: 'var(--bg)',
     };
-  }, [
-    chatExpanded,
-    chatIsNarrow,
-    leftRailOffset,
-    railWidthPx,
-    showRightRail,
-    stage.chatLeft,
-    stage.chatWidth,
-    stage.rightInset,
-    viewportWidth,
-  ]);
+  }, [leftRailOffset, railWidthPx, showPinnedRail, stage.rightInset, viewportWidth]);
 
   return (
     <aside
       key={node.id}
-      ref={asideRef}
+      ref={setMergedAsideRef}
       aria-label="Chat"
       data-testid="node-inspector-sheet"
       className="rat-zoom-in pointer-events-none fixed inset-0 z-30 flex items-stretch justify-center text-[var(--ink)] md:justify-start"
@@ -366,7 +560,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
       >
         {/* Header with Back-to-Map breadcrumb & Status Pill */}
         <div
-          className={`mx-auto flex w-full ${readingMaxWidthClass} shrink-0 flex-col gap-1 px-6 pt-3 pb-2 transition-[max-width] duration-200`}
+          className={`mx-auto flex w-full ${readingMaxWidthClass} shrink-0 flex-col gap-1 px-4 sm:px-6 pt-3 pb-2 transition-[max-width] duration-200`}
         >
           <div className="flex items-center gap-2">
             <button
@@ -389,56 +583,208 @@ export const DeepChatSheet = memo(function DeepChatSheet({
               {statusPill.label}
             </span>
           </div>
-          <div className="flex w-full items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
+          <div className="flex w-full items-center justify-between gap-1.5">
+            <div className="min-w-0 flex-1 pr-1">
               <h2
                 title={node.title}
-                className="truncate text-[14px] font-medium leading-snug text-[var(--ink)]"
+                className="truncate text-[14.5px] font-semibold leading-snug text-[var(--ink)]"
               >
                 {node.title}
               </h2>
             </div>
-            {!node.isCollapsedStack && (
+            <div className="flex shrink-0 items-center gap-1">
+              {!node.isCollapsedStack && (
+                <button
+                  type="button"
+                  aria-label="More chat actions"
+                  data-testid="inspector-more-btn"
+                  onClick={(e) => onOpenMoreMenu(e, node)}
+                  className="inline-flex h-7 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12.5px] leading-none text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  ⋯
+                </button>
+              )}
               <button
                 type="button"
-                aria-label="More chat actions"
-                data-testid="inspector-more-btn"
-                onClick={(e) => onOpenMoreMenu(e, node)}
-                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[12.5px] leading-none text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                aria-label="Find in chat"
+                data-testid="chat-find-toggle-btn"
+                title="Find in chat (⌘F)"
+                onClick={() => {
+                  setFindOpen((open) => {
+                    const next = !open;
+                    if (next) {
+                      window.requestAnimationFrame(() => {
+                        findInputRef.current?.focus();
+                        findInputRef.current?.select();
+                      });
+                    }
+                    return next;
+                  });
+                }}
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] cursor-pointer transition-colors ${
+                  findOpen
+                    ? 'bg-[var(--bg-hover)] text-[var(--accent)]'
+                    : 'text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
+                }`}
               >
-                ⋯
+                <Search className="h-3.5 w-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              aria-label={chatExpanded ? 'Exit wide reading mode' : 'Expand reading width'}
-              data-testid="inspector-expand-btn"
-              title={chatExpanded ? 'Standard width (680px)' : 'Wide reading mode (920px)'}
-              onClick={onToggleExpanded}
-              className={`shrink-0 rounded-[5px] px-2 py-0.5 text-[12.5px] cursor-pointer transition-colors ${
-                chatExpanded
-                  ? 'bg-[var(--bg-hover)] text-[var(--ink)]'
-                  : 'text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {chatExpanded ? '⤡' : '⤢'}
-            </button>
-            <button
-              type="button"
-              aria-label="Close inspector"
-              data-testid="inspector-close-btn"
-              onClick={onClose}
-              className="shrink-0 rounded-[5px] px-2 py-0.5 text-[15px] text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
-            >
-              ×
-            </button>
+              {!showPinnedRail && (
+                <button
+                  type="button"
+                  aria-label="Toggle chat inspector panel"
+                  aria-expanded={inspectorDrawerOpen}
+                  data-testid="inspector-rail-toggle-btn"
+                  title="Chat details & files"
+                  onClick={() => setInspectorDrawerOpen((v) => !v)}
+                  className={`inline-flex h-7 items-center justify-center gap-1 rounded-[6px] border px-2 text-[11.5px] font-medium cursor-pointer transition-colors ${
+                    inspectorDrawerOpen
+                      ? 'border-[var(--accent)]/60 bg-[var(--bg-hover)] text-[var(--ink)]'
+                      : 'border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <PanelRight className="h-3.5 w-3.5" />
+                  {inspectorArtifactCount > 0 && (
+                    <span className="font-mono text-[10.5px] tabular-nums">{inspectorArtifactCount}</span>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label={chatExpanded ? 'Exit wide reading mode' : 'Expand reading width'}
+                data-testid="inspector-expand-btn"
+                title={chatExpanded ? 'Standard width (680px)' : 'Wide reading mode (920px)'}
+                onClick={onToggleExpanded}
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[12.5px] cursor-pointer transition-colors ${
+                  chatExpanded
+                    ? 'bg-[var(--bg-hover)] text-[var(--ink)]'
+                    : 'text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {chatExpanded ? '⤡' : '⤢'}
+              </button>
+              <button
+                type="button"
+                aria-label="Close inspector"
+                data-testid="inspector-close-btn"
+                onClick={onClose}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[16px] leading-none text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
           </div>
+
+          {findOpen && (
+            <div
+              data-testid="chat-find-bar"
+              className="mt-1 flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-1 text-[12px]"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+              <input
+                ref={findInputRef}
+                type="text"
+                aria-label="Find text in this chat"
+                data-testid="chat-find-input"
+                value={findQuery}
+                onChange={(e) => setFindQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFindOpen(false);
+                    return;
+                  }
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    stepFindMatch(e.shiftKey ? -1 : 1);
+                  }
+                }}
+                placeholder="Find in chat…"
+                className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+              />
+              {findQuery.trim() && (
+                <span
+                  data-testid="chat-find-count"
+                  className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]"
+                >
+                  {findMatches.length > 0 ? `${safeFindCursor + 1} / ${findMatches.length}` : '0 matches'}
+                </span>
+              )}
+              <button
+                type="button"
+                aria-label="Previous match"
+                title="Previous match (Shift+Enter)"
+                disabled={findMatches.length === 0}
+                onClick={() => stepFindMatch(-1)}
+                className="rounded p-0.5 text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)] disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next match"
+                title="Next match (Enter)"
+                disabled={findMatches.length === 0}
+                onClick={() => stepFindMatch(1)}
+                className="rounded p-0.5 text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)] disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Close find bar"
+                title="Close find (Esc)"
+                onClick={() => setFindOpen(false)}
+                className="rounded p-0.5 text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {pinnedTurnIds.length > 0 && (() => {
+            const pinnedEntries = pinnedTurnIds
+              .map((id) => messages.find((m) => m.id === id))
+              .filter((m): m is RawLogEntry => Boolean(m));
+            if (pinnedEntries.length === 0) return null;
+            return (
+              <div
+                data-testid="chat-pinned-turns-strip"
+                className="mt-1 flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]"
+              >
+                <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] uppercase tracking-wide text-[var(--accent)]">
+                  <Pin className="h-3 w-3" />
+                  <span>{pinnedEntries.length}</span>
+                </span>
+                {pinnedEntries.map((pe) => {
+                  const preview = deriveCleanNodeTitle(
+                    pe.role === 'user' ? ownWords(pe.content, node.repoId) : withoutGraphBlocks(pe.content),
+                    pe.role === 'user' ? 'Your turn' : 'Agent turn'
+                  );
+                  return (
+                    <button
+                      key={`pin-${pe.id}`}
+                      type="button"
+                      data-testid={`pinned-turn-jump-${pe.id}`}
+                      title={`Jump to pinned turn: ${preview}`}
+                      onClick={() => scrollToTurnById(pe.id)}
+                      className="max-w-[180px] shrink-0 truncate rounded-full border border-[var(--border)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--accent)]/60 hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      {preview}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
 
-        {/* Narrow viewport collapsible health + checkpoint */}
-        {chatIsNarrow && (
-          <details className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-[var(--border)] px-6 pb-2">
-            <summary className="cursor-pointer text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)]">
+        {/* Narrow viewport quick health/checkpoint summary only when right rail is not pinned */}
+        {chatIsNarrow && !showPinnedRail && (
+          <details className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-[var(--border)] px-4 sm:px-6 pb-2">
+            <summary className="cursor-pointer py-1 text-[12px] text-[var(--muted)] hover:text-[var(--ink)]">
               {cachedLog?.health ? `On track ${cachedLog.health.onTrackPct}%` : 'About this chat'}
             </summary>
             {cachedLog?.health && (
@@ -454,10 +800,10 @@ export const DeepChatSheet = memo(function DeepChatSheet({
             ref={setMergedScrollRef}
             data-testid="deep-chat-scroll"
             onScroll={handleTranscriptScroll}
-            className="rat-thin-scroll min-h-0 flex-1 overflow-y-auto px-6 pt-5 text-[14px] leading-relaxed"
-            style={{ paddingBottom: dockHeight + 60 }}
+            className="rat-thin-scroll min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 pt-3 text-[14px] leading-relaxed"
+            style={{ paddingBottom: dockHeight + 52 }}
           >
-            <div className={`mx-auto w-full ${readingMaxWidthClass} space-y-3.5 transition-[max-width] duration-200`}>
+            <div className={`mx-auto w-full ${readingMaxWidthClass} space-y-2.5 transition-[max-width] duration-200`}>
               {cachedLog?.loading && messages.length === 0 ? (
                 <p className="text-[12.5px] text-[var(--muted)]">
                   Loading conversation from terminal logs…
@@ -466,12 +812,22 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                 <>
                   {messages.length > 0 ? (
                     messages.map((entry) => {
+                      const isActiveMatch = activeMatchId === entry.id || jumpedTurnId === entry.id;
+                      const isOtherMatch = !isActiveMatch && findMatchSet.has(entry.id);
+                      const isPinnedTurn = pinnedTurnIds.includes(entry.id);
+                      const matchRingClass = isActiveMatch
+                        ? 'ring-1 ring-[var(--accent)]'
+                        : isOtherMatch
+                          ? 'ring-1 ring-[var(--accent)]/40'
+                          : '';
+
                       if (entry.by === 'rat') {
                         return (
                           <details
                             key={entry.id}
+                            ref={(el) => setTurnRef(entry.id, el)}
                             data-testid="rat-note"
-                            className="py-1 text-center text-[12.5px] text-[var(--muted)]"
+                            className={`rounded-[6px] py-1 text-center text-[12.5px] text-[var(--muted)] ${matchRingClass}`}
                           >
                             <summary
                               className={`list-none ${
@@ -494,7 +850,8 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                         return (
                           <div
                             key={entry.id}
-                            className="group/turn ml-auto flex max-w-[82%] flex-col items-end gap-1.5 py-0.5"
+                            ref={(el) => setTurnRef(entry.id, el)}
+                            className={`group/turn ml-auto flex max-w-[82%] flex-col items-end gap-1.5 rounded-[16px] py-0.5 ${matchRingClass}`}
                           >
                             {attachedFiles.length > 0 && (
                               <div className="flex flex-wrap justify-end gap-1.5">
@@ -521,8 +878,27 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                                 ))}
                               </div>
                             )}
-                            <div className="min-w-0 rounded-[16px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-[var(--ink)] shadow-sm">
+                            <div
+                              className={`min-w-0 rounded-[14px] rounded-br-[4px] border bg-[var(--bg-subtle)] px-3 py-2 text-[var(--ink)] shadow-sm ${
+                                isPinnedTurn ? 'border-[var(--accent)]/60' : 'border-[var(--border)]'
+                              }`}
+                            >
                               <div className="mb-0.5 flex items-center justify-end gap-2 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted)]">
+                                <button
+                                  type="button"
+                                  data-testid={`pin-turn-btn-${entry.id}`}
+                                  aria-label={isPinnedTurn ? 'Unpin turn' : 'Pin turn'}
+                                  aria-pressed={isPinnedTurn}
+                                  title={isPinnedTurn ? 'Unpin turn' : 'Pin turn'}
+                                  onClick={() => togglePinTurn(entry.id)}
+                                  className={`inline-flex items-center transition-opacity cursor-pointer ${
+                                    isPinnedTurn
+                                      ? 'text-[var(--accent)] opacity-100'
+                                      : 'opacity-0 hover:text-[var(--accent)] group-hover/turn:opacity-100 focus-visible:opacity-100'
+                                  }`}
+                                >
+                                  <Pin className="h-3 w-3" />
+                                </button>
                                 {!node.isCollapsedStack && (
                                   <button
                                     type="button"
@@ -579,7 +955,8 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                       return (
                         <div
                           key={entry.id}
-                          className="group/turn mr-auto flex max-w-[88%] items-start gap-2 py-0.5 text-[var(--ink)]"
+                          ref={(el) => setTurnRef(entry.id, el)}
+                          className={`group/turn mr-auto flex max-w-[88%] items-start gap-2 rounded-[16px] py-0.5 text-[var(--ink)] ${matchRingClass}`}
                         >
                           <span
                             className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/12 font-mono text-[11px] font-bold text-[var(--accent)]"
@@ -587,14 +964,18 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                           >
                             {speakerGlyph}
                           </span>
-                          <div className="min-w-0 flex-1 rounded-[16px] rounded-tl-[4px] border border-[var(--accent)]/30 bg-[var(--bg)] px-3.5 py-2 shadow-sm space-y-1.5">
+                          <div
+                            className={`min-w-0 flex-1 rounded-[14px] rounded-tl-[4px] border bg-[var(--bg)] px-3 py-2 shadow-sm space-y-1.5 ${
+                              isPinnedTurn ? 'border-[var(--accent)]/70' : 'border-[var(--accent)]/30'
+                            }`}
+                          >
                             <div className="flex items-center justify-between gap-2">
                               <details className="group min-w-0 flex-1">
                                 <summary className="flex cursor-pointer list-none items-center gap-2 font-mono text-[11px] uppercase tracking-[0.12em] tabular-nums text-[var(--muted)] hover:text-[var(--ink)]">
                                   <span className="font-semibold text-[var(--accent)]">
                                     {agentName(entry.agent || node.agent)}
                                   </span>
-                                  {entry.tokens ? <span>· {Math.round(entry.tokens / 1000)}k</span> : null}
+                                  {formatTokenCount(entry.tokens) ? <span>· {formatTokenCount(entry.tokens)}</span> : null}
                                   {entry.checkPassed === true && (
                                     <span className="text-[var(--ok)]">· ✓</span>
                                   )}
@@ -610,11 +991,27 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                                       files={[]}
                                       diff={entry.diff}
                                       autoExpandFirst={true}
+                                      onPreviewFile={handlePreviewFile}
                                     />
                                   </div>
                                 )}
                               </details>
                               <div className="flex shrink-0 items-center gap-2">
+                                <button
+                                  type="button"
+                                  data-testid={`pin-turn-btn-${entry.id}`}
+                                  aria-label={isPinnedTurn ? 'Unpin turn' : 'Pin turn'}
+                                  aria-pressed={isPinnedTurn}
+                                  title={isPinnedTurn ? 'Unpin turn' : 'Pin turn'}
+                                  onClick={() => togglePinTurn(entry.id)}
+                                  className={`inline-flex items-center transition-opacity cursor-pointer ${
+                                    isPinnedTurn
+                                      ? 'text-[var(--accent)] opacity-100'
+                                      : 'text-[var(--muted)] opacity-0 hover:text-[var(--accent)] group-hover/turn:opacity-100 focus-visible:opacity-100'
+                                  }`}
+                                >
+                                  <Pin className="h-3 w-3" />
+                                </button>
                                 {cleanBody && (
                                   <button
                                     type="button"
@@ -658,13 +1055,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                             {cleanBody && (
                               <MarkdownPreview
                                 content={cleanBody}
-                                onOpenFile={(filePath) =>
-                                  onOpenArtifact({
-                                    filePath,
-                                    project: repoId,
-                                    diffText: entry.diff,
-                                  })
-                                }
+                                onOpenFile={handleOpenMarkdownFile}
                               />
                             )}
 
@@ -733,14 +1124,21 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                       </pre>
                     </div>
                   ) : (
-                    <p className="text-[12.5px] text-[var(--muted)]">No messages yet.</p>
+                    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-5 py-6 text-center">
+                      <p className="font-editorial text-[18px] text-[var(--ink-secondary)]">
+                        Ready to begin
+                      </p>
+                      <p className="mt-1 text-[12.5px] text-[var(--muted)]">
+                        Describe the next step below, drop a file, or type <span className="font-mono text-[var(--ink-secondary)]">/</span> for CLI commands.
+                      </p>
+                    </div>
                   )}
 
                   {node.status === 'running' && (
                     <div
                       role="status"
                       data-testid="chat-running-indicator"
-                      className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--accent)]/25 bg-[var(--accent)]/6 px-3 py-2 text-[12.5px] text-[var(--ink-secondary)]"
+                      className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--accent)]/30 bg-[var(--accent-subtle)] px-3 py-2 text-[12.5px] text-[var(--ink-secondary)]"
                     >
                       <span className="inline-flex items-center gap-2">
                         <span
@@ -807,8 +1205,18 @@ export const DeepChatSheet = memo(function DeepChatSheet({
         </div>
       </div>
 
-      {/* Single Unified Cosmic Right Pane on desktop >= 768px (auto-hides in wide mode when viewport lacks room) */}
-      {showRightRail && (
+      {/* Dismissible backdrop when right rail opens as a slide-over drawer */}
+      {!showPinnedRail && inspectorDrawerOpen && (
+        <div
+          aria-hidden="true"
+          data-testid="inspector-drawer-backdrop"
+          onClick={() => setInspectorDrawerOpen(false)}
+          className="pointer-events-auto fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]"
+        />
+      )}
+
+      {/* Single Unified Cosmic Right Pane — pinned side-by-side on wide screens, slide-over drawer on compact screens */}
+      {(showPinnedRail || inspectorDrawerOpen) && (
         <CosmicChatInspectorRail
           node={node}
           repoId={repoId}
@@ -835,6 +1243,8 @@ export const DeepChatSheet = memo(function DeepChatSheet({
           onForkSubchat={handleForkLatest}
           widthPx={railWidthPx}
           rightInsetPx={stage.rightInset}
+          asDrawer={!showPinnedRail}
+          onCloseDrawer={() => setInspectorDrawerOpen(false)}
         />
       )}
     </aside>

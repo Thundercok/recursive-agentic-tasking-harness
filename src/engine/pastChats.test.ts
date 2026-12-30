@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CapabilityNode } from './capabilityGraph';
 import { emptyCounts, type LineData, type LineJob } from './line';
-import { computeUnifiedGraphLayout, PAST_ROW_H, type PastChat } from './unifiedGraph';
-import { buildWorkGraphWorkspace, classifyRepoAntiClutter, liesBack, type WorkNode } from './workGraph';
-import { SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
+import { buildWorkGraphWorkspace, classifyRepoAntiClutter, liesBack } from './workGraph';
 
 const job = (id: string, over: Partial<LineJob> = {}): LineJob => ({
   id,
@@ -30,12 +27,6 @@ function repo() {
   return buildWorkGraphWorkspace({ sampleRepos: [], lineData, liveAvailable: true }).repos.find((r) => r.repoId === 'app')!;
 }
 
-const area = (id: string): CapabilityNode => ({ id, label: id, files: [`${id}/a.py`], fileCount: 1, commits: [], chats: [] });
-const past = (id: string, file?: string): PastChat => ({
-  key: `worknode:app:${id}`,
-  node: { ...SAMPLE_WORK_GRAPH_REPOS[0].nodes[0], id, parentIds: [], sharedFile: undefined, files: file ? [{ path: file }] : [] } as WorkNode,
-});
-
 describe('past chats of every app', () => {
   it('keeps the app and the files a chat wrote', () => {
     const node = repo().nodes.find((n) => n.id === 'claude:s1')!;
@@ -60,38 +51,6 @@ describe('past chats of every app', () => {
       ],
     });
     assert.deepEqual(got.allShelvedItems.filter((i) => !i.node).map((i) => i.entryId), ['-x-app/s9.jsonl']);
-  });
-
-  it('draws each once, in the area it changed, inside its box', () => {
-    const chats = [
-      ...Array.from({ length: 30 }, (_, i) => past(`ui-${i}`, 'ui/a.py')),
-      ...Array.from({ length: 9 }, (_, i) => past(`none-${i}`)),
-    ];
-    const layout = computeUnifiedGraphLayout({ domains: [area('ui'), area('core')], domainEdges: [], workNodes: [], pastChats: chats });
-    assert.equal(new Set(layout.pastRows.map((r) => r.key)).size, 39);
-    assert.equal(layout.loosePast?.count, 9);
-    const boxOf = (id: string) => (id.startsWith('ui') ? layout.regionById.ui : layout.loosePast!);
-    for (const r of layout.pastRows) {
-      const b = boxOf(r.node.id);
-      assert.ok(r.x >= b.x && r.x + r.width <= b.x + b.width && r.y >= b.y && r.y + PAST_ROW_H <= b.y + b.height, r.node.id);
-    }
-    const spots = new Set(layout.pastRows.map((r) => `${r.x},${r.y}`));
-    assert.equal(spots.size, 39);
-    const ui = layout.regionById.ui;
-    assert.ok(ui.y + ui.height < layout.loosePast!.y);
-    assert.ok(layout.bounds.maxY >= layout.loosePast!.y + layout.loosePast!.height);
-  });
-
-  it('shows the chats of a repo that has no areas', () => {
-    const layout = computeUnifiedGraphLayout({ domains: [], domainEdges: [], workNodes: [], pastChats: [past('a'), past('b')] });
-    assert.equal(layout.pastRows.length, 2);
-  });
-
-  it('keeps clear of the cards above them', () => {
-    const work = { ...past('now', 'ui/a.py').node };
-    const layout = computeUnifiedGraphLayout({ domains: [area('ui')], domainEdges: [], workNodes: [work], pastChats: [past('old', 'ui/a.py')] });
-    const card = layout.nodes[0];
-    assert.ok(layout.pastRows[0].y >= card.y + card.height);
   });
 });
 

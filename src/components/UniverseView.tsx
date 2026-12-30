@@ -192,12 +192,16 @@ export const UniverseView = memo(function UniverseView({
           data-testid="project-planet-card"
           onMouseEnter={stay}
           onMouseLeave={leave}
+          onFocus={stay}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) leave();
+          }}
           style={{
             left: open.x + open.r * 1.9 + 18 + CARD.width < sun.edgeX ? open.x + open.r * 1.9 + 18 : Math.max(room.left, open.x - open.r * 1.9 - 18 - CARD.width),
             top: Math.max(room.top + 12, Math.min(size.height - room.bottom - CARD.height, open.y - 70)),
             width: CARD.width,
           }}
-          className="orbit-hover-card absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)]/96 p-3 text-[12.5px] shadow-xl"
+          className="orbit-hover-card absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)] p-3 text-[12.5px] shadow-xl"
         >
           <div className="flex items-baseline justify-between gap-2">
             <span className="min-w-0 truncate font-semibold text-[var(--ink)]" title={open.item.label}>

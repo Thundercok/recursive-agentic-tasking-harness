@@ -1,4 +1,3 @@
-import type { CapabilityGraphPayload } from './capabilityGraph';
 import type { BoardProjectPayload } from './workGraph';
 
 /**
@@ -9,7 +8,7 @@ export interface GraphSnapshot<Line = unknown> {
   savedAt: number;
   line: Line | null;
   boards: BoardProjectPayload[];
-  capability: Record<string, CapabilityGraphPayload>;
+  capability: Record<string, unknown>;
   activeRepoId: string | null;
 }
 

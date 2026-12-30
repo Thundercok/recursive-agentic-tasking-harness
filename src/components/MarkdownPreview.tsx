@@ -1,4 +1,4 @@
-import { Fragment, useMemo } from 'react';
+import { Fragment, memo, useMemo, useState } from 'react';
 import {
   parseMarkdownBlocks,
   tokenizeCodeLine,
@@ -15,6 +15,9 @@ interface MarkdownPreviewProps {
   /** Opens a file the text links to; without it such a link is plain text. */
   onOpenFile?: (path: string) => void;
 }
+
+const COLLAPSE_THRESHOLD_LINES = 26;
+const COLLAPSED_PREVIEW_LINES = 10;
 
 const SYNTAX_COLOR: Record<SyntaxTokenKind, string> = {
   plain: 'text-[var(--ink)]',
@@ -82,28 +85,67 @@ function renderInlineTokens(tokens: InlineToken[], onOpenFile?: (path: string) =
   });
 }
 
-function CodeBlock({ language, content }: { language: string; content: string }) {
+const CodeBlock = memo(function CodeBlock({
+  language,
+  content,
+}: {
+  language: string;
+  content: string;
+}) {
   const { state: copyState, copy } = useCopyFeedback(1600);
   const copied = copyState === 'copied';
+  const [wrapped, setWrapped] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+
   const lines = useMemo(() => content.split('\n'), [content]);
   const isDiff = language.toLowerCase() === 'diff' || language.toLowerCase() === 'patch';
+  const canCollapse = lines.length > COLLAPSE_THRESHOLD_LINES;
+  const visibleLines = useMemo(
+    () => (canCollapse && collapsed ? lines.slice(0, COLLAPSED_PREVIEW_LINES) : lines),
+    [canCollapse, collapsed, lines]
+  );
+
+  const headerLabel =
+    lines.length >= 8 ? `${language || 'text'} · ${lines.length} lines` : language || 'text';
 
   return (
     <div className="my-3 overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]">
-      <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-1.5 text-[12.5px]">
-        <span className="font-mono text-[var(--muted)]">{language || 'text'}</span>
-        <button
-          type="button"
-          onClick={() => void copy(content)}
-          className="rounded-[4px] px-2 py-0.5 text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
-        >
-          {copied ? 'Copied' : copyFeedbackLabel(copyState)}
-        </button>
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-1.5 text-[12px]">
+        <span className="truncate font-mono text-[var(--muted)]">{headerLabel}</span>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            aria-pressed={wrapped}
+            onClick={() => setWrapped((v) => !v)}
+            className={`rounded-[4px] px-2 py-0.5 text-[12px] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer ${
+              wrapped ? 'bg-[var(--bg-hover)] text-[var(--ink)]' : 'text-[var(--muted)]'
+            }`}
+          >
+            {wrapped ? 'Unwrap' : 'Wrap'}
+          </button>
+          {canCollapse && (
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              onClick={() => setCollapsed((v) => !v)}
+              className="rounded-[4px] px-2 py-0.5 text-[12px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              {collapsed ? 'Expand' : 'Collapse'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void copy(content)}
+            className="rounded-[4px] px-2 py-0.5 text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+          >
+            {copied ? 'Copied' : copyFeedbackLabel(copyState)}
+          </button>
+        </div>
       </div>
       <div className="max-h-[420px] overflow-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-[var(--ink)]">
         <pre className="m-0">
           <code>
-            {lines.map((line, lineIdx) => {
+            {visibleLines.map((line, lineIdx) => {
               if (isDiff) {
                 const isAdd = line.startsWith('+') && !line.startsWith('+++');
                 const isDel = line.startsWith('-') && !line.startsWith('---');
@@ -111,6 +153,8 @@ function CodeBlock({ language, content }: { language: string; content: string })
                   <div
                     key={lineIdx}
                     className={`-mx-3.5 px-3.5 ${
+                      wrapped ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+                    } ${
                       isAdd
                         ? 'text-[var(--ink)]'
                         : isDel
@@ -125,7 +169,10 @@ function CodeBlock({ language, content }: { language: string; content: string })
 
               const syntaxTokens = tokenizeCodeLine(line, language);
               return (
-                <div key={lineIdx} className="whitespace-pre">
+                <div
+                  key={lineIdx}
+                  className={wrapped ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'}
+                >
                   {syntaxTokens.map((st, stIdx) => (
                     <span key={stIdx} className={SYNTAX_COLOR[st.kind]}>
                       {st.text}
@@ -138,11 +185,20 @@ function CodeBlock({ language, content }: { language: string; content: string })
           </code>
         </pre>
       </div>
+      {canCollapse && collapsed && (
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          className="w-full border-t border-[var(--border)] bg-[var(--bg-subtle)] py-1.5 text-center text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+        >
+          Show all {lines.length} lines
+        </button>
+      )}
     </div>
   );
-}
+});
 
-export function MarkdownPreview({
+export const MarkdownPreview = memo(function MarkdownPreview({
   content,
   emptyPlaceholder = 'Nothing to show yet.',
   className = '',
@@ -256,4 +312,4 @@ export function MarkdownPreview({
       })}
     </div>
   );
-}
+});

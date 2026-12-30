@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ESCAPE_PRIORITY } from '../engine/escapeStack';
+import { useEscapeLayer } from '../hooks/useEscapeLayer';
 import {
   AlertCircle,
   ArrowDown,
@@ -213,6 +215,17 @@ export function ArtifactViewer({
   const [imgZoom, setImgZoom] = useState<'fit' | '100' | '150'>('fit');
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const copyPathTimerRef = useRef<number | null>(null);
+  const copyCodeTimerRef = useRef<number | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyPathTimerRef.current !== null) window.clearTimeout(copyPathTimerRef.current);
+      if (copyCodeTimerRef.current !== null) window.clearTimeout(copyCodeTimerRef.current);
+      if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
+    };
+  }, []);
 
   const loadPreview = useCallback(async (req: ArtifactViewerRequest) => {
     setLoading(true);
@@ -258,17 +271,7 @@ export function ArtifactViewer({
     void loadPreview(request);
   }, [request, loadPreview]);
 
-  useEffect(() => {
-    if (!request) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [request, onClose]);
+  useEscapeLayer(Boolean(request), ESCAPE_PRIORITY.artifactViewer, onClose);
 
   const parsedHunks = useMemo(
     () => (request?.diffText ? parseUnifiedDiff(request.diffText) : []),
@@ -319,7 +322,8 @@ export function ArtifactViewer({
     try {
       await navigator.clipboard.writeText(request.filePath);
       setCopiedPath(true);
-      setTimeout(() => setCopiedPath(false), 1600);
+      if (copyPathTimerRef.current !== null) window.clearTimeout(copyPathTimerRef.current);
+      copyPathTimerRef.current = window.setTimeout(() => setCopiedPath(false), 1600);
     } catch {
       // clipboard blocked in restricted iframe
     }
@@ -331,7 +335,8 @@ export function ArtifactViewer({
     try {
       await navigator.clipboard.writeText(content);
       setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 1600);
+      if (copyCodeTimerRef.current !== null) window.clearTimeout(copyCodeTimerRef.current);
+      copyCodeTimerRef.current = window.setTimeout(() => setCopiedCode(false), 1600);
     } catch {
       // ignore
     }
@@ -367,7 +372,7 @@ export function ArtifactViewer({
   const handleReveal = async () => {
     setRevealStatus(null);
     try {
-      const res = await fetch('/api/rat/reveal', {
+      const res = await apiFetch('/api/rat/reveal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: request.filePath, project: request.project }),
@@ -381,7 +386,8 @@ export function ArtifactViewer({
     } catch {
       setRevealStatus('Unavailable in browser preview');
     }
-    setTimeout(() => setRevealStatus(null), 2400);
+    if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = window.setTimeout(() => setRevealStatus(null), 2400);
   };
 
   const kindIcon = () => {
@@ -403,7 +409,7 @@ export function ArtifactViewer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[2px]"
+      className="fixed inset-0 z-60 flex justify-end bg-black/45 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label={`Artifact viewer: ${displayName}`}
@@ -453,7 +459,7 @@ export function ArtifactViewer({
         </header>
 
         {/* File Operations Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-subtle)]/60 px-5 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-5 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -507,7 +513,7 @@ export function ArtifactViewer({
                   onClick={() => setDocxMode('structure')}
                   className={`rounded-[4px] px-2 py-0.5 font-medium cursor-pointer ${
                     docxMode === 'structure'
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
                       : 'text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -518,7 +524,7 @@ export function ArtifactViewer({
                   onClick={() => setDocxMode('pages')}
                   className={`rounded-[4px] px-2 py-0.5 font-medium cursor-pointer ${
                     docxMode === 'pages'
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
                       : 'text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -534,7 +540,7 @@ export function ArtifactViewer({
                   onClick={() => setMdMode('preview')}
                   className={`rounded-[4px] px-2 py-0.5 font-medium cursor-pointer ${
                     mdMode === 'preview'
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
                       : 'text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -545,7 +551,7 @@ export function ArtifactViewer({
                   onClick={() => setMdMode('source')}
                   className={`rounded-[4px] px-2 py-0.5 font-medium cursor-pointer ${
                     mdMode === 'source'
-                      ? 'bg-[var(--accent)] text-white'
+                      ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
                       : 'text-[var(--muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -563,7 +569,7 @@ export function ArtifactViewer({
                     onClick={() => setDiffMode(m)}
                     className={`rounded-[4px] px-2 py-0.5 font-medium capitalize cursor-pointer ${
                       diffMode === m
-                        ? 'bg-[var(--accent)] text-white'
+                        ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
                         : 'text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
@@ -606,7 +612,7 @@ export function ArtifactViewer({
               <button
                 type="button"
                 onClick={() => void loadPreview(request)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-[12.5px] font-medium text-white hover:opacity-90 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
               >
                 <RefreshCw size={13} />
                 Retry preview
@@ -653,7 +659,7 @@ export function ArtifactViewer({
                 {payload.kind === 'docx' && payload.docx ? (
                   <div className="space-y-4">
                     {/* Docx Summary Strip */}
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/60 px-3.5 py-2 text-[12.5px] text-[var(--ink-secondary)]">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-[12.5px] text-[var(--ink-secondary)]">
                       <span className="font-mono tabular-nums">
                         <strong className="font-semibold text-[var(--ink)]">
                           {payload.docx.wordCount.toLocaleString()}
@@ -842,7 +848,7 @@ export function ArtifactViewer({
                 {/* PDF RENDERER */}
                 {payload.kind === 'pdf' && payload.pdf ? (
                   <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/60 px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-2">
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -921,7 +927,7 @@ export function ArtifactViewer({
                                   onClick={() => setPdfPage(pgNum)}
                                   className={`rounded px-1.5 py-0.5 font-mono text-[11px] cursor-pointer ${
                                     pgNum === pdfPage
-                                      ? 'bg-[var(--accent)] text-white'
+                                      ? 'bg-[var(--btn-primary)] text-[var(--btn-primary-ink)]'
                                       : 'bg-[var(--bg-subtle)] text-[var(--ink)] hover:bg-[var(--bg-hover)]'
                                   }`}
                                 >
@@ -1021,7 +1027,7 @@ export function ArtifactViewer({
                       })}
                     </article>
                   ) : (
-                    <pre className="overflow-x-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)]/60 p-4 font-mono text-[12.5px] leading-relaxed text-[var(--ink)]">
+                    <pre className="overflow-x-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-4 font-mono text-[12.5px] leading-relaxed text-[var(--ink)]">
                       {payload.text}
                     </pre>
                   )
@@ -1081,7 +1087,7 @@ export function ArtifactViewer({
                           {sortedCsvRows.map((row, rIdx) => (
                             <tr
                               key={rIdx}
-                              className="border-b border-[var(--border)]/60 last:border-b-0 hover:bg-[var(--bg-hover)]/45"
+                              className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--bg-hover)]"
                             >
                               {row.map((cell, cIdx) => (
                                 <td

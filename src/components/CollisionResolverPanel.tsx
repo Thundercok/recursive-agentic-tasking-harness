@@ -87,13 +87,13 @@ export function CollisionResolverPanel({
       </div>
 
       {/* 1-Click Resolution Actions (0 tokens) */}
-      <div className="border-b border-[var(--border)] bg-[var(--bg-subtle)]/65 px-5 py-3">
+      <div className="border-b border-[var(--border)] bg-[var(--bg-subtle)] px-5 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             data-testid="collision-merge-btn"
             onClick={() => onMergeBranches(pair)}
-            className="rounded-[7px] bg-[var(--accent)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 transition-opacity cursor-pointer"
+            className="rounded-[7px] bg-[var(--btn-primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-92 transition-opacity cursor-pointer"
           >
             Merge into 1 branch
           </button>

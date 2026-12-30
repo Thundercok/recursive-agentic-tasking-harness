@@ -30,7 +30,7 @@ export function PWAInstallControl({
         type="button"
         data-testid="pwa-install-btn"
         onClick={() => void install()}
-        className={`${btnH} rounded-[6px] bg-[var(--btn-primary)] px-3.5 text-[12.5px] font-medium whitespace-nowrap text-white hover:opacity-90 cursor-pointer ${
+        className={`${btnH} rounded-[6px] bg-[var(--btn-primary)] px-3.5 text-[12.5px] font-medium whitespace-nowrap text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer ${
           variant === 'compact' ? 'w-full text-left' : ''
         }`}
       >
@@ -59,7 +59,7 @@ export function PWAInstallControl({
             aria-modal="true"
             aria-label="Install RAT on iPad or iPhone"
             data-testid="pwa-ios-guide-dialog"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+            className="fixed inset-0 z-60 flex items-center justify-center bg-black/40 p-4"
             onClick={(e) => {
               if (e.target === e.currentTarget) setShowIOSGuide(false);
             }}

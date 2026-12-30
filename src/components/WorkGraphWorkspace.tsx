@@ -1,28 +1,23 @@
 import {
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { PanelLeftOpen } from 'lucide-react';
+import { MoreHorizontal, PanelLeftOpen, Upload } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
-import { chatMessages } from '../engine/chatLog';
-import { chatItems, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
-import {
-  createWikiHistory,
-  currentWikiTarget,
-  pushWikiTarget,
-  wikiGoBack,
-  wikiGoForward,
-} from '../engine/fieldNotes';
-import { FIRST_TASKS, type FirstTask } from '../engine/firstTask';
+import { formatRepoDisplayName, UI_LAYER } from '../engine/uiDisplay';
+import { RECENT_MINUTES } from '../engine/chatTree';
+import { createWikiHistory, currentWikiTarget, pushWikiTarget, wikiGoBack, wikiGoForward } from '../engine/fieldNotes';
+import type { FirstTask } from '../engine/firstTask';
 import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
-import { type GraphChatAction } from '../engine/graphChatActions';
 import { ROOT as MAP_ROOT, type HexNode } from '../engine/hexMap';
 import { resolveGlobalShortcut } from '../engine/keyboardShortcuts';
 import { buildHarnessDiagnosis, type LineData, type LineJob, type Step } from '../engine/line';
@@ -34,23 +29,18 @@ import {
   type ProjectMapPayload,
 } from '../engine/projectMap';
 import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
-import { modeAfterSend } from '../engine/turnSetup';
-import { chatNames, isUntangleChat, untangleDraft, untangleTitle } from '../engine/untangle';
 import { outOfTurns, type UsagePool } from '../engine/usage';
 import {
   addWorkNodeInOverlay,
   applyArchiveMutationToOverlay,
   buildWorkGraphWorkspace,
-  buildWorkNodeHandoffPrompt,
   classifyRepoAntiClutter,
   collectBinnedItemsAcrossRepos,
   createEmptyWorkGraphOverlay,
-  defaultWorkStatusForNode,
   deriveCleanNodeTitle,
   deriveDistilledSummary,
   getWaitingNodesAcrossRepos,
   isSettledStatus,
-  mergeArchiveStates,
   patchWorkNodeInOverlay,
   searchWorkspaceWithDeepArchive,
   splitTaskIntoSubtasks,
@@ -62,21 +52,13 @@ import {
   type LayoutEdge,
   type RawLogEntry,
   type RepoAntiClutterResult,
+  type RepoWorkGraph,
   type SubtaskDraft,
   type WorkGraphOverlay,
   type WorkNode,
 } from '../engine/workGraph';
-import {
-  CLI_EFFORTS,
-  CLI_LANES,
-  CLI_MODES,
-  parseWorkGraphSlashCommand,
-  type CliEffort,
-  type CliLane,
-  type CliMode,
-} from '../engine/workGraphCli';
-import { buildForkedTurnNode, getAdjacentNodeLinks } from '../engine/workGraphFocus';
-import { autoGroupRepoNodesInOverlay, createGroupInOverlay } from '../engine/workGraphGroups';
+import { CLI_EFFORTS, CLI_LANES, type CliEffort, type CliLane, type CliMode } from '../engine/workGraphCli';
+import { getAdjacentNodeLinks } from '../engine/workGraphFocus';
 import {
   buildConfirmedMergeInOverlay,
   type BranchMergeStrategy,
@@ -90,18 +72,14 @@ import {
   type CollisionRef,
   type QuickJumpEntry,
 } from '../engine/workGraphQuickJump';
-import { SAMPLE_ARCHIVE_ENTRIES, SAMPLE_WORK_GRAPH_REPOS } from '../engine/workGraphSample';
-import {
-  pickNextAfterResolve,
-  resolveTriageQueue,
-  type WaitingQueueItem,
-} from '../engine/workGraphTriage';
+import { resolveTriageQueue, type WaitingQueueItem } from '../engine/workGraphTriage';
 import type { WorkspaceConversation, WorkspaceProject } from '../engine/workspaceStore';
 import { useChatLogs } from '../hooks/useChatLogs';
 import { useNextAction } from '../hooks/useNextAction';
+import { useWorkspaceSlashAndActions } from '../hooks/useWorkspaceSlashAndActions';
+import { useWorkspaceTreeNav, type DeskMetaPatch } from '../hooks/useWorkspaceTreeNav';
 import type { ArtifactViewerRequest } from './ArtifactViewer';
-import { ChatOrbitView } from './ChatOrbitView';
-import { CheckpointItem } from './CheckpointItem';
+import { CheckpointSplitSlot } from './CheckpointSplitSlot';
 import type { CliDrawerTab, CliLogItem, CliLoopCounts } from './CliControlDrawer';
 import { goCloser } from './closer';
 import type { MentionCandidate } from './ComposerMentionPopover';
@@ -109,13 +87,28 @@ import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { CosmicStarfield } from './CosmicDefs';
 import type { DeepChatStageLayout } from './DeepChatSheet';
 import { ErrorBoundary } from './ErrorBoundary';
-import { FirstTaskCard } from './FirstTaskCard';
+import type { PickedSetup } from './ModelPicker';
+import {
+  WorkspaceLeftRail,
+  type WorkspaceBinnedItem,
+  type WorkspaceSearchArchiveHit,
+} from './WorkspaceLeftRail';
+import {
+  WorkspacePromptDock,
+  type DockAttachmentItem,
+  type DockButtonState,
+  type ExternalDraftUpdate,
+  type WorkspacePromptDockHandle,
+} from './WorkspacePromptDock';
 
 const ArtifactViewer = lazy(() =>
   import('./ArtifactViewer').then((m) => ({ default: m.ArtifactViewer }))
 );
 const BranchMergePanel = lazy(() =>
   import('./BranchMergePanel').then((m) => ({ default: m.BranchMergePanel }))
+);
+const ChatOrbitView = lazy(() =>
+  import('./ChatOrbitView').then((m) => ({ default: m.ChatOrbitView }))
 );
 const CliControlDrawer = lazy(() =>
   import('./CliControlDrawer').then((m) => ({ default: m.CliControlDrawer }))
@@ -144,24 +137,18 @@ const ShortcutsModal = lazy(() =>
 const UniverseView = lazy(() =>
   import('./UniverseView').then((m) => ({ default: m.UniverseView }))
 );
+const FirstTaskCard = lazy(() =>
+  import('./FirstTaskCard').then((m) => ({ default: m.FirstTaskCard }))
+);
+const OutOfTurnsNotice = lazy(() =>
+  import('./OutOfTurnsNotice').then((m) => ({ default: m.OutOfTurnsNotice }))
+);
+const ProjectPicker = lazy(() =>
+  import('./ProjectPicker').then((m) => ({ default: m.ProjectPicker }))
+);
 const WorkGraphQuickSwitcher = lazy(() =>
   import('./WorkGraphQuickSwitcher').then((m) => ({ default: m.WorkGraphQuickSwitcher }))
 );
-import type { PickedSetup } from './ModelPicker';
-import { OutOfTurnsNotice } from './OutOfTurnsNotice';
-import { ProjectPicker } from './ProjectPicker';
-import {
-  WorkspaceLeftRail,
-  type WorkspaceBinnedItem,
-  type WorkspaceSearchArchiveHit,
-} from './WorkspaceLeftRail';
-import {
-  WorkspacePromptDock,
-  type DockAttachmentItem,
-  type DockButtonState,
-  type ExternalDraftUpdate,
-  type WorkspacePromptDockHandle,
-} from './WorkspacePromptDock';
 
 /** A new step: which chat it becomes, and in which repo. */
 export type DispatchWorkStep = Omit<RepoTurnRequest, 'project'> & { repoId: string };
@@ -175,16 +162,13 @@ export interface WorkGraphWorkspaceProps {
   conversations: readonly WorkspaceConversation[];
   projects: readonly WorkspaceProject[];
   usage?: readonly UsagePool[] | null;
-  /** A message that never reached its agent; it goes back into the box. */
   undelivered?: { nodeId: string; text: string } | null;
-  /** Why the last message of a chat came to nothing, by chat. */
   turnNotes?: Record<string, string>;
   onStopTurn?: (chatId: string) => void;
   onRefreshUsage?: () => void;
   savedOverlay?: WorkGraphOverlay;
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
   liveAvailable: boolean;
-  /** False while RAT's server does not answer: nothing can be sent then. */
   reachable: boolean;
   loading: boolean;
   onRefresh: (opts?: { light?: boolean }) => void;
@@ -211,23 +195,16 @@ interface ToastState {
   onUndo?: () => void;
 }
 
-interface DeskMetaState {
-  hiddenPlates?: string[];
-  pinnedPlates?: string[];
-  pinnedChats?: string[];
-  titles?: Record<string, string>;
-}
-
 const GRAPH_VIEW_KEY = 'rat_graph_view';
 const SENT_FROM_KEY = 'rat_sent_from';
-const FLIPPED_ROWS_KEY = 'rat_tree_flipped';
 const SIDEBAR_KEY = 'rat-sidebar-collapsed-v1';
 const HIDDEN_REPOS_KEY = 'rat_hidden_repos';
 const ACTIVE_REPO_KEY = 'rat_active_repo';
 const SELECTED_AGENT_KEY = 'rat_selected_agent';
 const SELECTED_EFFORT_KEY = 'rat_selected_effort';
 const SELECTED_MODEL_KEY = 'rat_selected_model';
-const DEEP_CHAT_CARD_W = 296;
+const DEEP_CHAT_CARD_W = 288;
+const RIGHT_RAIL_INSET = 16;
 const RAIL_W = 220;
 
 const ALLOWED_DOC_EXTS = [
@@ -272,16 +249,31 @@ function readJsonLocal<T>(key: string, fallback: T): T {
 }
 
 function initialMapView(): MapViewMode {
-  const saved = readLocal(GRAPH_VIEW_KEY);
-  return saved === 'files' ? 'files' : 'chats';
+  return readLocal(GRAPH_VIEW_KEY) === 'files' ? 'files' : 'chats';
+}
+
+const EMPTY_LINE_COUNTS = {
+  turns: 0,
+  limit: 0,
+  stopped: 0,
+  toRules: 0,
+  toCheck: 0,
+  red: 0,
+  toProve: 0,
+  noProof: 0,
+  proven: 0,
+};
+
+function hasDraggedFiles(e: ReactDragEvent): boolean {
+  const types = e.dataTransfer?.types;
+  if (!types) return false;
+  return Array.from(types).includes('Files');
 }
 
 function buildLineVersionSignature(lineData: LineData, repoId: string): string {
   const match = lineData.projects.find((p) => p.project === repoId);
   if (!match) return `${lineData.available ? 'live' : 'off'}:${lineData.projects.length}:${repoId}`;
-  const jobsSig = match.jobs
-    .map((j) => `${j.id}:${j.state}:${j.step}:${j.files?.length ?? 0}`)
-    .join('|');
+  const jobsSig = match.jobs.map((j) => `${j.id}:${j.state}:${j.step}:${j.files?.length ?? 0}`).join('|');
   const homeSig = match.home ? `${match.home.id}:${match.home.state}:${match.home.step}` : '';
   return `${match.project}|${match.touched ?? 0}|${match.counts.turns}|${match.counts.toRules}|${match.counts.toCheck}|${match.counts.proven}|${homeSig}|${jobsSig}`;
 }
@@ -303,8 +295,7 @@ function computeSharedEdges(nodes: readonly WorkNode[]): LayoutEdge[] {
   const out: LayoutEdge[] = [];
   for (const [pathKey, group] of byPath.entries()) {
     if (group.length < 2) continue;
-    const a = group[0];
-    const b = group[1];
+    const [a, b] = group;
     out.push({
       id: `shared:${pathKey}:${a.id}:${b.id}`,
       fromId: a.id,
@@ -321,39 +312,7 @@ function computeSharedEdges(nodes: readonly WorkNode[]): LayoutEdge[] {
   return out;
 }
 
-function nodeToMarkdown(node: WorkNode, messages: readonly RawLogEntry[]): string {
-  const lines: string[] = [
-    `# ${node.title}`,
-    '',
-    `- Repo: \`${node.repoId}\``,
-    `- Status: ${node.status}`,
-    `- Agent: ${node.agent}`,
-    '',
-  ];
-  if (node.summary) lines.push(node.summary, '');
-  if (node.files.length > 0) {
-    lines.push('## Files', ...node.files.map((f) => `- \`${f.path}\``), '');
-  }
-  if (messages.length > 0) {
-    lines.push('## Conversation', '');
-    for (const m of messages) {
-      lines.push(`### ${m.role === 'user' ? 'You' : m.agent || node.agent}`, '', m.content, '');
-    }
-  }
-  return lines.join('\n');
-}
-
-function triggerMarkdownDownload(filename: string, body: string): void {
-  const blob = new Blob([body], { type: 'text/markdown;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-export function WorkGraphWorkspace({
+export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   lineData,
   boardPayloads = [],
   archiveState,
@@ -370,7 +329,6 @@ export function WorkGraphWorkspace({
   onChangeOverlay,
   liveAvailable,
   reachable,
-  loading,
   onRefresh,
   onDispatchWorkStep,
   onAnswerWorkStep,
@@ -407,10 +365,6 @@ export function WorkGraphWorkspace({
   const [showHiddenRepos, setShowHiddenRepos] = useState(false);
   const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [binnedDrawerOpen, setBinnedDrawerOpen] = useState(false);
-  const [flippedRows, setFlippedRows] = useState<Set<string>>(
-    () => new Set(readJsonLocal<string[]>(FLIPPED_ROWS_KEY, []))
-  );
-  const [fullRows, setFullRows] = useState<Set<string>>(() => new Set());
   const [hiddenRepos, setHiddenRepos] = useState<string[]>(() =>
     readJsonLocal<string[]>(HIDDEN_REPOS_KEY, [])
   );
@@ -471,8 +425,10 @@ export function WorkGraphWorkspace({
   useEffect(() => {
     writeLocal(SELECTED_MODEL_KEY, selectedModel);
   }, [selectedModel]);
+
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [cliDrawerOpen, setCliDrawerOpen] = useState(false);
+  const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
   const [cliDrawerTab, setCliDrawerTab] = useState<CliDrawerTab>('session');
   const [cliLogs, setCliLogs] = useState<CliLogItem[]>([]);
   const [dockImages, setDockImages] = useState<DockAttachmentItem[]>([]);
@@ -483,15 +439,15 @@ export function WorkGraphWorkspace({
     text: string;
     token: number;
   } | null>(null);
-  const draftTokenRef = useRef(0);
   const [dockHeight, setDockHeight] = useState(148);
   const [toast, setToast] = useState<ToastState | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
-  const [confirmingPush, setConfirmingPush] = useState<{
-    command: string;
-    upstream: string;
-  } | null>(null);
+  const [confirmingPush, setConfirmingPush] = useState<{ command: string; upstream: string } | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 760 });
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+
+  const dragCounterRef = useRef(0);
+  const draftTokenRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
   const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
@@ -499,31 +455,24 @@ export function WorkGraphWorkspace({
   const restTimerRef = useRef<number | undefined>(undefined);
   const lastUndeliveredRef = useRef<typeof undelivered>(null);
 
-  // --- Toast Helper ---
+  // --- Toast & Overlay helpers ---
   const showToast = useCallback(
     (
       text: string,
       opts?: { undoOverlay?: WorkGraphOverlay; undoLabel?: string; onUndo?: () => void }
     ) => {
-      setToast({
-        text,
-        undoOverlay: opts?.undoOverlay,
-        undoLabel: opts?.undoLabel,
-        onUndo: opts?.onUndo,
-      });
+      setToast({ text, undoOverlay: opts?.undoOverlay, undoLabel: opts?.undoLabel, onUndo: opts?.onUndo });
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = window.setTimeout(() => setToast(null), opts?.onUndo || opts?.undoOverlay ? 5200 : 2800);
+      toastTimerRef.current = window.setTimeout(
+        () => setToast(null),
+        opts?.onUndo || opts?.undoOverlay ? 5200 : 2800
+      );
     },
     []
   );
 
-  // --- Overlay Mutation Helper ---
   const commitOverlay = useCallback(
-    (
-      updater: (prev: WorkGraphOverlay) => WorkGraphOverlay,
-      toastText?: string,
-      recordUndo = false
-    ) => {
+    (updater: (prev: WorkGraphOverlay) => WorkGraphOverlay, toastText?: string, recordUndo = false) => {
       setOverlay((prev) => {
         const next = updater(prev);
         if (next === prev) return prev;
@@ -532,28 +481,22 @@ export function WorkGraphWorkspace({
           if (undoPastRef.current.length > 30) undoPastRef.current.shift();
         }
         onChangeOverlay(next);
-        if (toastText) {
-          showToast(toastText, recordUndo ? { undoOverlay: prev } : undefined);
-        }
+        if (toastText) showToast(toastText, recordUndo ? { undoOverlay: prev } : undefined);
         return next;
       });
     },
     [onChangeOverlay, showToast]
   );
 
-  const appendCliLog = useCallback(
-    (command: string, summary: string, output: string, ok = true) => {
-      const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      setCliLogs((prev) => [
-        { id: `cli-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, command, summary, output, ok, at },
-        ...prev.slice(0, 39),
-      ]);
-    },
-    []
-  );
+  const appendCliLog = useCallback((command: string, summary: string, output: string, ok = true) => {
+    const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setCliLogs((prev) => [
+      { id: `cli-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, command, summary, output, ok, at },
+      ...prev.slice(0, 39),
+    ]);
+  }, []);
 
-  // --- Persist Desk Meta ---
-  const persistDeskMeta = useCallback((patch: DeskMetaState) => {
+  const persistDeskMeta = useCallback((patch: DeskMetaPatch) => {
     void apiFetch('/api/rat/chat/meta', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -568,7 +511,7 @@ export function WorkGraphWorkspace({
       try {
         const res = await apiFetch('/api/rat/chat/meta');
         if (!res.ok || cancelled) return;
-        const data = (await res.json()) as DeskMetaState;
+        const data = (await res.json()) as DeskMetaPatch;
         if (cancelled) return;
         if (Array.isArray(data.hiddenPlates)) setHiddenRepos(data.hiddenPlates);
         if (Array.isArray(data.pinnedPlates)) setPinnedPlates(data.pinnedPlates);
@@ -583,7 +526,6 @@ export function WorkGraphWorkspace({
     };
   }, [liveAvailable]);
 
-  // --- Measure canvas height ---
   useEffect(() => {
     const el = canvasHostRef.current;
     if (!el) return;
@@ -599,17 +541,54 @@ export function WorkGraphWorkspace({
     return () => ro.disconnect();
   }, []);
 
-  // --- Workspace Data Derivation ---
+  // Reset full-window drag state on window dragend / blur so overlay never sticks.
+  useEffect(() => {
+    const resetDrag = () => {
+      dragCounterRef.current = 0;
+      setIsDraggingFiles(false);
+    };
+    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('blur', resetDrag);
+    return () => {
+      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('blur', resetDrag);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (restTimerRef.current !== undefined) window.clearTimeout(restTimerRef.current);
+    };
+  }, []);
+
+  // --- Workspace Data Derivation (sample fixture lazy-loaded only when offline/preview) ---
   const effectiveLive = liveAvailable && !previewSample;
+  const [sampleBundle, setSampleBundle] = useState<{
+    repos: readonly RepoWorkGraph[];
+    archive: readonly ArchiveEntryRecord[];
+  }>({ repos: [], archive: [] });
+
+  useEffect(() => {
+    if (effectiveLive || sampleBundle.repos.length > 0) return;
+    let cancelled = false;
+    void import('../engine/workGraphSample').then((m) => {
+      if (!cancelled) {
+        setSampleBundle({
+          repos: m.SAMPLE_WORK_GRAPH_REPOS,
+          archive: m.SAMPLE_ARCHIVE_ENTRIES,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveLive, sampleBundle.repos.length]);
+
   const effectiveArchiveEntries = useMemo(
-    () => (effectiveLive ? archiveEntries : SAMPLE_ARCHIVE_ENTRIES),
-    [archiveEntries, effectiveLive]
+    () => (effectiveLive ? archiveEntries : sampleBundle.archive),
+    [archiveEntries, effectiveLive, sampleBundle.archive]
   );
 
   const workspace = useMemo(
     () =>
       buildWorkGraphWorkspace({
-        sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
+        sampleRepos: sampleBundle.repos,
         lineData,
         boardPayloads,
         conversations,
@@ -617,7 +596,7 @@ export function WorkGraphWorkspace({
         liveAvailable: effectiveLive,
         overlay,
       }),
-    [boardPayloads, conversations, effectiveLive, lineData, overlay, projects]
+    [boardPayloads, conversations, effectiveLive, lineData, overlay, projects, sampleBundle.repos]
   );
 
   const hasRealLiveProjects = useMemo(
@@ -638,23 +617,24 @@ export function WorkGraphWorkspace({
     }
   }, [openWhenListed, workspace.repos]);
 
-  // Ensure activeRepo always points to a valid repo
-  const activeRepo = useMemo(() => {
+  const activeRepo = useMemo<RepoWorkGraph>(() => {
     const found = workspace.repos.find((r) => r.repoId === activeRepoId);
     if (found) return found;
-    return workspace.repos.find((r) => r.repoId !== '_inbox' && r.repoId !== 'Github') ?? workspace.repos[0];
+    return (
+      workspace.repos.find((r) => r.repoId !== '_inbox' && r.repoId !== 'Github') ??
+      workspace.repos[0] ?? {
+        repoId: activeRepoId || 'rat',
+        counts: EMPTY_LINE_COUNTS,
+        nodes: [],
+      }
+    );
   }, [activeRepoId, workspace.repos]);
 
-  const activeRepoName = plateTitles[activeRepo.repoId] || activeRepo.repoId;
+  const activeRepoName = formatRepoDisplayName(activeRepo.repoId, plateTitles);
   useEffect(() => {
     setHexReady(true);
   }, [activeRepo.repoId]);
-  const activeLineProject = useMemo(
-    () => lineData.projects.find((p) => p.project === activeRepo.repoId) ?? null,
-    [activeRepo.repoId, lineData.projects]
-  );
 
-  // Stable string signature so periodic polls don't trigger spurious refetches/re-renders
   const activeVersionSig = useMemo(
     () => buildLineVersionSignature(lineData, activeRepo.repoId),
     [activeRepo.repoId, lineData]
@@ -724,12 +704,7 @@ export function WorkGraphWorkspace({
         archiveEntries: effectiveArchiveEntries,
         archiveState,
         overlay,
-      }).map((it) => ({
-        key: it.key,
-        title: it.title,
-        repoId: it.repoId,
-        source: it.source,
-      })),
+      }).map((it) => ({ key: it.key, title: it.title, repoId: it.repoId, source: it.source })),
     [archiveState, effectiveArchiveEntries, overlay, workspace]
   );
 
@@ -741,24 +716,21 @@ export function WorkGraphWorkspace({
     return out;
   }, [classifiedByRepo]);
 
-  // --- Chat Logs (lazy zero-token read) ---
+  // --- Lazy Chat Logs ---
   const { logs: loadedLogs, kept: keptTurns, load: loadChat } = useChatLogs(effectiveLive, allNodesFlat);
 
-  // Hover prefetch raised from 90ms -> 450ms for smoother panning/scrolling
   const readOnRest = useCallback(
     (node: WorkNode) => ({
       onPointerEnter: () => {
         window.clearTimeout(restTimerRef.current);
-        restTimerRef.current = window.setTimeout(() => {
-          loadChat(node, 60_000);
-        }, 450);
+        restTimerRef.current = window.setTimeout(() => loadChat(node, 60_000), 450);
       },
       onPointerLeave: () => window.clearTimeout(restTimerRef.current),
     }),
     [loadChat]
   );
 
-  // --- Active Inspected & Selected Nodes ---
+  // --- Inspected & Selected Nodes ---
   const inspectedNode = useMemo<WorkNode | null>(() => {
     if (!inspectedNodeId) return null;
     if (activeRepo.home?.id === inspectedNodeId) return activeRepo.home;
@@ -774,7 +746,6 @@ export function WorkGraphWorkspace({
 
   const isHomeOpen = Boolean(inspectedNode && activeRepo.home?.id === inspectedNode.id);
 
-  // Load chat transcript when inspectedNode opens
   useEffect(() => {
     if (inspectedNode) loadChat(inspectedNode, 5_000);
   }, [inspectedNode, loadChat]);
@@ -785,10 +756,7 @@ export function WorkGraphWorkspace({
   );
 
   const selectedNodes = useMemo(
-    () =>
-      validSelectedIds
-        .map((id) => visibleNodesMap.get(id))
-        .filter((n): n is WorkNode => Boolean(n)),
+    () => validSelectedIds.map((id) => visibleNodesMap.get(id)).filter((n): n is WorkNode => Boolean(n)),
     [validSelectedIds, visibleNodesMap]
   );
 
@@ -823,9 +791,7 @@ export function WorkGraphWorkspace({
 
   const adjacentNodes = useMemo(
     () =>
-      inspectedNode
-        ? getAdjacentNodeLinks(visibleRepoNodes, inspectedNode.id)
-        : { parents: [], children: [] },
+      inspectedNode ? getAdjacentNodeLinks(visibleRepoNodes, inspectedNode.id) : { parents: [], children: [] },
     [inspectedNode, visibleRepoNodes]
   );
 
@@ -839,10 +805,8 @@ export function WorkGraphWorkspace({
     return visibleRepoNodes.filter((n) => !linked.has(n.id)).slice(0, 6);
   }, [activeRepo.repoId, adjacentNodes.children, adjacentNodes.parents, inspectedNode, visibleRepoNodes]);
 
-  // --- Shared-file edges (lightweight, replaces DAG layout) ---
   const activeSharedEdges = useMemo(() => computeSharedEdges(visibleRepoNodes), [visibleRepoNodes]);
 
-  // --- Next Action hook ---
   const nextActionHook = useNextAction({
     live: effectiveLive,
     repoId: activeRepo.repoId,
@@ -850,7 +814,6 @@ export function WorkGraphWorkspace({
   });
   const nextAction = nextActionHook.action;
 
-  // --- Harness summary & Loop counts (merged into CliControlDrawer) ---
   const loopCounts = useMemo<CliLoopCounts>(
     () => ({
       turns: workspace.totalCounts.turns,
@@ -873,169 +836,6 @@ export function WorkGraphWorkspace({
     return buildHarnessDiagnosis(workspace.totalCounts, empty, null);
   }, [workspace.totalCounts]);
 
-  // --- Project Tree for Left Rail & UniverseView ---
-  const chatTree = useMemo(() => {
-    const pastKeys = new Set<string>();
-    const projectItems: TreeItem[] = [];
-    let quietCount = 0;
-
-    const projectRepos = workspace.repos
-      .filter((r) => r.repoId !== '_inbox' && r.repoId !== 'Github')
-      .filter((r) => showHiddenRepos || !hiddenRepos.includes(r.repoId));
-
-    const ordered = [...projectRepos].sort((a, b) => {
-      const aPin = pinnedPlates.includes(a.repoId) ? 0 : 1;
-      const bPin = pinnedPlates.includes(b.repoId) ? 0 : 1;
-      if (aPin !== bPin) return aPin - bPin;
-      const aFg = classifiedByRepo.get(a.repoId)?.foregroundNodes.length ?? 0;
-      const bFg = classifiedByRepo.get(b.repoId)?.foregroundNodes.length ?? 0;
-      if ((aFg > 0 ? 0 : 1) !== (bFg > 0 ? 0 : 1)) return aFg > 0 ? -1 : 1;
-      return a.repoId.localeCompare(b.repoId);
-    });
-
-    for (const repo of ordered) {
-      const cls = classifiedByRepo.get(repo.repoId);
-      const fg = cls?.foregroundNodes ?? [];
-      const recentArchived: TreeChat[] = (cls?.allShelvedItems ?? [])
-        .filter((it) => it.node && it.updatedMinutesAgo <= RECENT_MINUTES)
-        .map((it) => {
-          pastKeys.add(it.key);
-          return { node: it.node!, pastKey: it.key };
-        });
-
-      const isQuiet = fg.length === 0 && recentArchived.length === 0 && !pinnedPlates.includes(repo.repoId);
-      if (isQuiet && repo.repoId !== activeRepo.repoId) {
-        quietCount += 1;
-        if (!showQuietPlates) continue;
-      }
-
-      const chats: TreeChat[] = [
-        ...fg.map((node) => ({ node })),
-        ...recentArchived,
-      ];
-
-      projectItems.push({
-        key: `repo:${repo.repoId}`,
-        kind: 'project',
-        repoId: repo.repoId,
-        label: plateTitles[repo.repoId] || repo.repoId,
-        node: repo.home,
-        inside: chatItems(chats, pinnedChats),
-      });
-    }
-
-    const root: TreeItem = {
-      key: 'projects',
-      kind: 'projects',
-      repoId: 'Github',
-      label: 'Projects',
-      inside: projectItems,
-    };
-    return { root, quietCount, pastKeys };
-  }, [
-    activeRepo.repoId,
-    classifiedByRepo,
-    hiddenRepos,
-    pinnedChats,
-    pinnedPlates,
-    plateTitles,
-    showHiddenRepos,
-    showQuietPlates,
-    workspace.repos,
-  ]);
-
-  const railTreeRows = useMemo(
-    () => treeRows(chatTree.root, flippedRows, fullRows),
-    [chatTree.root, flippedRows, fullRows]
-  );
-
-  const openRowKey = useMemo(() => {
-    if (inspectedNode) return `chat:${inspectedNode.repoId}:${inspectedNode.id}`;
-    return `repo:${activeRepo.repoId}`;
-  }, [activeRepo.repoId, inspectedNode]);
-
-  // --- Chats list for ChatOrbitView, HexMap, InboxConstellation, FieldNoteDrawer ---
-  const mapChats = useMemo(() => {
-    const activeEntries = visibleRepoNodes.map((node) => ({ node }));
-    const recentPast = repoAntiClutter.allShelvedItems
-      .filter((it) => it.node && it.updatedMinutesAgo <= RECENT_MINUTES)
-      .map((it) => ({ node: it.node!, pastKey: it.key }));
-    return [...activeEntries, ...recentPast];
-  }, [repoAntiClutter.allShelvedItems, visibleRepoNodes]);
-
-  const olderArchiveEntries = useMemo(() => {
-    const scoped =
-      workspace.source !== 'sample'
-        ? (activeRepo.repoId === 'Github'
-            ? [...allShelvedAcrossRepos.values()]
-            : repoAntiClutter.allShelvedItems
-          )
-            .filter((item) => item.node)
-            .sort((a, b) => a.updatedMinutesAgo - b.updatedMinutesAgo)
-        : activeRepo.repoId === 'Github'
-          ? effectiveArchiveEntries
-          : effectiveArchiveEntries.filter((e) => !e.repo || e.repo === activeRepo.repoId);
-    return scoped.filter((item) => !chatTree.pastKeys.has(item.key));
-  }, [
-    activeRepo.repoId,
-    allShelvedAcrossRepos,
-    chatTree.pastKeys,
-    effectiveArchiveEntries,
-    repoAntiClutter.allShelvedItems,
-    workspace.source,
-  ]);
-
-  // --- Search ---
-  const searchResults = useMemo(
-    () =>
-      searchWorkspaceWithDeepArchive({
-        workspace,
-        archiveEntries: effectiveArchiveEntries,
-        archiveState,
-        overlay,
-        query: searchQuery,
-      }),
-    [archiveState, effectiveArchiveEntries, overlay, searchQuery, workspace]
-  );
-
-  const deepArchiveSearchHits = useMemo<WorkspaceSearchArchiveHit[]>(
-    () =>
-      searchResults.deepArchiveHits.map((it) => ({
-        key: it.key,
-        entryId: it.entryId,
-        repoId: it.repoId,
-        title: it.title,
-        workStatus: it.workStatus,
-      })),
-    [searchResults.deepArchiveHits]
-  );
-
-  // --- View Display Flags (TRUE UNMOUNT when chat is open!) ---
-  const showPicker = picking || (!hasRealLiveProjects && !previewSample && effectiveLive);
-  const showUniverse = activeRepo.repoId === 'Github' && !inspectedNode && !showPicker;
-  const showInboxSky = activeRepo.repoId === '_inbox' && !inspectedNode && !showPicker;
-  const showMap =
-    activeRepo.repoId !== 'Github' &&
-    activeRepo.repoId !== '_inbox' &&
-    !inspectedNode &&
-    !showPicker;
-  const starsOnly = Boolean(inspectedNode);
-  const showFirstTask =
-    showMap && graphView === 'chats' && visibleRepoNodes.length === 0 && !activeRepo.home?.summary;
-  const chatIsNarrow = canvasSize.width < 1040;
-  const deepChatStage = useMemo<DeepChatStageLayout>(() => {
-    const rightInset = 18;
-    const avail = Math.max(360, canvasSize.width - DEEP_CHAT_CARD_W - rightInset * 2 - 20);
-    const chatWidth = Math.min(720, Math.max(420, avail));
-    const chatLeft = Math.max(16, Math.round((avail - chatWidth) / 2));
-    return { chatLeft, chatWidth, panelTop: 56, rightInset };
-  }, [canvasSize.width]);
-
-  const mapRoom = useMemo(
-    () => ({ left: 20, top: 64, right: 20, bottom: dockHeight + 36 }),
-    [dockHeight]
-  );
-
   // --- Archive / Shelve / Bin ---
   const mutateArchive = useCallback(
     (mutation: ArchiveStateMutation) => {
@@ -1050,8 +850,7 @@ export function WorkGraphWorkspace({
 
   const handleShelveNode = useCallback(
     (node: WorkNode) => {
-      const key = workNodeArchiveKey(node.repoId, node.id);
-      mutateArchive({ key, visibility: 'shelved', title: node.title });
+      mutateArchive({ key: workNodeArchiveKey(node.repoId, node.id), visibility: 'shelved', title: node.title });
       if (inspectedNodeId === node.id) setInspectedNodeId(null);
       showToast(`Shelved "${node.title}".`);
     },
@@ -1071,8 +870,7 @@ export function WorkGraphWorkspace({
 
   const handleBinNode = useCallback(
     (node: WorkNode) => {
-      const key = workNodeArchiveKey(node.repoId, node.id);
-      mutateArchive({ action: 'bin', key });
+      mutateArchive({ action: 'bin', key: workNodeArchiveKey(node.repoId, node.id) });
       if (inspectedNodeId === node.id) setInspectedNodeId(null);
       showToast(`Binned "${node.title}".`);
     },
@@ -1111,7 +909,6 @@ export function WorkGraphWorkspace({
     [mutateArchive, showToast]
   );
 
-  // --- Past Chat Viewer fetch ---
   const inspectedShelvedItem = useMemo(
     () => (inspectedShelvedKey ? allShelvedAcrossRepos.get(inspectedShelvedKey) ?? null : null),
     [allShelvedAcrossRepos, inspectedShelvedKey]
@@ -1152,13 +949,12 @@ export function WorkGraphWorkspace({
     })();
   }, [inspectedShelvedItem, liveAvailable, loadedArchiveText]);
 
-  // --- Draft Injection Helper ---
+  // --- Draft injection & navigation helpers ---
   const pushExternalDraft = useCallback((text: string, append = false) => {
     draftTokenRef.current += 1;
     setExternalDraft({ token: draftTokenRef.current, text, append });
   }, []);
 
-  // Forward undelivered text from App.tsx into WorkspacePromptDock once
   useEffect(() => {
     if (!undelivered || undelivered === lastUndeliveredRef.current) return;
     lastUndeliveredRef.current = undelivered;
@@ -1172,7 +968,6 @@ export function WorkGraphWorkspace({
 
   const draftKey = inspectedNode ? inspectedNode.id : activeRepo.repoId;
 
-  // --- Repo / Tree Navigation ---
   const handleSelectRepo = useCallback((repoId: string) => {
     setMobileRailOpen(false);
     setInspectedNodeId(null);
@@ -1186,134 +981,6 @@ export function WorkGraphWorkspace({
     setActiveRepoId(repoId);
   }, []);
 
-  const toggleHideRepo = useCallback(
-    (repoId: string, hide: boolean) => {
-      setHiddenRepos((prev) => {
-        const next = hide ? Array.from(new Set([...prev, repoId])) : prev.filter((id) => id !== repoId);
-        writeLocal(HIDDEN_REPOS_KEY, JSON.stringify(next));
-        persistDeskMeta({ hiddenPlates: next });
-        return next;
-      });
-    },
-    [persistDeskMeta]
-  );
-
-  const togglePinPlate = useCallback(
-    (repoId: string) => {
-      setPinnedPlates((prev) => {
-        const next = prev.includes(repoId) ? prev.filter((id) => id !== repoId) : [repoId, ...prev];
-        persistDeskMeta({ pinnedPlates: next });
-        return next;
-      });
-    },
-    [persistDeskMeta]
-  );
-
-  const togglePinChat = useCallback(
-    (nodeId: string) => {
-      setPinnedChats((prev) => {
-        const next = prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [nodeId, ...prev];
-        persistDeskMeta({ pinnedChats: next });
-        return next;
-      });
-    },
-    [persistDeskMeta]
-  );
-
-  const renamePlate = useCallback(
-    (repoId: string, currentName: string) => {
-      const nextName = window.prompt('Rename project:', currentName)?.trim();
-      if (!nextName) return;
-      setPlateTitles((prev) => {
-        const next = { ...prev, [repoId]: nextName };
-        persistDeskMeta({ titles: next });
-        return next;
-      });
-      showToast(`Renamed to "${nextName}".`);
-    },
-    [persistDeskMeta, showToast]
-  );
-
-  const renameNode = useCallback(
-    (node: WorkNode) => {
-      const nextName = window.prompt('Rename chat:', node.title)?.trim();
-      if (!nextName) return;
-      commitOverlay(
-        (prev) => patchWorkNodeInOverlay(prev, node.id, { title: nextName }),
-        `Renamed to "${nextName}".`,
-        true
-      );
-      if (!node.source && !node.isCollapsedStack) {
-        void apiFetch('/api/rat/cli-action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'rename', title: nextName, project: node.repoId, chatId: node.id }),
-        }).catch(() => {});
-      }
-    },
-    [commitOverlay]
-  );
-
-  const copyNodeMarkdown = useCallback(
-    (node: WorkNode) => {
-      const cached = loadedLogs[node.id];
-      const text = nodeToMarkdown(node, chatMessages(node, cached?.messages ?? [], keptTurns[node.id]));
-      void navigator.clipboard?.writeText(text).then(() => showToast('Copied markdown.'));
-    },
-    [keptTurns, loadedLogs, showToast]
-  );
-
-  const exportNodeMarkdown = useCallback(
-    (node: WorkNode) => {
-      const cached = loadedLogs[node.id];
-      const text = nodeToMarkdown(node, chatMessages(node, cached?.messages ?? [], keptTurns[node.id]));
-      const safe = node.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || node.id;
-      triggerMarkdownDownload(`${safe}.md`, text);
-      showToast('Exported .md file.');
-    },
-    [keptTurns, loadedLogs, showToast]
-  );
-
-  const handleOpenTreeItem = useCallback(
-    (item: TreeItem) => {
-      setMobileRailOpen(false);
-      if (item.kind === 'projects') {
-        handleSelectRepo('Github');
-        return;
-      }
-      if (item.kind === 'project') {
-        handleSelectRepo(item.repoId);
-        return;
-      }
-      if (item.pastKey) {
-        setInspectedNodeId(null);
-        setInspectedShelvedKey(item.pastKey);
-        return;
-      }
-      if (item.node) {
-        if (item.repoId !== activeRepo.repoId) setActiveRepoId(item.repoId);
-        setInspectedShelvedKey(null);
-        setSelectedIds([item.node.id]);
-        setInspectedNodeId(item.node.id);
-      }
-    },
-    [activeRepo.repoId, handleSelectRepo]
-  );
-
-  const handleToggleTreeRow = useCallback((item: TreeItem) => {
-    setFlippedRows((prev) => {
-      const next = new Set(prev);
-      if (next.has(item.key)) next.delete(item.key);
-      else next.add(item.key);
-      writeLocal(FLIPPED_ROWS_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }, []);
-
-  const handleShowAllTreeRow = useCallback((item: TreeItem) => {
-    setFullRows((prev) => new Set(prev).add(item.key));
-  }, []);
-
   const startNewChat = useCallback((repoId: string) => {
     setActiveRepoId(repoId);
     setInspectedNodeId(null);
@@ -1323,102 +990,6 @@ export function WorkGraphWorkspace({
     dockHandleRef.current?.focus();
   }, []);
 
-  const openTreeMenu = useCallback(
-    (e: ReactMouseEvent, item: TreeItem) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (item.kind === 'projects') {
-        setContextMenu({
-          x: e.clientX,
-          y: e.clientY,
-          header: 'Projects',
-          items: [
-            { id: 'open-universe', label: 'Open Universe', onSelect: () => handleSelectRepo('Github') },
-            ...(liveAvailable
-              ? [{ id: 'add-project', label: 'Add a project', onSelect: () => setPicking(true) }]
-              : []),
-          ],
-        });
-        return;
-      }
-      if (item.kind === 'project') {
-        const isPinned = pinnedPlates.includes(item.repoId);
-        const isHidden = hiddenRepos.includes(item.repoId);
-        setContextMenu({
-          x: e.clientX,
-          y: e.clientY,
-          header: item.label,
-          items: [
-            { id: 'open', label: 'Open project', onSelect: () => handleSelectRepo(item.repoId) },
-            { id: 'new-chat', label: 'New chat', onSelect: () => startNewChat(item.repoId) },
-            { id: 'read-notes', label: 'Read Field Note', onSelect: () => setReading((prev) => pushWikiTarget(prev, { kind: 'project', repoId: item.repoId })) },
-            { id: 'pin', label: isPinned ? 'Unpin project' : 'Pin project', dividerBefore: true, onSelect: () => togglePinPlate(item.repoId) },
-            { id: 'rename', label: 'Rename', onSelect: () => renamePlate(item.repoId, item.label) },
-            { id: 'hide', label: isHidden ? 'Unhide' : 'Hide', dividerBefore: true, onSelect: () => toggleHideRepo(item.repoId, !isHidden) },
-          ],
-        });
-        return;
-      }
-      const node = item.node;
-      if (!node) return;
-      setContextMenu({
-        x: e.clientX,
-        y: e.clientY,
-        header: node.title,
-        items: [
-          {
-            id: 'open',
-            label: 'Open chat',
-            onSelect: () => {
-              if (item.pastKey) {
-                setInspectedNodeId(null);
-                setInspectedShelvedKey(item.pastKey);
-              } else {
-                setInspectedShelvedKey(null);
-                setInspectedNodeId(node.id);
-              }
-            },
-          },
-          {
-            id: 'field-note',
-            label: 'Read Field Note',
-            onSelect: () => setReading((prev) => pushWikiTarget(prev, { kind: 'project', repoId: node.repoId, label: node.title })),
-          },
-          { id: 'pin', label: pinnedChats.includes(node.id) ? 'Unpin chat' : 'Pin chat', dividerBefore: true, onSelect: () => togglePinChat(node.id) },
-          { id: 'rename', label: 'Rename', onSelect: () => renameNode(node) },
-          { id: 'copy', label: 'Copy markdown', onSelect: () => copyNodeMarkdown(node) },
-          { id: 'export', label: 'Export .md', onSelect: () => exportNodeMarkdown(node) },
-          ...(!isSettledStatus(node.status)
-            ? [{ id: 'done', label: 'Mark done', dividerBefore: true, onSelect: () => handleMarkNodeDone(node) }]
-            : []),
-          { id: 'shelve', label: 'Shelve', dividerBefore: isSettledStatus(node.status), onSelect: () => handleShelveNode(node) },
-          { id: 'bin', label: 'Bin (soft)', onSelect: () => handleBinNode(node) },
-          { id: 'delete', label: 'Move to Trash…', danger: true, dividerBefore: true, onSelect: () => hardDeleteNode(node) },
-        ],
-      });
-    },
-    [
-      copyNodeMarkdown,
-      exportNodeMarkdown,
-      handleBinNode,
-      handleMarkNodeDone,
-      handleSelectRepo,
-      handleShelveNode,
-      hardDeleteNode,
-      hiddenRepos,
-      liveAvailable,
-      pinnedChats,
-      pinnedPlates,
-      renameNode,
-      renamePlate,
-      startNewChat,
-      toggleHideRepo,
-      togglePinChat,
-      togglePinPlate,
-    ]
-  );
-
-  // --- Mode Switch (with closer transition) ---
   const switchMapView = useCallback(
     (next: MapViewMode) => {
       if (next === graphView) return;
@@ -1429,7 +1000,6 @@ export function WorkGraphWorkspace({
     [graphView]
   );
 
-  // --- Core Actions: Send, Resolve, Fork, Split, Merge, Handoff, Untangle ---
   const laneSettings = useMemo(
     () => ({
       ...(selectedAgent !== 'auto' ? { agent: selectedAgent } : {}),
@@ -1438,33 +1008,6 @@ export function WorkGraphWorkspace({
       effort: selectedEffort,
     }),
     [selectedAgent, selectedEffort, selectedMode, selectedModel]
-  );
-
-  const handleResolveNeedsYou = useCallback(
-    (node: WorkNode, answer: string) => {
-      const trimmed = answer.trim();
-      if (!trimmed || !reachable) return;
-      const convId = onAnswerWorkStep(node, trimmed, laneSettings);
-      commitOverlay(
-        (prev) =>
-          patchWorkNodeInOverlay(prev, node.id, {
-            status: 'running',
-            step: 'do',
-            needsYouQuestion: null,
-            conversationId: convId,
-            updatedMinutesAgo: 0,
-          }),
-        undefined,
-        false
-      );
-      const remaining = waitingItems.filter((w) => w.node.id !== node.id);
-      const next = pickNextAfterResolve(remaining, node.id);
-      if (next && inspectedNodeId === node.id) {
-        setActiveRepoId(next.repoId);
-        setInspectedNodeId(next.node.id);
-      }
-    },
-    [commitOverlay, inspectedNodeId, laneSettings, onAnswerWorkStep, reachable, waitingItems]
   );
 
   const handleOpenTriageItem = useCallback((item: WaitingQueueItem) => {
@@ -1480,143 +1023,6 @@ export function WorkGraphWorkspace({
     setCheckpointFor(node.id);
     setSplitDrafts(splitTaskIntoSubtasks(node.rawInput || node.summary || node.title));
   }, []);
-
-  const handleSpawnSplitTasks = useCallback(
-    (parentNode: WorkNode, drafts: readonly SubtaskDraft[]) => {
-      const valid = drafts.filter((d) => d.title.trim() || d.prompt.trim());
-      if (valid.length === 0) return;
-      for (const d of valid) {
-        const prompt = d.prompt.trim() || d.title.trim();
-        const newId = newChatId();
-        const convId = onDispatchWorkStep({
-          repoId: parentNode.repoId,
-          chatId: newId,
-          title: d.title.trim() || deriveCleanNodeTitle(prompt),
-          prompt,
-          beside: [parentNode.id],
-          ...laneSettings,
-        });
-        const childNode: WorkNode = {
-          id: newId,
-          repoId: parentNode.repoId,
-          parentIds: [parentNode.id],
-          title: d.title.trim() || deriveCleanNodeTitle(prompt),
-          summary: deriveDistilledSummary(prompt),
-          status: 'running',
-          step: 'do',
-          agent: selectedAgent,
-          files: [],
-          rawInput: prompt,
-          conversationId: convId,
-          updatedMinutesAgo: 0,
-          createdOrder: activeRepo.nodes.length + 1,
-        };
-        commitOverlay((prev) => addWorkNodeInOverlay(prev, childNode), undefined, false);
-      }
-      setSplitDrafts(null);
-      showToast(`Spawned ${valid.length} parallel task(s).`);
-    },
-    [activeRepo.nodes.length, commitOverlay, laneSettings, onDispatchWorkStep, selectedAgent, showToast]
-  );
-
-  const handleAiSplitNode = useCallback(
-    async (node: WorkNode) => {
-      if (assistBusy) return;
-      setAssistBusy('split');
-      try {
-        const res = await apiFetch('/api/rat/assist', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'split',
-            title: node.title,
-            text: node.rawInput || node.summary,
-          }),
-        });
-        const data = (await res.json()) as { ok?: boolean; tasks?: SubtaskDraft[] };
-        if (data.ok && Array.isArray(data.tasks) && data.tasks.length > 0) {
-          setSplitDrafts(data.tasks);
-          setCheckpointFor(node.id);
-        } else {
-          handleOpenSplitForNode(node);
-        }
-      } catch {
-        handleOpenSplitForNode(node);
-      } finally {
-        setAssistBusy(null);
-      }
-    },
-    [assistBusy, handleOpenSplitForNode]
-  );
-
-  const handleForkFromTurn = useCallback(
-    (parentNode: WorkNode, turn: RawLogEntry) => {
-      const newId = newChatId();
-      const forked = buildForkedTurnNode({
-        parentNode,
-        turn,
-        newId,
-        createdOrder: activeRepo.nodes.length + 1,
-      });
-      commitOverlay((prev) => addWorkNodeInOverlay(prev, forked), `Forked "${forked.title}".`, true);
-      setSelectedIds([newId]);
-      setInspectedNodeId(newId);
-    },
-    [activeRepo.nodes.length, commitOverlay]
-  );
-
-  const handleSmartHandoff = useCallback(
-    async (node: WorkNode) => {
-      if (assistBusy) return;
-      setAssistBusy('handoff');
-      try {
-        const res = await apiFetch('/api/rat/assist', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'handoff',
-            title: node.title,
-            text: node.summary,
-            files: node.files.map((f) => f.path),
-          }),
-        });
-        const data = (await res.json()) as { ok?: boolean; engine?: string; handoff?: string };
-        if (data.ok && data.handoff) {
-          setSelectedIds([node.id]);
-          setInspectedNodeId(null);
-          pushExternalDraft(data.handoff, false);
-          showToast(`Prepared handoff (${data.engine || 'local'}).`);
-        }
-      } catch {
-        showToast('Smart handoff failed.');
-      } finally {
-        setAssistBusy(null);
-      }
-    },
-    [assistBusy, pushExternalDraft, showToast]
-  );
-
-  const handleUntangleGraph = useCallback(() => {
-    const existing = visibleRepoNodes.find((n) => isUntangleChat(n));
-    const titleMap = new Map<string, Pick<WorkNode, 'title'>>();
-    for (const w of waitingItems) titleMap.set(w.node.id, w.node);
-    for (const n of visibleRepoNodes) titleMap.set(n.id, n);
-    const names = chatNames(titleMap);
-    const draft = untangleDraft({
-      repoId: activeRepo.repoId,
-      waiting: waitingItems.map((w) => w.node),
-      open: visibleRepoNodes,
-      names,
-    });
-    if (existing) {
-      setInspectedNodeId(existing.id);
-      pushExternalDraft(draft, false);
-      return;
-    }
-    setInspectedNodeId(null);
-    setSelectedIds([]);
-    pushExternalDraft(`${untangleTitle(activeRepo.repoId)}\n\n${draft}`, false);
-  }, [activeRepo.repoId, pushExternalDraft, visibleRepoNodes, waitingItems]);
 
   const handleOpenBranchMerge = useCallback((firstId: string, secondId: string) => {
     setInspectedNodeId(null);
@@ -1646,38 +1052,6 @@ export function WorkGraphWorkspace({
     },
     [activeRepo.repoId, commitOverlay, overlay]
   );
-
-  const handleGroupSelectedNodes = useCallback(
-    (customTitle?: string) => {
-      if (selectedNodes.length < 2) {
-        showToast('Select at least 2 chats to group.');
-        return;
-      }
-      commitOverlay(
-        (prev) =>
-          createGroupInOverlay(
-            prev,
-            activeRepo.repoId,
-            selectedNodes.map((n) => n.id),
-            { title: customTitle, repoNodes: activeRepo.nodes }
-          ).overlay,
-        `Grouped ${selectedNodes.length} chats.`,
-        true
-      );
-    },
-    [activeRepo.nodes, activeRepo.repoId, commitOverlay, selectedNodes, showToast]
-  );
-
-  const handleAutoGroupRepo = useCallback(() => {
-    const res = autoGroupRepoNodesInOverlay(overlay, activeRepo.repoId, activeRepo.nodes);
-    commitOverlay(
-      () => res.overlay,
-      res.createdGroups.length > 0
-        ? `Auto-grouped ${res.createdGroups.length} cluster(s).`
-        : 'Already neatly grouped.',
-      true
-    );
-  }, [activeRepo.nodes, activeRepo.repoId, commitOverlay, overlay]);
 
   const handleLaunchRace = useCallback(
     (laneA: CliLane, laneB: CliLane, prompt: string) => {
@@ -1715,38 +1089,140 @@ export function WorkGraphWorkspace({
     [activeRepo.nodes.length, activeRepo.repoId, commitOverlay, onDispatchWorkStep, selectedEffort, selectedMode, showToast]
   );
 
-  const applyGraphChatActions = useCallback(
-    (actions: GraphChatAction[]) => {
-      commitOverlay((prev) => {
-        let next = prev;
-        for (const act of actions) {
-          if (act.action === 'rename') {
-            next = patchWorkNodeInOverlay(next, act.nodeId, { title: act.title });
-          } else if (act.action === 'done') {
-            next = patchWorkNodeInOverlay(next, act.nodeId, { status: 'done', step: 'prove' });
-          } else if (act.action === 'reopen') {
-            next = patchWorkNodeInOverlay(next, act.nodeId, { status: 'queued', step: 'do' });
-          } else if (act.action === 'group') {
-            next = createGroupInOverlay(next, activeRepo.repoId, act.nodeIds, {
-              title: act.title,
-              repoNodes: activeRepo.nodes,
-            }).overlay;
-          } else if (act.action === 'shelve' || act.action === 'bin') {
-            const key = workNodeArchiveKey(activeRepo.repoId, act.nodeId);
-            next = applyArchiveMutationToOverlay(
-              next,
-              act.action === 'bin'
-                ? { action: 'bin', key }
-                : { key, visibility: 'shelved' }
-            );
-          }
-        }
+  const handleRecordSentFrom = useCallback(
+    (newId: string) => {
+      if (!hexFocusNode || hexFocusNode.id === MAP_ROOT) return;
+      setSentFrom((prev) => {
+        const next = { ...prev, [newId]: hexFocusNode.id };
+        writeLocal(SENT_FROM_KEY, JSON.stringify(next));
         return next;
-      }, 'Applied graph changes.', true);
+      });
     },
-    [activeRepo.nodes, activeRepo.repoId, commitOverlay]
+    [hexFocusNode]
   );
 
+  // --- Extracted Slash Commands & Node Actions Hook ---
+  const {
+    copyNodeMarkdown,
+    exportNodeMarkdown,
+    handleResolveNeedsYou,
+    handleSpawnSplitTasks,
+    handleAiSplitNode,
+    handleForkFromTurn,
+    handleSmartHandoff,
+    handleUntangleGraph,
+    applyGraphChatActions,
+    handleRunSlashCommand,
+    handleSubmitDraft,
+    handlePinNote,
+  } = useWorkspaceSlashAndActions({
+    workspace,
+    activeRepo,
+    visibleRepoNodes,
+    waitingItems,
+    inspectedNode,
+    inspectedNodeId,
+    selectedNodes,
+    singleSelectedNeedsYou,
+    toHomeChat,
+    mapPartLabel,
+    reachable,
+    selectedAgent,
+    setSelectedAgent,
+    selectedModel,
+    setSelectedModel,
+    selectedMode,
+    setSelectedMode,
+    selectedEffort,
+    setSelectedEffort,
+    laneSettings,
+    dockImages,
+    setDockImages,
+    loadedLogs,
+    keptTurns,
+    assistBusy,
+    setAssistBusy,
+    undoPastRef,
+    setOverlay,
+    onChangeOverlay,
+    commitOverlay,
+    setActiveRepoId,
+    setInspectedNodeId,
+    setSelectedIds,
+    setCheckpointFor,
+    setSplitDrafts,
+    setNewChatIn,
+    setModelPickerOpen,
+    setCliDrawerTab,
+    setCliDrawerOpen,
+    setActiveCollision,
+    setPendingMergePair,
+    onRecordSentFrom: handleRecordSentFrom,
+    onDispatchWorkStep,
+    onAnswerWorkStep,
+    sendToNode,
+    handleOpenSplitForNode,
+    handleOpenBranchMerge,
+    handleShelveNode,
+    handleLaunchRace,
+    pushExternalDraft,
+    appendCliLog,
+    showToast,
+  });
+
+  // --- Extracted Project Tree Navigation & Menus Hook ---
+  const {
+    chatTree,
+    railTreeRows,
+    openRowKey,
+    handleOpenTreeItem,
+    handleToggleTreeRow,
+    handleShowAllTreeRow,
+    toggleHideRepo,
+    openTreeMenu,
+    openChatMoreMenu,
+    handleInboxContextMenu,
+  } = useWorkspaceTreeNav({
+    workspace,
+    activeRepoId: activeRepo.repoId,
+    inspectedNode,
+    isHomeOpen,
+    classifiedByRepo,
+    liveAvailable,
+    hiddenRepos,
+    setHiddenRepos,
+    pinnedPlates,
+    setPinnedPlates,
+    pinnedChats,
+    setPinnedChats,
+    plateTitles,
+    setPlateTitles,
+    showHiddenRepos,
+    showQuietPlates,
+    persistDeskMeta,
+    commitOverlay,
+    setContextMenu,
+    setMobileRailOpen,
+    setPicking,
+    setReading,
+    setInspectedNodeId,
+    setInspectedShelvedKey,
+    setSelectedIds,
+    setActiveRepoId,
+    handleSelectRepo,
+    startNewChat,
+    copyNodeMarkdown,
+    exportNodeMarkdown,
+    handleMarkNodeDone,
+    handleShelveNode,
+    handleBinNode,
+    hardDeleteNode,
+    handleRunSlashCommand,
+    handleSmartHandoff,
+    showToast,
+  });
+
+  // --- Files / Reveal / Attachments ---
   const revealFile = useCallback(
     async (filePath: string) => {
       const res = await apiFetch('/api/rat/reveal', {
@@ -1813,469 +1289,128 @@ export function WorkGraphWorkspace({
     setDockImages((prev) => prev.filter((_, i) => i !== idx));
   }, []);
 
-  // --- Slash Commands ---
-  const handleRunSlashCommand = useCallback(
-    async (rawInput: string) => {
-      const parsed = parseWorkGraphSlashCommand(rawInput);
-      if (!parsed) return;
-      const { command, args, rawArg } = parsed;
-      const focusedNode = inspectedNode ?? (selectedNodes.length === 1 ? selectedNodes[0] : null);
+  // --- Map Chat & Archive Lists ---
+  const mapChats = useMemo(() => {
+    const activeEntries = visibleRepoNodes.map((node) => ({ node }));
+    const recentPast = repoAntiClutter.allShelvedItems
+      .filter((it) => it.node && it.updatedMinutesAgo <= RECENT_MINUTES)
+      .map((it) => ({ node: it.node!, pastKey: it.key }));
+    return [...activeEntries, ...recentPast];
+  }, [repoAntiClutter.allShelvedItems, visibleRepoNodes]);
 
-      if ((CLI_MODES as readonly string[]).includes(command)) {
-        const nextMode = command as CliMode;
-        setSelectedMode(nextMode);
-        appendCliLog(`/${command}`, `Switched mode to /${nextMode}`, `mode = ${nextMode}`);
-        showToast(nextMode === 'build' ? 'Mode set to /build.' : `/${nextMode} for the next message.`);
-        return;
-      }
-      if (command === 'effort') {
-        const target = (args[0] || '').toLowerCase();
-        if ((CLI_EFFORTS as readonly string[]).includes(target)) {
-          setSelectedEffort(target as CliEffort);
-          appendCliLog(rawInput, `Effort set to ${target}`, `effort = ${target}`);
-          showToast(`Reasoning effort: ${target}.`);
-        } else {
-          setCliDrawerTab('routing');
-          setCliDrawerOpen(true);
-        }
-        return;
-      }
-      if (command === 'agent') {
-        const target = (args[0] || '').toLowerCase();
-        if ((CLI_LANES as readonly string[]).includes(target)) {
-          setSelectedAgent(target as CliLane);
-          setSelectedModel('');
-          appendCliLog(rawInput, `Active lane set to ${target}`, `lane = ${target}`);
-          showToast(`Agent: ${target}.`);
-        } else {
-          setCliDrawerTab('routing');
-          setCliDrawerOpen(true);
-        }
-        return;
-      }
-      if (command === 'model') {
-        if (rawArg) {
-          const nextModel = rawArg === 'auto' || rawArg === 'clear' ? '' : rawArg;
-          setSelectedModel(nextModel);
-          showToast(nextModel ? `Pinned model ${nextModel}.` : 'Model reset to auto.');
-        } else {
-          setModelPickerOpen(true);
-        }
-        return;
-      }
-      if (command === 'race') {
-        const l1 = (args[0] || '').toLowerCase();
-        const l2 = (args[1] || '').toLowerCase();
-        const body = args.slice(2).join(' ').trim();
-        if (
-          (CLI_LANES as readonly string[]).includes(l1) &&
-          (CLI_LANES as readonly string[]).includes(l2) &&
-          body
-        ) {
-          handleLaunchRace(l1 as CliLane, l2 as CliLane, body);
-        } else {
-          setCliDrawerTab('routing');
-          setCliDrawerOpen(true);
-        }
-        return;
-      }
-      if (command === 'group') {
-        handleGroupSelectedNodes(rawArg || undefined);
-        return;
-      }
-      if (command === 'autogroup') {
-        handleAutoGroupRepo();
-        return;
-      }
-      if (command === 'merge') {
-        if (selectedNodes.length >= 2) handleOpenBranchMerge(selectedNodes[0].id, selectedNodes[1].id);
-        else showToast('Select 2 branches first, then run /merge.');
-        return;
-      }
-      if (command === 'split') {
-        if (focusedNode) handleOpenSplitForNode(focusedNode);
-        else showToast('Select a chat first, then run /split.');
-        return;
-      }
-      if (command === 'clear') {
-        setSelectedIds([]);
-        setInspectedNodeId(null);
-        setActiveCollision(null);
-        setPendingMergePair(null);
-        showToast('Cleared active selection.');
-        return;
-      }
-      if (command === 'branch') {
-        const newId = newChatId();
-        const title = rawArg || `Branch from ${focusedNode?.title || activeRepo.repoId}`;
-        const branchNode: WorkNode = {
-          id: newId,
-          repoId: activeRepo.repoId,
-          parentIds: focusedNode ? [focusedNode.id] : [],
-          title: deriveCleanNodeTitle(title),
-          summary: `Branched via /branch${focusedNode ? ` from "${focusedNode.title}"` : ''}.`,
-          status: 'queued',
-          step: 'do',
-          agent: selectedAgent,
-          files: [],
-          updatedMinutesAgo: 0,
-          createdOrder: activeRepo.nodes.length + 1,
-        };
-        commitOverlay((prev) => addWorkNodeInOverlay(prev, branchNode), `Branched "${branchNode.title}".`, true);
-        setSelectedIds([newId]);
-        return;
-      }
-      if (command === 'rewind') {
-        const prevOverlay = undoPastRef.current.pop();
-        if (prevOverlay) {
-          setOverlay(prevOverlay);
-          onChangeOverlay(prevOverlay);
-          showToast('Rewound last edit.');
-        } else {
-          showToast('Nothing to rewind.');
-        }
-        return;
-      }
-      if (command === 'retry') {
-        if (!focusedNode) {
-          showToast('Pick a chat to retry.');
-          return;
-        }
-        const retryMsg = rawArg || 'Retry this step cleanly and run verification checks.';
-        const convId = sendToNode(focusedNode, retryMsg, laneSettings);
-        commitOverlay(
-          (prev) =>
-            patchWorkNodeInOverlay(prev, focusedNode.id, {
-              status: 'running',
-              step: 'do',
-              needsYouQuestion: null,
-              conversationId: convId,
-              updatedMinutesAgo: 0,
-            }),
-          `Retrying "${focusedNode.title}".`,
-          true
-        );
-        return;
-      }
-      if (command === 'steer') {
-        if (!focusedNode || !rawArg) {
-          showToast('Pick a chat, then: /steer <instruction>');
-          return;
-        }
-        sendToNode(focusedNode, `[STEER] ${rawArg}`, laneSettings);
-        showToast(`Steered "${focusedNode.title}".`);
-        return;
-      }
-      if (command === 'queue') {
-        if (!focusedNode || !rawArg) {
-          showToast('Pick a chat, then: /queue <prompt>');
-          return;
-        }
-        const newId = newChatId();
-        const queuedNode: WorkNode = {
-          id: newId,
-          repoId: activeRepo.repoId,
-          parentIds: [focusedNode.id],
-          title: deriveCleanNodeTitle(rawArg),
-          summary: `Queued behind "${focusedNode.title}": ${deriveDistilledSummary(rawArg) || rawArg}`,
-          status: 'queued',
-          step: 'do',
-          agent: selectedAgent,
-          files: [],
-          rawInput: rawArg,
-          updatedMinutesAgo: 0,
-          createdOrder: activeRepo.nodes.length + 1,
-        };
-        commitOverlay((prev) => addWorkNodeInOverlay(prev, queuedNode), `Queued "${queuedNode.title}".`, true);
-        return;
-      }
-      if (command === 'diff') {
-        if (focusedNode) {
-          setInspectedNodeId(focusedNode.id);
-          setCheckpointFor(focusedNode.id);
-        } else {
-          showToast('Pick a chat to see its changes.');
-        }
-        return;
-      }
-      if (command === 'rename') {
-        if (!rawArg || !focusedNode) {
-          showToast('Usage: select a chat, then /rename <new title>');
-          return;
-        }
-        commitOverlay((prev) => patchWorkNodeInOverlay(prev, focusedNode.id, { title: rawArg }), `Renamed to "${rawArg}".`, true);
-        if (!focusedNode.source && !focusedNode.isCollapsedStack) {
-          void apiFetch('/api/rat/cli-action', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'rename', title: rawArg, project: focusedNode.repoId, chatId: focusedNode.id }),
-          }).catch(() => {});
-        }
-        return;
-      }
-      if (command === 'shelve') {
-        if (focusedNode) handleShelveNode(focusedNode);
-        return;
-      }
-      if (command === 'pin') {
-        if (focusedNode) {
-          commitOverlay((prev) => patchWorkNodeInOverlay(prev, focusedNode.id, { status: 'pinned', step: 'you' }), `Pinned "${focusedNode.title}".`, true);
-        }
-        return;
-      }
-      if (command === 'projects' || command === 'help') {
-        if (command === 'projects') {
-          appendCliLog(
-            '/projects',
-            `${workspace.repos.length} repositories discovered`,
-            workspace.repos.map((r) => `${r.repoId} (${r.nodes.length} chats)`).join('\n')
-          );
-        }
-        setCliDrawerTab('console');
-        setCliDrawerOpen(true);
-        return;
-      }
-      if (command === 'handoff' || command === 'compact' || command === 'trim' || command === 'undo') {
-        if (!focusedNode || focusedNode.source || focusedNode.isCollapsedStack) {
-          showToast(`Open a RAT chat first: /${command} acts on that chat.`);
-          return;
-        }
-        const url =
-          command === 'trim'
-            ? '/api/rat-core/trim'
-            : command === 'undo'
-              ? '/api/rat/chat/undo'
-              : '/api/rat-core/handoff';
-        try {
-          const res = await apiFetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ project: focusedNode.repoId, chatId: focusedNode.id }),
-          });
-          const data = (await res.json().catch(() => ({}))) as {
-            ok?: boolean;
-            summary?: string;
-            reason?: string;
-            error?: string;
-            saved?: number;
-            files?: string[];
-            tokens_before?: number;
-            tokens_after?: number;
-          };
-          const ok = res.ok && data.ok === true;
-          const msg = !ok
-            ? data.reason || data.error || `/${command} failed.`
-            : command === 'trim'
-              ? (data.saved ?? 0) > 0
-                ? `Trimmed ${data.saved} tokens.`
-                : 'Chat already clean.'
-              : command === 'undo'
-                ? `Undid last turn: ${(data.files ?? []).join(', ') || 'no files'}.`
-                : `Handoff done (${data.tokens_before ?? 0} → ${data.tokens_after ?? 0} tokens).`;
-          appendCliLog(rawInput, msg, JSON.stringify(data, null, 2), ok);
-          showToast(msg);
-        } catch {
-          if (command === 'handoff' || command === 'compact') void handleSmartHandoff(focusedNode);
-          else showToast(`/${command} failed: backend offline.`);
-        }
-        return;
-      }
-      if (command === 'status' || command === 'vitals' || command === 'efficiency' || command === 'history') {
-        try {
-          const res = await apiFetch(`/api/rat/exec?cmd=${encodeURIComponent(command)}`);
-          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; output?: string; error?: string };
-          appendCliLog(`/${command}`, `rat ${command}`, data.output || data.error || '', Boolean(data.ok !== false));
-        } catch {
-          appendCliLog(`/${command}`, 'Offline', 'Could not reach backend.', false);
-        }
-        setCliDrawerTab('console');
-        setCliDrawerOpen(true);
-        return;
-      }
+  const olderArchiveEntries = useMemo(() => {
+    const scoped =
+      workspace.source !== 'sample'
+        ? (activeRepo.repoId === 'Github'
+            ? [...allShelvedAcrossRepos.values()]
+            : repoAntiClutter.allShelvedItems
+          )
+            .filter((item) => item.node)
+            .sort((a, b) => a.updatedMinutesAgo - b.updatedMinutesAgo)
+        : activeRepo.repoId === 'Github'
+          ? effectiveArchiveEntries
+          : effectiveArchiveEntries.filter((e) => !e.repo || e.repo === activeRepo.repoId);
+    return scoped.filter((item) => !chatTree.pastKeys.has(item.key));
+  }, [
+    activeRepo.repoId,
+    allShelvedAcrossRepos,
+    chatTree.pastKeys,
+    effectiveArchiveEntries,
+    repoAntiClutter.allShelvedItems,
+    workspace.source,
+  ]);
 
-      const mappedAction = command === 'health' ? 'doctor' : command === 'ps' ? 'jobs' : command;
-      const boolValue = args[0]?.toLowerCase() === 'on' ? true : args[0]?.toLowerCase() === 'off' ? false : null;
-      const numericBudget = mappedAction === 'budget' && args[0] !== undefined ? Number(args[0]) : undefined;
-      try {
-        const res = await apiFetch('/api/rat/cli-action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: mappedAction,
-            value: mappedAction === 'budget' ? numericBudget : boolValue,
-          }),
-        });
-        const data = (await res.json()) as { ok?: boolean; summary?: string; output?: string; error?: string };
-        const summary = data.summary || data.error || `/${command} complete`;
-        appendCliLog(rawInput, summary, data.output || summary, Boolean(data.ok !== false));
-        showToast(summary);
-        if (['quota', 'cost', 'router', 'ladder', 'doctor', 'jobs', 'skills', 'env', 'check'].includes(mappedAction)) {
-          setCliDrawerTab('console');
-          setCliDrawerOpen(true);
-        }
-      } catch {
-        appendCliLog(rawInput, `Unknown or offline CLI command: /${command}`, 'Open Console tab for commands.', false);
-        showToast(`Could not run /${command}.`);
-      }
-    },
-    [
-      activeRepo.nodes.length,
-      activeRepo.repoId,
-      appendCliLog,
-      commitOverlay,
-      handleAutoGroupRepo,
-      handleGroupSelectedNodes,
-      handleLaunchRace,
-      handleOpenBranchMerge,
-      handleOpenSplitForNode,
-      handleShelveNode,
-      handleSmartHandoff,
-      inspectedNode,
-      laneSettings,
-      onChangeOverlay,
-      selectedAgent,
-      selectedNodes,
-      sendToNode,
-      showToast,
-      workspace.repos,
-    ]
+  // --- Search ---
+  const searchResults = useMemo(
+    () =>
+      searchWorkspaceWithDeepArchive({
+        workspace,
+        archiveEntries: effectiveArchiveEntries,
+        archiveState,
+        overlay,
+        query: searchQuery,
+      }),
+    [archiveState, effectiveArchiveEntries, overlay, searchQuery, workspace]
   );
 
-  // --- Prompt Dock Submit & Pin Note ---
-  const handleSubmitDraft = useCallback(
-    (draft: string) => {
-      const text = draft.trim();
-      const imgPrefix = dockImages.map((img) => img.path).join('\n');
-      const raw = [imgPrefix, text].filter(Boolean).join('\n\n');
-      if (!raw || !reachable) return;
-
-      if (text.startsWith('/') && dockImages.length === 0) {
-        void handleRunSlashCommand(text);
-        return;
-      }
-
-      const targetChat = inspectedNode ?? toHomeChat;
-      if (targetChat) {
-        const convId = sendToNode(targetChat, raw, laneSettings);
-        if (!inspectedNode) setInspectedNodeId(targetChat.id);
-        commitOverlay(
-          (prev) =>
-            patchWorkNodeInOverlay(prev, targetChat.id, {
-              status: 'running',
-              step: 'do',
-              needsYouQuestion: null,
-              conversationId: convId,
-              updatedMinutesAgo: 0,
-            }),
-          undefined,
-          false
-        );
-        setDockImages([]);
-        setSelectedMode((m) => modeAfterSend(m));
-        return;
-      }
-
-      if (singleSelectedNeedsYou) {
-        handleResolveNeedsYou(singleSelectedNeedsYou, raw);
-        setDockImages([]);
-        return;
-      }
-
-      const task = mapPartLabel && selectedNodes.length === 0 ? `[${mapPartLabel}] ${raw}` : raw;
-      const parentNodes = selectedNodes;
-      const parentIds = parentNodes.map((p) => p.id);
-      const newId = newChatId();
-      const title = deriveCleanNodeTitle(task);
-      const summary = deriveDistilledSummary(task);
-      const prompt = buildWorkNodeHandoffPrompt({
-        repoId: activeRepo.repoId,
-        prompt: task,
-        parents: parentNodes,
-      });
-
-      const convId = onDispatchWorkStep({
-        repoId: activeRepo.repoId,
-        chatId: newId,
-        title,
-        prompt,
-        beside: parentIds,
-        ...laneSettings,
-      });
-
-      const nextNode: WorkNode = {
-        id: newId,
-        repoId: activeRepo.repoId,
-        parentIds,
-        title,
-        summary,
-        status: 'running',
-        step: 'do',
-        agent: selectedAgent,
-        files: [],
-        rawInput: task,
-        conversationId: convId,
-        updatedMinutesAgo: 0,
-        createdOrder: activeRepo.nodes.length + 1,
-      };
-      commitOverlay((prev) => addWorkNodeInOverlay(prev, nextNode), undefined, false);
-      if (hexFocusNode && hexFocusNode.id !== MAP_ROOT) {
-        setSentFrom((prev) => {
-          const next = { ...prev, [newId]: hexFocusNode.id };
-          writeLocal(SENT_FROM_KEY, JSON.stringify(next));
-          return next;
-        });
-      }
-      setDockImages([]);
-      setNewChatIn(null);
-      setSelectedIds([newId]);
-      setInspectedNodeId(newId);
-      setSelectedMode((m) => modeAfterSend(m));
-    },
-    [
-      activeRepo.nodes.length,
-      activeRepo.repoId,
-      commitOverlay,
-      dockImages,
-      handleResolveNeedsYou,
-      handleRunSlashCommand,
-      hexFocusNode,
-      inspectedNode,
-      laneSettings,
-      mapPartLabel,
-      onDispatchWorkStep,
-      reachable,
-      selectedAgent,
-      selectedNodes,
-      sendToNode,
-      singleSelectedNeedsYou,
-      toHomeChat,
-    ]
+  const deepArchiveSearchHits = useMemo<WorkspaceSearchArchiveHit[]>(
+    () =>
+      searchResults.deepArchiveHits.map((it) => ({
+        key: it.key,
+        entryId: it.entryId,
+        repoId: it.repoId,
+        title: it.title,
+        workStatus: it.workStatus,
+      })),
+    [searchResults.deepArchiveHits]
   );
 
-  const handlePinNote = useCallback(
-    (draft: string) => {
-      const text = draft.trim();
-      if (!text) return;
-      const newId = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
-      const noteNode: WorkNode = {
-        id: newId,
-        repoId: activeRepo.repoId,
-        parentIds: selectedNodes.map((n) => n.id),
-        title: deriveCleanNodeTitle(text, 'Pinned note'),
-        summary: deriveDistilledSummary(text) || text,
-        status: 'pinned',
-        step: 'you',
-        agent: 'note',
-        files: [],
-        rawInput: text,
-        updatedMinutesAgo: 0,
-        createdOrder: activeRepo.nodes.length + 1,
-      };
-      commitOverlay((prev) => addWorkNodeInOverlay(prev, noteNode), 'Pinned note.', true);
-    },
-    [activeRepo.nodes.length, activeRepo.repoId, commitOverlay, selectedNodes]
+  // --- View Display Flags ---
+  const showPicker = picking || (!hasRealLiveProjects && !previewSample && effectiveLive);
+  const showUniverse = activeRepo.repoId === 'Github' && !inspectedNode && !showPicker;
+  const showInboxSky = activeRepo.repoId === '_inbox' && !inspectedNode && !showPicker;
+  const showMap =
+    activeRepo.repoId !== 'Github' &&
+    activeRepo.repoId !== '_inbox' &&
+    !inspectedNode &&
+    !showPicker;
+  const starsOnly = Boolean(inspectedNode);
+  const showFirstTask =
+    showMap && graphView === 'chats' && visibleRepoNodes.length === 0 && !activeRepo.home?.summary;
+  const chatIsNarrow = canvasSize.width < 960;
+  const deepChatStage = useMemo<DeepChatStageLayout>(() => {
+    const rightInset = RIGHT_RAIL_INSET;
+    const avail = Math.max(320, canvasSize.width - DEEP_CHAT_CARD_W - rightInset * 2);
+    const chatWidth = Math.min(680, Math.max(320, avail));
+    const chatLeft = Math.max(16, Math.round((avail - chatWidth) / 2));
+    return { chatLeft, chatWidth, panelTop: 52, rightInset };
+  }, [canvasSize.width]);
+
+  const mapRoom = useMemo(
+    () => ({ left: 20, top: 64, right: 20, bottom: dockHeight + 36 }),
+    [dockHeight]
   );
 
+  // --- Full-Window Drag & Drop File Overlay handlers ---
+  const handleWindowDragEnter = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      if (showPicker || !hasDraggedFiles(e)) return;
+      e.preventDefault();
+      dragCounterRef.current += 1;
+      setIsDraggingFiles(true);
+    },
+    [showPicker]
+  );
+
+  const handleWindowDragOver = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      if (showPicker || !hasDraggedFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    },
+    [showPicker]
+  );
+
+  const handleWindowDragLeave = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) setIsDraggingFiles(false);
+  }, []);
+
+  const handleWindowDrop = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      dragCounterRef.current = 0;
+      setIsDraggingFiles(false);
+      if (showPicker) return;
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length === 0) return;
+      e.preventDefault();
+      void handleAttachDockImages(files);
+    },
+    [handleAttachDockImages, showPicker]
+  );
+
+  // --- Dock button & keydown ---
   const getDockButtonState = useCallback(
     (draft: string): DockButtonState => {
       const d = describeDockButton({
@@ -2317,7 +1452,6 @@ export function WorkGraphWorkspace({
     [confirmingPush, handlePressDockButtonWhenEmpty]
   );
 
-  // --- Mention candidates ---
   const mentionCandidatesPool = useMemo<MentionCandidate[]>(() => {
     const out: MentionCandidate[] = [];
     const seen = new Set<string>();
@@ -2334,13 +1468,7 @@ export function WorkGraphWorkspace({
           subtitle: f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : undefined,
         });
       }
-      out.push({
-        id: `chat:${n.id}`,
-        kind: 'chat',
-        label: n.title,
-        value: n.id,
-        subtitle: n.status,
-      });
+      out.push({ id: `chat:${n.id}`, kind: 'chat', label: n.title, value: n.id, subtitle: n.status });
     }
     return out;
   }, [visibleRepoNodes]);
@@ -2380,11 +1508,9 @@ export function WorkGraphWorkspace({
     if (!pendingMergePair) return null;
     const nodeA = activeRepo.nodes.find((n) => n.id === pendingMergePair[0]);
     const nodeB = activeRepo.nodes.find((n) => n.id === pendingMergePair[1]);
-    if (!nodeA || !nodeB) return null;
-    return { nodeA, nodeB };
+    return nodeA && nodeB ? { nodeA, nodeB } : null;
   }, [activeRepo.nodes, pendingMergePair]);
 
-  // Measure dock height only when dock mount/unmount conditions change (avoids forced reflow on every render).
   useEffect(() => {
     const el = dockRef.current;
     if (!el) return;
@@ -2456,8 +1582,7 @@ export function WorkGraphWorkspace({
         } else if (entry.commandId === 'view_inbox') {
           handleSelectRepo('_inbox');
         } else if (entry.commandId === 'toggle_theme') {
-          const cur = readTheme(window.localStorage);
-          applyTheme(cur === 'dark' ? 'light' : 'dark');
+          applyTheme(readTheme(window.localStorage) === 'dark' ? 'light' : 'dark');
         } else if (entry.commandId === 'shortcuts_help') {
           setShortcutsOpen(true);
         }
@@ -2487,7 +1612,7 @@ export function WorkGraphWorkspace({
     [activeRepo.repoId, handleOpenCollision, handleSelectRepo, switchMapView, workspace.repos]
   );
 
-  // --- Global Keyboard Shortcuts (Q / WeaponWheel removed!) ---
+  // --- Global Keyboard Shortcuts ---
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
@@ -2557,6 +1682,7 @@ export function WorkGraphWorkspace({
         setShortcutsOpen(true);
       } else if (action === 'escape') {
         if (artifactViewer) setArtifactViewer(null);
+        else if (mobileOverflowOpen) setMobileOverflowOpen(false);
         else if (contextMenu) setContextMenu(null);
         else if (quickSwitcherOpen) setQuickSwitcherOpen(false);
         else if (shortcutsOpen) setShortcutsOpen(false);
@@ -2582,6 +1708,7 @@ export function WorkGraphWorkspace({
     handleSelectRepo,
     inspectedNodeId,
     inspectedShelvedKey,
+    mobileOverflowOpen,
     pendingMergePair,
     quickSwitcherOpen,
     readTarget,
@@ -2594,7 +1721,6 @@ export function WorkGraphWorkspace({
     triageQueue.prev,
   ]);
 
-  // --- First Task Card pick ---
   const pickFirstTask = useCallback(
     (task: FirstTask) => {
       setSelectedMode(task.mode);
@@ -2603,195 +1729,20 @@ export function WorkGraphWorkspace({
     [pushExternalDraft]
   );
 
-  // --- Out-of-turns notice ---
+  const handleSwitchDryAgent = useCallback((nextAgent: CliLane) => {
+    setSelectedAgent(nextAgent);
+    setSelectedModel('');
+  }, []);
+
   const dryState = useMemo(() => outOfTurns(usage, selectedAgent, new Date()), [selectedAgent, usage]);
-  const dryNotice = dryState ? (
-    <OutOfTurnsNotice
-      dry={dryState}
-      onSwitch={(nextAgent) => {
-        setSelectedAgent(nextAgent);
-        setSelectedModel('');
-      }}
-    />
-  ) : null;
-
-  // --- Checkpoint Slot ---
-  const renderCheckpoint = useCallback(
-    (node: WorkNode) => (
-      <CheckpointItem
-        nodeId={node.id}
-        summary={node.summary}
-        files={node.files}
-        diff={node.diff || loadedLogs[node.id]?.latestDiff}
-        open={checkpointFor === node.id}
-        onToggle={() => setCheckpointFor((cur) => (cur === node.id ? null : node.id))}
-        actions={
-          node.isCollapsedStack
-            ? []
-            : [
-                { label: 'Retry', onRun: () => void handleRunSlashCommand('/retry') },
-                { label: 'Handoff', onRun: () => void handleSmartHandoff(node) },
-                { label: 'Copy .md', onRun: () => copyNodeMarkdown(node) },
-                { label: 'Export', onRun: () => exportNodeMarkdown(node) },
-                { label: 'Split tasks', testId: 'inspector-split-btn', onRun: () => handleOpenSplitForNode(node) },
-                {
-                  label: assistBusy === 'split' ? 'Splitting…' : 'AI Split',
-                  testId: 'inspector-ai-split-btn',
-                  disabled: assistBusy === 'split',
-                  onRun: () => void handleAiSplitNode(node),
-                },
-              ]
-        }
-      >
-        {splitDrafts && (
-          <div
-            data-testid="split-tasks-panel"
-            className="space-y-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-[12.5px] font-medium text-[var(--ink)]">
-                Split into parallel tasks (0 tok preview)
-              </span>
-              <button
-                type="button"
-                onClick={() => setSplitDrafts(null)}
-                className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
-            <div className="space-y-2">
-              {splitDrafts.map((draft, idx) => (
-                <div key={idx} className="flex items-start gap-1.5">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <input
-                      type="text"
-                      aria-label={`Subtask ${idx + 1} title`}
-                      value={draft.title}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSplitDrafts((prev) =>
-                          prev ? prev.map((it, i) => (i === idx ? { ...it, title: val } : it)) : prev
-                        );
-                      }}
-                      placeholder="Subtask title"
-                      className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12.5px] font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)]"
-                    />
-                    <input
-                      type="text"
-                      aria-label={`Subtask ${idx + 1} prompt`}
-                      value={draft.prompt}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSplitDrafts((prev) =>
-                          prev ? prev.map((it, i) => (i === idx ? { ...it, prompt: val } : it)) : prev
-                        );
-                      }}
-                      placeholder="Prompt sent to worker"
-                      className="w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[12.5px] text-[var(--ink-secondary)] outline-none focus:border-[var(--accent)]"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Remove subtask"
-                    onClick={() =>
-                      setSplitDrafts((prev) => (prev ? prev.filter((_, i) => i !== idx) : prev))
-                    }
-                    className="mt-1 px-1 text-[var(--muted)] hover:text-[var(--danger)] cursor-pointer"
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() =>
-                  setSplitDrafts((prev) => [...(prev ?? []), { title: 'New subtask', prompt: '' }])
-                }
-                className="text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-              >
-                + Add task
-              </button>
-              <button
-                type="button"
-                data-testid="spawn-split-btn"
-                onClick={() => handleSpawnSplitTasks(node, splitDrafts)}
-                className="rounded-[6px] bg-[var(--btn-primary)] px-3 py-1 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
-              >
-                Spawn {splitDrafts.length} tasks
-              </button>
-            </div>
-          </div>
-        )}
-      </CheckpointItem>
-    ),
-    [
-      assistBusy,
-      checkpointFor,
-      copyNodeMarkdown,
-      exportNodeMarkdown,
-      handleAiSplitNode,
-      handleOpenSplitForNode,
-      handleRunSlashCommand,
-      handleSmartHandoff,
-      handleSpawnSplitTasks,
-      loadedLogs,
-      splitDrafts,
-    ]
-  );
-
-  const openChatMoreMenu = useCallback(
-    (e: ReactMouseEvent<HTMLButtonElement>, node: WorkNode) => {
-      const r = e.currentTarget.getBoundingClientRect();
-      setContextMenu({
-        x: r.left,
-        y: r.bottom + 4,
-        header: node.title,
-        items: [
-          { id: 'retry', label: 'Retry', onSelect: () => void handleRunSlashCommand('/retry') },
-          { id: 'handoff', label: 'Handoff context', onSelect: () => void handleSmartHandoff(node) },
-          ...(isHomeOpen
-            ? []
-            : [
-                {
-                  id: 'pin',
-                  label: pinnedChats.includes(node.id) ? 'Unpin chat' : 'Pin chat',
-                  dividerBefore: true,
-                  onSelect: () => togglePinChat(node.id),
-                },
-                { id: 'rename', label: 'Rename', onSelect: () => renameNode(node) },
-              ]),
-          { id: 'copy', label: 'Copy markdown', onSelect: () => copyNodeMarkdown(node) },
-          { id: 'export', label: 'Export .md', onSelect: () => exportNodeMarkdown(node) },
-          ...(!isSettledStatus(node.status)
-            ? [{ id: 'done', label: 'Mark done', dividerBefore: true, onSelect: () => handleMarkNodeDone(node) }]
-            : []),
-          ...(isHomeOpen
-            ? []
-            : [
-                { id: 'shelve', label: 'Shelve', dividerBefore: isSettledStatus(node.status), onSelect: () => handleShelveNode(node) },
-                { id: 'bin', label: 'Bin (soft)', onSelect: () => handleBinNode(node) },
-                { id: 'delete', label: 'Move to Trash…', danger: true, dividerBefore: true, onSelect: () => hardDeleteNode(node) },
-              ]),
-        ],
-      });
-    },
-    [
-      copyNodeMarkdown,
-      exportNodeMarkdown,
-      handleBinNode,
-      handleMarkNodeDone,
-      handleRunSlashCommand,
-      handleShelveNode,
-      handleSmartHandoff,
-      hardDeleteNode,
-      isHomeOpen,
-      pinnedChats,
-      renameNode,
-      togglePinChat,
-    ]
+  const dryNotice = useMemo(
+    () =>
+      dryState ? (
+        <Suspense fallback={null}>
+          <OutOfTurnsNotice dry={dryState} onSwitch={handleSwitchDryAgent} />
+        </Suspense>
+      ) : null,
+    [dryState, handleSwitchDryAgent]
   );
 
   // --- Shared callbacks for Left Rail ---
@@ -2801,17 +1752,19 @@ export function WorkGraphWorkspace({
   );
   const showInboxRow = Boolean(inboxRepo && (!hiddenRepos.includes('_inbox') || showHiddenRepos));
   const inboxCount = classifiedByRepo.get('_inbox')?.foregroundNodes.length ?? inboxRepo?.nodes.length ?? 0;
+  const hiddenProjectsCount = useMemo(
+    () => workspace.repos.filter((r) => hiddenRepos.includes(r.repoId)).length,
+    [hiddenRepos, workspace.repos]
+  );
 
   const handleOpenControls = useCallback(() => {
     setCliDrawerTab('session');
     setCliDrawerOpen(true);
   }, []);
-
   const handleOpenProjectPicker = useCallback(() => {
     setPicking(true);
     setMobileRailOpen(false);
   }, []);
-
   const handleSelectActiveSearchHit = useCallback((repoId: string, nodeId: string) => {
     setSearchQuery('');
     setInspectedShelvedKey(null);
@@ -2819,14 +1772,12 @@ export function WorkGraphWorkspace({
     setSelectedIds([nodeId]);
     setInspectedNodeId(nodeId);
   }, []);
-
   const handleSelectArchiveSearchHit = useCallback((repoId: string, key: string) => {
     setSearchQuery('');
     setActiveRepoId(repoId);
     setInspectedNodeId(null);
     setInspectedShelvedKey(key);
   }, []);
-
   const handleRestoreSearchHit = useCallback(
     (key: string) => {
       setSearchQuery('');
@@ -2834,88 +1785,234 @@ export function WorkGraphWorkspace({
     },
     [handleRestoreShelvedKey]
   );
+  const handleExitSamplePreview = useCallback(() => setPreviewSample(false), []);
+  const handleOpenQuickSwitcher = useCallback(() => setQuickSwitcherOpen(true), []);
+  const handleSelectInbox = useCallback(() => handleSelectRepo('_inbox'), [handleSelectRepo]);
+  const handleToggleQuietPlates = useCallback(() => setShowQuietPlates((v) => !v), []);
+  const handleToggleHiddenRepos = useCallback(() => setShowHiddenRepos((v) => !v), []);
+  const handleToggleArchivedChats = useCallback(() => setShowArchivedChats((v) => !v), []);
+  const handleOpenArchivedEntry = useCallback((key: string) => {
+    setInspectedNodeId(null);
+    setInspectedShelvedKey(key);
+  }, []);
+  const handleToggleBinnedDrawer = useCallback(() => setBinnedDrawerOpen((v) => !v), []);
+  const handleCloseBinnedDrawer = useCallback(() => setBinnedDrawerOpen(false), []);
 
-  const handleInboxContextMenu = useCallback(
-    (e: ReactMouseEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const name = plateTitles['_inbox'] || 'Inbox';
-      setContextMenu({
-        x: e.clientX,
-        y: e.clientY,
-        header: name,
-        items: [
-          { id: 'open', label: 'Open Inbox', onSelect: () => handleSelectRepo('_inbox') },
-          { id: 'rename', label: 'Rename', onSelect: () => renamePlate('_inbox', name) },
-          { id: 'hide', label: 'Hide', dividerBefore: true, onSelect: () => toggleHideRepo('_inbox', true) },
-        ],
-      });
-    },
-    [handleSelectRepo, plateTitles, renamePlate, toggleHideRepo]
+  const railSharedProps = useMemo(
+    () => ({
+      isSample: workspace.source === 'sample',
+      hasRealLiveProjects,
+      onExitSamplePreview: handleExitSamplePreview,
+      onToggleSidebar: toggleSidebar,
+      searchQuery,
+      onSearchQueryChange: setSearchQuery,
+      onOpenQuickSwitcher: handleOpenQuickSwitcher,
+      activeSearchHits: searchResults.activeHits,
+      deepArchiveSearchHits,
+      onSelectActiveSearchHit: handleSelectActiveSearchHit,
+      onSelectArchiveSearchHit: handleSelectArchiveSearchHit,
+      onRestoreArchiveSearchHit: handleRestoreSearchHit,
+      waitingItems,
+      inspectedNodeId,
+      onOpenTriageItem: handleOpenTriageItem,
+      onUntangleGraph: handleUntangleGraph,
+      showInboxRow,
+      inboxActive: activeRepo.repoId === '_inbox',
+      inboxDisplayName: plateTitles['_inbox'] || 'Inbox',
+      inboxCount,
+      onSelectInbox: handleSelectInbox,
+      onInboxContextMenu: handleInboxContextMenu,
+      treeRows: railTreeRows,
+      openRowKey,
+      hiddenRepos,
+      onOpenTreeItem: handleOpenTreeItem,
+      onToggleTreeRow: handleToggleTreeRow,
+      onShowAllTreeRow: handleShowAllTreeRow,
+      onNewChatInRepo: effectiveLive ? startNewChat : undefined,
+      onOpenTreeMenu: openTreeMenu,
+      hoverProps: readOnRest,
+      quietProjectsCount: chatTree.quietCount,
+      showQuietPlates,
+      onToggleQuietPlates: handleToggleQuietPlates,
+      hiddenProjectsCount,
+      showHiddenRepos,
+      onToggleHiddenRepos: handleToggleHiddenRepos,
+      liveAvailable,
+      onOpenProjectPicker: handleOpenProjectPicker,
+      olderArchiveEntries,
+      showArchivedChats,
+      onToggleArchivedChats: handleToggleArchivedChats,
+      onOpenArchivedEntry: handleOpenArchivedEntry,
+      usage,
+      activePool: selectedAgent,
+      onRefreshUsage,
+      binnedItems,
+      binnedDrawerOpen,
+      onToggleBinnedDrawer: handleToggleBinnedDrawer,
+      onCloseBinnedDrawer: handleCloseBinnedDrawer,
+      onUnbinItem: handleUnbinItem,
+      noWorkYet: workspace.totalCounts.turns === 0 && visibleRepoNodes.length === 0,
+      totalTurns: workspace.totalCounts.turns,
+      onOpenControls: handleOpenControls,
+      onOpenSettings,
+    }),
+    [
+      activeRepo.repoId,
+      binnedDrawerOpen,
+      binnedItems,
+      chatTree.quietCount,
+      deepArchiveSearchHits,
+      effectiveLive,
+      handleCloseBinnedDrawer,
+      handleExitSamplePreview,
+      handleInboxContextMenu,
+      handleOpenArchivedEntry,
+      handleOpenControls,
+      handleOpenProjectPicker,
+      handleOpenQuickSwitcher,
+      handleOpenTreeItem,
+      handleOpenTriageItem,
+      handleRestoreSearchHit,
+      handleSelectActiveSearchHit,
+      handleSelectArchiveSearchHit,
+      handleSelectInbox,
+      handleShowAllTreeRow,
+      handleToggleArchivedChats,
+      handleToggleBinnedDrawer,
+      handleToggleHiddenRepos,
+      handleToggleQuietPlates,
+      handleToggleTreeRow,
+      handleUnbinItem,
+      handleUntangleGraph,
+      hasRealLiveProjects,
+      hiddenProjectsCount,
+      hiddenRepos,
+      inboxCount,
+      inspectedNodeId,
+      liveAvailable,
+      olderArchiveEntries,
+      onOpenSettings,
+      onRefreshUsage,
+      openRowKey,
+      openTreeMenu,
+      plateTitles,
+      railTreeRows,
+      readOnRest,
+      searchQuery,
+      searchResults.activeHits,
+      selectedAgent,
+      showArchivedChats,
+      showHiddenRepos,
+      showInboxRow,
+      showQuietPlates,
+      startNewChat,
+      toggleSidebar,
+      usage,
+      visibleRepoNodes.length,
+      waitingItems,
+      workspace.source,
+      workspace.totalCounts.turns,
+    ]
   );
 
-  const railSharedProps = {
-    isSample: workspace.source === 'sample',
-    hasRealLiveProjects,
-    onExitSamplePreview: useCallback(() => setPreviewSample(false), []),
-    onToggleSidebar: toggleSidebar,
-    searchQuery,
-    onSearchQueryChange: setSearchQuery,
-    onOpenQuickSwitcher: useCallback(() => setQuickSwitcherOpen(true), []),
-    activeSearchHits: searchResults.activeHits,
-    deepArchiveSearchHits,
-    onSelectActiveSearchHit: handleSelectActiveSearchHit,
-    onSelectArchiveSearchHit: handleSelectArchiveSearchHit,
-    onRestoreArchiveSearchHit: handleRestoreSearchHit,
-    waitingItems,
-    inspectedNodeId,
-    onOpenTriageItem: handleOpenTriageItem,
-    onUntangleGraph: handleUntangleGraph,
-    showInboxRow,
-    inboxActive: activeRepo.repoId === '_inbox',
-    inboxDisplayName: plateTitles['_inbox'] || 'Inbox',
-    inboxCount,
-    onSelectInbox: useCallback(() => handleSelectRepo('_inbox'), [handleSelectRepo]),
-    onInboxContextMenu: handleInboxContextMenu,
-    treeRows: railTreeRows,
-    openRowKey,
-    hiddenRepos,
-    onOpenTreeItem: handleOpenTreeItem,
-    onToggleTreeRow: handleToggleTreeRow,
-    onShowAllTreeRow: handleShowAllTreeRow,
-    onNewChatInRepo: effectiveLive ? startNewChat : undefined,
-    onOpenTreeMenu: openTreeMenu,
-    hoverProps: readOnRest,
-    quietProjectsCount: chatTree.quietCount,
-    showQuietPlates,
-    onToggleQuietPlates: useCallback(() => setShowQuietPlates((v) => !v), []),
-    hiddenProjectsCount: workspace.repos.filter((r) => hiddenRepos.includes(r.repoId)).length,
-    showHiddenRepos,
-    onToggleHiddenRepos: useCallback(() => setShowHiddenRepos((v) => !v), []),
-    liveAvailable,
-    onOpenProjectPicker: handleOpenProjectPicker,
-    olderArchiveEntries,
-    showArchivedChats,
-    onToggleArchivedChats: useCallback(() => setShowArchivedChats((v) => !v), []),
-    onOpenArchivedEntry: useCallback((key: string) => {
-      setInspectedNodeId(null);
-      setInspectedShelvedKey(key);
-    }, []),
-    usage,
-    activePool: selectedAgent,
-    onRefreshUsage,
-    binnedItems,
-    binnedDrawerOpen,
-    onToggleBinnedDrawer: useCallback(() => setBinnedDrawerOpen((v) => !v), []),
-    onCloseBinnedDrawer: useCallback(() => setBinnedDrawerOpen(false), []),
-    onUnbinItem: handleUnbinItem,
-    noWorkYet: workspace.totalCounts.turns === 0 && visibleRepoNodes.length === 0,
-    totalTurns: workspace.totalCounts.turns,
-    onOpenControls: handleOpenControls,
-    onOpenSettings,
-  };
+  // --- Stable Dock / Sheet / Orbit Callbacks (preserve React.memo) ---
+  const loadedLogsRef = useRef(loadedLogs);
+  loadedLogsRef.current = loadedLogs;
+  const stoppableNodeIdRef = useRef<string | null>(null);
+  const inspectedNodeRef = useRef(inspectedNode);
+  inspectedNodeRef.current = inspectedNode;
 
-  // --- Map callbacks (stable for memoized HexMap / ChatOrbitView) ---
+  const handleOrbitPreviewFile = useCallback(
+    (fp: string, owner: WorkNode) => {
+      setArtifactViewer({
+        filePath: fp,
+        project: activeRepo.repoId,
+        diffText: owner.diff || loadedLogsRef.current[owner.id]?.latestDiff,
+      });
+    },
+    [activeRepo.repoId]
+  );
+  const handleOrbitResolveConflict = useCallback(
+    (fp: string) => handleResolveSharedFile(fp),
+    [handleResolveSharedFile]
+  );
+  const handleConsumeUndelivered = useCallback(() => setDockUndelivered(null), []);
+  const handleCancelConfirmingPush = useCallback(() => setConfirmingPush(null), []);
+  const handleOpenAnsweredChat = useCallback((n: WorkNode) => {
+    setInspectedShelvedKey(null);
+    setInspectedNodeId(n.id);
+  }, []);
+  const handleReviewAnsweredDiff = useCallback((n: WorkNode) => {
+    setInspectedShelvedKey(null);
+    setInspectedNodeId(n.id);
+    setCheckpointFor(n.id);
+  }, []);
+  const handleCloseInspectedOrSelection = useCallback(() => {
+    if (inspectedNodeRef.current) {
+      setInspectedNodeId(null);
+      setSplitDrafts(null);
+    } else {
+      setSelectedIds([]);
+    }
+  }, []);
+  const handleNoopClearDomain = useCallback(() => {}, []);
+  const handleClearSelection = useCallback(() => setSelectedIds([]), []);
+  const handleOpenNodeChat = useCallback((n: WorkNode) => setInspectedNodeId(n.id), []);
+  const handleInspectNode = useCallback((n: WorkNode) => {
+    setInspectedNodeId(n.id);
+    setCheckpointFor(n.id);
+  }, []);
+  const handleToggleHomeOrNewChat = useCallback(() => {
+    setNewChatIn((prev) => (prev ? null : activeRepo.repoId));
+  }, [activeRepo.repoId]);
+  const handleStopActiveTurn = useCallback(() => {
+    if (stoppableNodeIdRef.current) onStopTurn?.(stoppableNodeIdRef.current);
+  }, [onStopTurn]);
+  const handleChangeSetup = useCallback((next: PickedSetup) => {
+    setSelectedAgent(next.agent);
+    setSelectedModel(next.model);
+    setSelectedEffort(next.effort);
+  }, []);
+  const handleOpenLoadout = useCallback(() => {
+    setCliDrawerTab('routing');
+    setCliDrawerOpen(true);
+  }, []);
+  const handleToggleModelPicker = useCallback(() => setModelPickerOpen((v) => !v), []);
+  const handleCloseModelPicker = useCallback(() => setModelPickerOpen(false), []);
+  const handleToggleChatExpanded = useCallback(() => setChatExpanded((v) => !v), []);
+  const handleCloseDeepChat = useCallback(() => {
+    setInspectedNodeId(null);
+    setSplitDrafts(null);
+  }, []);
+  const handleFreshDeepChat = useCallback(() => {
+    if (inspectedNodeRef.current) void handleSmartHandoff(inspectedNodeRef.current);
+  }, [handleSmartHandoff]);
+  const handleOpenArtifactTarget = useCallback((target: ArtifactViewerRequest) => {
+    setArtifactViewer(target);
+  }, []);
+  const handleJumpToNode = useCallback((target: WorkNode) => {
+    setSelectedIds([target.id]);
+    setInspectedNodeId(target.id);
+  }, []);
+  const handleOpenFileInMap = useCallback(
+    (fp: string) => {
+      setInspectedNodeId(null);
+      setSplitDrafts(null);
+      setPickedFilePath(fp);
+      switchMapView('files');
+    },
+    [switchMapView]
+  );
+  const handleOpenFilesMap = useCallback(() => {
+    setInspectedNodeId(null);
+    setSplitDrafts(null);
+    setPickedFilePath(null);
+    switchMapView('files');
+  }, [switchMapView]);
+  const handleRevealFileCb = useCallback((fp: string) => void revealFile(fp), [revealFile]);
+  const handleResolveConflictCb = useCallback((sf: string) => handleResolveSharedFile(sf), [handleResolveSharedFile]);
+
+  // --- Map Callbacks ---
   const handleOpenFilesFromOrbit = useCallback(() => {
     setSelectedIds([]);
     setPickedFilePath(null);
@@ -3014,8 +2111,27 @@ export function WorkGraphWorkspace({
     [activeRepo.repoId]
   );
 
-  const stoppableNode = inspectedNode?.status === 'running' ? inspectedNode : selectedNodes.length === 1 && selectedNodes[0].status === 'running' ? selectedNodes[0] : null;
+  const handleToggleCheckpoint = useCallback(() => {
+    if (!inspectedNode) return;
+    setCheckpointFor((cur) => (cur === inspectedNode.id ? null : inspectedNode.id));
+  }, [inspectedNode]);
+
+  const handleRetryCheckpoint = useCallback(() => {
+    void handleRunSlashCommand('/retry');
+  }, [handleRunSlashCommand]);
+
+  const handleCloseSplit = useCallback(() => setSplitDrafts(null), []);
+
+  const stoppableNode =
+    inspectedNode?.status === 'running'
+      ? inspectedNode
+      : selectedNodes.length === 1 && selectedNodes[0].status === 'running'
+        ? selectedNodes[0]
+        : null;
+  stoppableNodeIdRef.current = stoppableNode?.id ?? null;
   const fullViewportWidth = canvasSize.width + (sidebarCollapsed ? 0 : RAIL_W);
+  const showPinnedRightRail =
+    fullViewportWidth >= 768 && (!chatExpanded ? canvasSize.width >= 960 : fullViewportWidth >= 1460);
   const repoRunningCount = useMemo(
     () => visibleRepoNodes.filter((n) => n.status === 'running').length,
     [visibleRepoNodes]
@@ -3027,40 +2143,42 @@ export function WorkGraphWorkspace({
   const dockStyle = useMemo(() => {
     if (!inspectedNode || fullViewportWidth < 768) return undefined;
     const leftOffset = sidebarCollapsed ? 0 : RAIL_W;
-    if (chatExpanded) {
-      const showRightRail = fullViewportWidth >= 1500;
-      const reservedRight = showRightRail ? DEEP_CHAT_CARD_W + deepChatStage.rightInset * 2 : 0;
-      const avail = Math.max(420, fullViewportWidth - leftOffset - reservedRight);
-      const panelWidth = showRightRail ? Math.min(avail, 976) : avail;
-      const panelLeft = leftOffset + Math.max(0, Math.round((avail - panelWidth) / 2));
-      return {
-        left: `${panelLeft}px`,
-        width: `${panelWidth}px`,
-        right: 'auto',
-        paddingInline: '24px',
-      };
-    }
+    const reservedRight = showPinnedRightRail ? DEEP_CHAT_CARD_W + RIGHT_RAIL_INSET * 2 : 0;
+    const avail = Math.max(320, fullViewportWidth - leftOffset - reservedRight);
     return {
-      left: `${leftOffset + deepChatStage.chatLeft}px`,
-      width: `${deepChatStage.chatWidth}px`,
+      left: `${leftOffset}px`,
+      width: `${avail}px`,
       right: 'auto',
+      paddingInline: '24px',
     };
-  }, [
-    chatExpanded,
-    deepChatStage.chatLeft,
-    deepChatStage.chatWidth,
-    deepChatStage.rightInset,
-    fullViewportWidth,
-    inspectedNode,
-    sidebarCollapsed,
-  ]);
+  }, [fullViewportWidth, inspectedNode, showPinnedRightRail, sidebarCollapsed]);
 
   return (
     <div
       ref={workspaceContainerRef}
+      onDragEnter={handleWindowDragEnter}
+      onDragOver={handleWindowDragOver}
+      onDragLeave={handleWindowDragLeave}
+      onDrop={handleWindowDrop}
       className="relative flex h-full min-h-0 flex-1 overflow-hidden bg-[var(--bg)] text-[var(--ink)]"
     >
-      {/* Desktop Single Left Rail */}
+      {/* Full-Window Drag & Drop File Overlay */}
+      {isDraggingFiles && !showPicker && (
+        <div
+          data-testid="full-window-drop-overlay"
+          className="pointer-events-none fixed inset-0 z-[90] flex items-center justify-center bg-[var(--bg)]/80 backdrop-blur-xs"
+        >
+          <div className="flex flex-col items-center gap-2 rounded-[16px] border-2 border-dashed border-[var(--accent)] bg-[var(--bg)] px-10 py-8 text-center shadow-[0_12px_40px_rgba(0,0,0,0.2)]">
+            <Upload className="h-8 w-8 text-[var(--accent)]" />
+            <p className="text-[15px] font-medium text-[var(--ink)]">Drop files or images to attach</p>
+            <p className="text-[12.5px] text-[var(--muted)]">
+              Images, PDF, DOCX, CSV, TXT, MD, JSON
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop Left Rail */}
       {!sidebarCollapsed && <WorkspaceLeftRail {...railSharedProps} />}
 
       {/* Mobile Slide-Over Rail */}
@@ -3072,7 +2190,7 @@ export function WorkGraphWorkspace({
         />
       )}
 
-      {/* Main Cosmic Canvas Area */}
+      {/* Main Canvas Area */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         <div
           ref={canvasHostRef}
@@ -3080,9 +2198,10 @@ export function WorkGraphWorkspace({
           onClick={() => {
             setContextMenu(null);
             setBinnedDrawerOpen(false);
+            setMobileOverflowOpen(false);
           }}
         >
-          {/* Floating Sidebar Toggle (when collapsed on desktop, or always on mobile) */}
+          {/* Floating Sidebar Toggle */}
           <button
             type="button"
             aria-label="Show sidebar"
@@ -3098,13 +2217,13 @@ export function WorkGraphWorkspace({
             <PanelLeftOpen className="h-4 w-4" />
           </button>
 
-          {/* Top-Left Project Breadcrumb on Canvas */}
+          {/* Top-Left Project Breadcrumb */}
           {!inspectedNode && !inspectedShelvedItem && !showPicker && (showMap || showInboxSky) && (
             <nav
               aria-label="Project breadcrumb"
               data-testid="canvas-project-breadcrumb"
               onPointerDown={(e) => e.stopPropagation()}
-              className={`pointer-events-auto absolute top-3.5 z-30 flex h-8 max-w-[min(360px,calc(100vw-240px))] items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)] ${
+              className={`pointer-events-auto absolute top-3.5 ${UI_LAYER.chrome} flex h-8 max-w-[calc(100%-218px)] items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)] md:max-w-[min(360px,calc(100%-240px))] ${
                 sidebarCollapsed ? 'left-14' : 'left-14 md:left-4'
               }`}
             >
@@ -3113,20 +2232,18 @@ export function WorkGraphWorkspace({
                 data-testid="canvas-breadcrumb-projects"
                 title="All projects (Universe)"
                 onClick={() => handleSelectRepo('Github')}
-                className="shrink-0 text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
+                className="hidden shrink-0 text-[var(--muted)] hover:text-[var(--ink)] hover:underline sm:inline cursor-pointer"
               >
                 Projects
               </button>
-              <span aria-hidden="true" className="text-[var(--muted)]">
+              <span aria-hidden="true" className="hidden text-[var(--muted)] sm:inline">
                 ›
               </span>
-              <span className="min-w-0 truncate font-medium text-[var(--ink)]">
-                {activeRepoName}
-              </span>
+              <span className="min-w-0 truncate font-medium text-[var(--ink)]">{activeRepoName}</span>
               {repoRunningCount > 0 && (
                 <span
                   title={`${repoRunningCount} running`}
-                  className="ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/14 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--accent)] tabular-nums"
+                  className="ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--accent)] tabular-nums"
                 >
                   <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
                   {repoRunningCount}
@@ -3135,7 +2252,7 @@ export function WorkGraphWorkspace({
               {repoNeedsYouCount > 0 && (
                 <span
                   title={`${repoNeedsYouCount} need your answer`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--warning)]/16 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--warning)] tabular-nums"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--warning)]/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--warning)] tabular-nums"
                 >
                   ?{repoNeedsYouCount}
                 </span>
@@ -3143,7 +2260,7 @@ export function WorkGraphWorkspace({
             </nav>
           )}
 
-          {/* UNIVERSE VIEW (Projects Solar System — GithubMetaMap removed) */}
+          {/* UNIVERSE VIEW */}
           {showUniverse && (
             <ErrorBoundary compact scopeLabel="Universe">
               <Suspense fallback={null}>
@@ -3168,7 +2285,7 @@ export function WorkGraphWorkspace({
             </ErrorBoundary>
           )}
 
-          {/* PROJECT MAP (TRUE UNMOUNT when a chat is open!) */}
+          {/* PROJECT MAP (Lazy-loaded ChatOrbitView & HexMap) */}
           {showMap && (
             <div className="absolute inset-0 cursor-default">
               {graphView === 'files' ? (
@@ -3197,36 +2314,32 @@ export function WorkGraphWorkspace({
                 </ErrorBoundary>
               ) : (
                 <ErrorBoundary compact scopeLabel="Chats map">
-                  <ChatOrbitView
-                    project={activeRepo.repoId}
-                    version={activeVersionSig}
-                    chats={mapChats}
-                    pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
-                    liveAvailable={effectiveLive}
-                    room={mapRoom}
-                    onOpenChat={handleOpenChatFromMap}
-                    onMenu={handleOrbitMenu}
-                    menuOpen={contextMenu !== null}
-                    onOpenFiles={handleOpenFilesFromOrbit}
-                    onOpenTerritory={handleOpenTerritoryFromOrbit}
-                    onOpenFile={handleOpenFileFromOrbit}
-                    onPreviewFile={(fp, owner) =>
-                      setArtifactViewer({
-                        filePath: fp,
-                        project: activeRepo.repoId,
-                        diffText: owner.diff || loadedLogs[owner.id]?.latestDiff,
-                      })
-                    }
-                    onForkChat={handleOrbitFork}
-                    onStopChat={handleOrbitStop}
-                    onResolveConflict={(fp) => handleResolveSharedFile(fp)}
-                  />
+                  <Suspense fallback={null}>
+                    <ChatOrbitView
+                      project={activeRepo.repoId}
+                      version={activeVersionSig}
+                      chats={mapChats}
+                      pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                      liveAvailable={effectiveLive}
+                      room={mapRoom}
+                      onOpenChat={handleOpenChatFromMap}
+                      onMenu={handleOrbitMenu}
+                      menuOpen={contextMenu !== null}
+                      onOpenFiles={handleOpenFilesFromOrbit}
+                      onOpenTerritory={handleOpenTerritoryFromOrbit}
+                      onOpenFile={handleOpenFileFromOrbit}
+                      onPreviewFile={handleOrbitPreviewFile}
+                      onForkChat={handleOrbitFork}
+                      onStopChat={handleOrbitStop}
+                      onResolveConflict={handleOrbitResolveConflict}
+                    />
+                  </Suspense>
                 </ErrorBoundary>
               )}
             </div>
           )}
 
-          {/* INBOX CONSTELLATION SKY (TRUE UNMOUNT when a chat is open!) */}
+          {/* INBOX SKY */}
           {showInboxSky && (
             <div className="absolute inset-0 cursor-default">
               <ErrorBoundary compact scopeLabel="Inbox">
@@ -3245,7 +2358,7 @@ export function WorkGraphWorkspace({
             </div>
           )}
 
-          {/* Lightweight starfield backdrop when a chat is open */}
+          {/* Starfield backdrop when a chat is open */}
           {starsOnly && (
             <div
               className="cosmic-canvas pointer-events-none absolute inset-0 z-10"
@@ -3258,125 +2371,179 @@ export function WorkGraphWorkspace({
             </div>
           )}
 
-          {/* First Task Card (empty project) */}
+          {/* First Task Card */}
           {showFirstTask && (
-            <FirstTaskCard
-              project={activeRepo.repoId}
-              onPick={pickFirstTask}
-              earlierChats={repoAntiClutter.allShelvedItems.length}
-              onShowEarlier={() => setShowArchivedChats(true)}
-            />
+            <Suspense fallback={null}>
+              <FirstTaskCard
+                project={activeRepo.repoId}
+                onPick={pickFirstTask}
+                earlierChats={repoAntiClutter.allShelvedItems.length}
+                onShowEarlier={() => setShowArchivedChats(true)}
+              />
+            </Suspense>
           )}
 
-          {/* First-Run / Add Project Picker */}
+          {/* Project Picker */}
           {showPicker && (
-            <ProjectPicker
-              found={foundProjects}
-              onPicked={(project) => {
-                setJustPicked((prev) => [...prev, project]);
-                setPreviewSample(false);
-                toggleHideRepo(project, false);
-                setOpenWhenListed(project);
-                setPicking(false);
-                onRefresh();
-              }}
-              onCancel={hasRealLiveProjects || previewSample ? () => setPicking(false) : undefined}
-              onPreviewSample={() => {
-                setPreviewSample(true);
-                setPicking(false);
-                setActiveRepoId('rat');
-              }}
-            />
+            <Suspense fallback={null}>
+              <ProjectPicker
+                found={foundProjects}
+                onPicked={(project) => {
+                  setJustPicked((prev) => [...prev, project]);
+                  setPreviewSample(false);
+                  toggleHideRepo(project, false);
+                  setOpenWhenListed(project);
+                  setPicking(false);
+                  onRefresh();
+                }}
+                onCancel={hasRealLiveProjects || previewSample ? () => setPicking(false) : undefined}
+                onPreviewSample={() => {
+                  setPreviewSample(true);
+                  setPicking(false);
+                  setActiveRepoId('rat');
+                }}
+              />
+            </Suspense>
           )}
 
-          {/* Quiet Top-Right Canvas Bar (Chats | Files · Read · Controls · ?) */}
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className={`pointer-events-auto absolute top-3.5 right-4 z-30 items-center gap-2 ${
-              inspectedNode && chatIsNarrow ? 'hidden' : 'flex'
-            }`}
-          >
-            {showMap && (
-              <div
-                role="tablist"
-                aria-label="Map mode"
-                data-testid="map-mode-switcher"
-                className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)]"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={graphView === 'chats'}
-                  data-testid="mode-chats-orbit-btn"
-                  onClick={() => switchMapView('chats')}
-                  className={`rounded-[6px] px-2.5 py-1 transition-colors cursor-pointer ${
-                    graphView === 'chats'
-                      ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
-                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
+          {/* Top-Right Canvas Bar (hidden when a chat is open so controls never float orphaned over chat) */}
+          {!inspectedNode && !inspectedShelvedItem && !showPicker && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className={`pointer-events-auto absolute top-3.5 right-4 ${UI_LAYER.chrome} flex items-center gap-2`}
+            >
+              {showMap && (
+                <div
+                  role="tablist"
+                  aria-label="Map mode"
+                  data-testid="map-mode-switcher"
+                  className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)]"
                 >
-                  Chats
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={graphView === 'files'}
-                  data-testid="mode-files-hex-btn"
-                  disabled={!hexReady && graphView !== 'files'}
-                  onClick={() => switchMapView('files')}
-                  className={`rounded-[6px] px-2.5 py-1 transition-colors cursor-pointer disabled:opacity-45 ${
-                    graphView === 'files'
-                      ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
-                      : 'text-[var(--muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  Files
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={graphView === 'chats'}
+                    data-testid="mode-chats-orbit-btn"
+                    onClick={() => switchMapView('chats')}
+                    className={`rounded-[6px] px-2.5 py-1 whitespace-nowrap transition-colors cursor-pointer ${
+                      graphView === 'chats'
+                        ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    Chats
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={graphView === 'files'}
+                    data-testid="mode-files-hex-btn"
+                    disabled={!hexReady && graphView !== 'files'}
+                    onClick={() => switchMapView('files')}
+                    className={`rounded-[6px] px-2.5 py-1 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-45 ${
+                      graphView === 'files'
+                        ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    Files
+                  </button>
+                </div>
+              )}
 
-            {showMap && (
+              {showMap && (
+                <button
+                  type="button"
+                  data-testid="field-note-open-btn"
+                  title={`Read ${activeRepoName} docs & field notes`}
+                  onClick={() =>
+                    setReading((prev) => pushWikiTarget(prev, { kind: 'project', repoId: activeRepo.repoId }))
+                  }
+                  className="hidden h-8 items-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] whitespace-nowrap text-[var(--ink-secondary)] hover:text-[var(--ink)] md:inline-flex cursor-pointer"
+                >
+                  Docs
+                </button>
+              )}
+
               <button
                 type="button"
-                data-testid="field-note-open-btn"
-                title={`Read ${activeRepoName} Field Notes`}
-                onClick={() =>
-                  setReading((prev) => pushWikiTarget(prev, { kind: 'project', repoId: activeRepo.repoId }))
-                }
-                className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                aria-label="Keyboard shortcuts"
+                title="Keyboard shortcuts (?)"
+                onClick={() => setShortcutsOpen(true)}
+                className="hidden h-8 w-8 items-center justify-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] font-mono text-[12px] text-[var(--muted)] hover:text-[var(--ink)] md:flex cursor-pointer"
               >
-                Notes
+                ?
               </button>
-            )}
 
-            <button
-              type="button"
-              data-testid="top-controls-btn"
-              onClick={handleOpenControls}
-              className="rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12.5px] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
-            >
-              Controls
-            </button>
+              {/* Mobile overflow menu keeps top chrome to a single crisp row on narrow screens */}
+              <div className="relative md:hidden">
+                <button
+                  type="button"
+                  aria-label="More workspace actions"
+                  aria-expanded={mobileOverflowOpen}
+                  data-testid="mobile-canvas-more-btn"
+                  onClick={() => setMobileOverflowOpen((v) => !v)}
+                  className="flex h-8 w-8 items-center justify-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+                {mobileOverflowOpen && (
+                  <div
+                    role="menu"
+                    aria-label="More workspace actions"
+                    className={`absolute top-full right-0 mt-1.5 w-44 rounded-[9px] border border-[var(--border)] bg-[var(--bg)] p-1 text-[12.5px] shadow-[0_8px_24px_rgba(0,0,0,0.3)] ${UI_LAYER.popover}`}
+                  >
+                    {showMap && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMobileOverflowOpen(false);
+                          setReading((prev) =>
+                            pushWikiTarget(prev, { kind: 'project', repoId: activeRepo.repoId })
+                          );
+                        }}
+                        className="flex w-full items-center rounded-[6px] px-2.5 py-2 text-left text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                      >
+                        Docs &amp; field notes
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMobileOverflowOpen(false);
+                        handleOpenControls();
+                      }}
+                      className="flex w-full items-center rounded-[6px] px-2.5 py-2 text-left text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Controls &amp; stats
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMobileOverflowOpen(false);
+                        setShortcutsOpen(true);
+                      }}
+                      className="flex w-full items-center rounded-[6px] px-2.5 py-2 text-left text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
+                    >
+                      Keyboard shortcuts
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
-            <button
-              type="button"
-              aria-label="Keyboard shortcuts"
-              title="Keyboard shortcuts (?)"
-              onClick={() => setShortcutsOpen(true)}
-              className="flex h-7 w-7 items-center justify-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] font-mono text-[12px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-            >
-              ?
-            </button>
-          </div>
-
-          {/* Subtle Toast */}
+          {/* Toast */}
           {toast && (
             <div
               role="status"
               data-testid="workgraph-toast"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto absolute top-14 right-4 z-50 flex items-center gap-3 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12.5px] text-[var(--ink)] shadow-[0_4px_14px_rgba(20,20,19,0.08)]"
+              className={`pointer-events-auto absolute top-14 right-4 ${UI_LAYER.toast} flex items-center gap-3 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12.5px] text-[var(--ink)] shadow-[0_4px_14px_rgba(20,20,19,0.08)]`}
             >
               <span>{toast.text}</span>
               {toast.onUndo ? (
@@ -3410,14 +2577,14 @@ export function WorkGraphWorkspace({
             </div>
           )}
 
-          {/* Universal Floating Bottom Prompt Dock (isolated localDraft state) */}
+          {/* Universal Floating Bottom Prompt Dock */}
           {!resolvedCollisionPair && !resolvedPendingMerge && !showPicker && (
             <WorkspacePromptDock
               ref={dockHandleRef}
               draftKey={draftKey}
               externalDraft={externalDraft}
               undelivered={dockUndelivered}
-              onConsumeUndelivered={() => setDockUndelivered(null)}
+              onConsumeUndelivered={handleConsumeUndelivered}
               dockRef={dockRef}
               sidebarCollapsed={sidebarCollapsed}
               wideReading={chatExpanded}
@@ -3438,41 +2605,23 @@ export function WorkGraphWorkspace({
               showFirstTask={showFirstTask}
               hasNextAction={Boolean(nextAction)}
               confirmingPush={confirmingPush}
-              onCancelConfirmingPush={() => setConfirmingPush(null)}
+              onCancelConfirmingPush={handleCancelConfirmingPush}
               triagePosition={Math.max(0, triageQueue.currentIndex) + 1}
               triageTotal={triageQueue.items.length}
               triagePrev={triageQueue.prev}
               triageNext={triageQueue.next}
               onJumpToTriageItem={handleOpenTriageItem}
               onResolveNeedsYou={handleResolveNeedsYou}
-              onOpenAnsweredChat={(n) => {
-                setInspectedShelvedKey(null);
-                setInspectedNodeId(n.id);
-              }}
-              onReviewAnsweredDiff={(n) => {
-                setInspectedShelvedKey(null);
-                setInspectedNodeId(n.id);
-                setCheckpointFor(n.id);
-              }}
-              onCloseInspectedOrSelection={() => {
-                if (inspectedNode) {
-                  setInspectedNodeId(null);
-                  setSplitDrafts(null);
-                } else {
-                  setSelectedIds([]);
-                }
-              }}
-              onClearDomain={() => {}}
+              onOpenAnsweredChat={handleOpenAnsweredChat}
+              onReviewAnsweredDiff={handleReviewAnsweredDiff}
+              onCloseInspectedOrSelection={handleCloseInspectedOrSelection}
+              onClearDomain={handleNoopClearDomain}
               onOpenMerge={handleOpenBranchMerge}
-              onGroupSelected={() => handleGroupSelectedNodes()}
-              onClearSelection={() => setSelectedIds([])}
+              onClearSelection={handleClearSelection}
               onSplitNode={handleOpenSplitForNode}
-              onOpenNodeChat={(n) => setInspectedNodeId(n.id)}
-              onInspectNode={(n) => {
-                setInspectedNodeId(n.id);
-                setCheckpointFor(n.id);
-              }}
-              onToggleHomeOrNewChat={() => setNewChatIn(toHomeChat ? activeRepo.repoId : null)}
+              onOpenNodeChat={handleOpenNodeChat}
+              onInspectNode={handleInspectNode}
+              onToggleHomeOrNewChat={handleToggleHomeOrNewChat}
               attachments={dockImages}
               uploadingImage={uploadingImage}
               onAttachFiles={handleAttachDockImages}
@@ -3481,9 +2630,7 @@ export function WorkGraphWorkspace({
               mentionCandidatesPool={mentionCandidatesPool}
               reachable={reachable}
               stoppable={Boolean(stoppableNode && onStopTurn)}
-              onStopTurn={() => {
-                if (stoppableNode) onStopTurn?.(stoppableNode.id);
-              }}
+              onStopTurn={handleStopActiveTurn}
               onSubmitDraft={handleSubmitDraft}
               onRunSlashCommand={handleRunSlashCommand}
               onPinNote={handlePinNote}
@@ -3494,25 +2641,18 @@ export function WorkGraphWorkspace({
               selectedMode={selectedMode}
               selectedEffort={selectedEffort}
               onChangeMode={setSelectedMode}
-              onChangeSetup={(next: PickedSetup) => {
-                setSelectedAgent(next.agent);
-                setSelectedModel(next.model);
-                setSelectedEffort(next.effort);
-              }}
-              onOpenLoadout={() => {
-                setCliDrawerTab('routing');
-                setCliDrawerOpen(true);
-              }}
+              onChangeSetup={handleChangeSetup}
+              onOpenLoadout={handleOpenLoadout}
               modelPickerOpen={modelPickerOpen}
-              onToggleModelPicker={() => setModelPickerOpen((v) => !v)}
-              onCloseModelPicker={() => setModelPickerOpen(false)}
+              onToggleModelPicker={handleToggleModelPicker}
+              onCloseModelPicker={handleCloseModelPicker}
               onExtraKeyDown={handleDockExtraKeyDown}
             />
           )}
         </div>
       </div>
 
-      {/* Deep Chat Sheet (Unified CosmicChatInspectorRail on desktop >= 768px) */}
+      {/* Deep Chat Sheet */}
       {inspectedNode && (
         <Suspense fallback={null}>
           <DeepChatSheet
@@ -3524,6 +2664,7 @@ export function WorkGraphWorkspace({
             turnNote={turnNotes[inspectedNode.id]}
             sidebarCollapsed={sidebarCollapsed}
             chatIsNarrow={chatIsNarrow}
+            showPinnedRail={showPinnedRightRail}
             viewportWidth={fullViewportWidth}
             stage={deepChatStage}
             railWidthPx={DEEP_CHAT_CARD_W}
@@ -3535,46 +2676,42 @@ export function WorkGraphWorkspace({
             parents={adjacentNodes.parents}
             childrenNodes={adjacentNodes.children}
             siblings={inspectedSiblings}
-            checkpointSlot={renderCheckpoint(inspectedNode)}
+            checkpointSlot={
+              <CheckpointSplitSlot
+                node={inspectedNode}
+                latestDiff={loadedLogs[inspectedNode.id]?.latestDiff}
+                open={checkpointFor === inspectedNode.id}
+                assistBusy={assistBusy}
+                splitDrafts={splitDrafts}
+                onToggleOpen={handleToggleCheckpoint}
+                onRetry={handleRetryCheckpoint}
+                onHandoff={handleSmartHandoff}
+                onCopyMarkdown={copyNodeMarkdown}
+                onExportMarkdown={exportNodeMarkdown}
+                onOpenSplit={handleOpenSplitForNode}
+                onAiSplit={handleAiSplitNode}
+                onChangeSplitDrafts={setSplitDrafts}
+                onCloseSplit={handleCloseSplit}
+                onSpawnSplitTasks={handleSpawnSplitTasks}
+              />
+            }
             onOpenMoreMenu={openChatMoreMenu}
-            onToggleExpanded={() => setChatExpanded((v) => !v)}
-            onClose={() => {
-              setInspectedNodeId(null);
-              setSplitDrafts(null);
-            }}
-            onFreshChat={() => void handleSmartHandoff(inspectedNode)}
+            onToggleExpanded={handleToggleChatExpanded}
+            onClose={handleCloseDeepChat}
+            onFreshChat={handleFreshDeepChat}
             onForkFromTurn={handleForkFromTurn}
             onStopTurn={onStopTurn}
             onApplyGraphActions={applyGraphChatActions}
-            onOpenArtifact={(target) => setArtifactViewer(target)}
-            onJumpToNode={(target) => {
-              setSelectedIds([target.id]);
-              setInspectedNodeId(target.id);
-            }}
+            onOpenArtifact={handleOpenArtifactTarget}
+            onJumpToNode={handleJumpToNode}
             getHoverProps={readOnRest}
-            onOpenFileInMap={
-              activeRepo.repoId !== '_inbox'
-                ? (fp) => {
-                    setInspectedNodeId(null);
-                    setSplitDrafts(null);
-                    setPickedFilePath(fp);
-                    switchMapView('files');
-                  }
-                : undefined
-            }
+            onOpenFileInMap={activeRepo.repoId !== '_inbox' ? handleOpenFileInMap : undefined}
             onOpenFilesMap={
-              activeRepo.repoId !== '_inbox' && activeRepo.repoId !== 'Github'
-                ? () => {
-                    setInspectedNodeId(null);
-                    setSplitDrafts(null);
-                    setPickedFilePath(null);
-                    switchMapView('files');
-                  }
-                : undefined
+              activeRepo.repoId !== '_inbox' && activeRepo.repoId !== 'Github' ? handleOpenFilesMap : undefined
             }
             onAttachToReply={handleAttachPathToReply}
-            onRevealFile={(fp) => void revealFile(fp)}
-            onResolveConflict={(sf) => handleResolveSharedFile(sf)}
+            onRevealFile={handleRevealFileCb}
+            onResolveConflict={handleResolveConflictCb}
           />
         </Suspense>
       )}
@@ -3721,7 +2858,7 @@ export function WorkGraphWorkspace({
         </ErrorBoundary>
       )}
 
-      {/* Unified CLI Controls & Harness Loops Drawer (truly lazy-loaded on open) */}
+      {/* CLI Controls Drawer */}
       {cliDrawerOpen && (
         <Suspense fallback={null}>
           <CliControlDrawer
@@ -3761,6 +2898,6 @@ export function WorkGraphWorkspace({
       )}
     </div>
   );
-}
+});
 
 export default WorkGraphWorkspace;

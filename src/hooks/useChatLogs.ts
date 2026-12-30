@@ -27,6 +27,16 @@ export interface ChatLog {
 /** A chat may go on in a terminal: one that is opened again after this long is read again, behind what is shown. */
 const FRESH_MS = 5000;
 
+function chatLogSignature(log: ChatLog): string {
+  const last = log.messages[log.messages.length - 1];
+  const madeSig = log.made ? log.made.map((f) => `${f.path}:${f.bytes}`).join(',') : '';
+  const h = log.health;
+  const healthSig = h ? `${h.level}:${h.verdict}:${h.memoryPct ?? ''}:${h.onTrackPct}` : '';
+  const s = log.setup;
+  const setupSig = s ? `${s.agent}:${s.model ?? ''}:${s.mode}:${s.effort}` : '';
+  return `${log.messages.length}|${last?.id ?? ''}|${last?.content.length ?? 0}|${log.latestDiff?.length ?? 0}|${log.tokens ?? ''}|${madeSig}|${healthSig}|${setupSig}`;
+}
+
 /**
  * RAT's saved chats, read when they are needed (0 tokens). `nodes` are all steps: when the desk's own copy of a turn goes
  * away, the turn is saved, and its chat is read again; `kept` holds the copy until then.
@@ -36,23 +46,48 @@ export function useChatLogs(live: boolean, nodes: readonly WorkNode[]) {
   const [kept, setKept] = useState<Record<string, readonly RawLogEntry[]>>({});
   const readAt = useRef<Record<string, number>>({});
   const reading = useRef<Record<string, Promise<void>>>({});
+  const logSigRef = useRef<Record<string, string>>({});
 
   const read = useCallback((id: string, repoId: string): Promise<void> => {
     const go = async () => {
       setLogs((prev) => (prev[id] ? prev : { ...prev, [id]: { messages: [], loading: true } }));
       try {
-        const res = await apiFetch(`/api/rat/chat?project=${encodeURIComponent(repoId)}&chatId=${encodeURIComponent(id)}`);
+        const res = await apiFetch(
+          `/api/rat/chat?project=${encodeURIComponent(repoId)}&chatId=${encodeURIComponent(id)}`
+        );
         const data = res.ok ? ((await res.json()) as Partial<ChatLog> & { available?: boolean }) : {};
         const messages = data.available && Array.isArray(data.messages) ? data.messages : null;
-        setLogs((prev) => ({
-          ...prev,
-          // What is there stays when a later read finds nothing
-          [id]: messages
-            ? { messages, latestDiff: data.latestDiff || undefined, health: data.health ?? null, setup: data.setup ?? null, tokens: data.tokens ?? null, made: data.made ?? [] }
-            : { ...(prev[id] ?? { messages: [] }), loading: false },
-        }));
+        if (messages) {
+          const nextLog: ChatLog = {
+            messages,
+            latestDiff: data.latestDiff || undefined,
+            health: data.health ?? null,
+            setup: data.setup ?? null,
+            tokens: data.tokens ?? null,
+            made: data.made ?? [],
+          };
+          const sig = chatLogSignature(nextLog);
+          setLogs((prev) => {
+            const cur = prev[id];
+            if (cur && !cur.loading && logSigRef.current[id] === sig) {
+              return prev;
+            }
+            logSigRef.current[id] = sig;
+            return { ...prev, [id]: nextLog };
+          });
+        } else {
+          setLogs((prev) => {
+            const cur = prev[id];
+            if (cur && !cur.loading) return prev;
+            return { ...prev, [id]: { ...(cur ?? { messages: [] }), loading: false } };
+          });
+        }
       } catch {
-        setLogs((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { messages: [] }), loading: false } }));
+        setLogs((prev) => {
+          const cur = prev[id];
+          if (cur && !cur.loading) return prev;
+          return { ...prev, [id]: { ...(cur ?? { messages: [] }), loading: false } };
+        });
       } finally {
         readAt.current[id] = performance.now();
       }
@@ -76,14 +111,28 @@ export function useChatLogs(live: boolean, nodes: readonly WorkNode[]) {
 
   const copies = useRef<ReadonlyMap<string, readonly RawLogEntry[]>>(new Map());
   useLayoutEffect(() => {
-    const now = new Map(nodes.filter((n) => n.logIsCopy && n.rawLog?.length).map((n) => [n.id, n.rawLog!]));
-    const ended = endedCopies(copies.current, now);
-    copies.current = now;
+    let now: Map<string, readonly RawLogEntry[]> | null = null;
+    for (const n of nodes) {
+      if (n.logIsCopy && n.rawLog?.length) {
+        if (!now) now = new Map();
+        now.set(n.id, n.rawLog);
+      }
+    }
+    if (!now && copies.current.size === 0) return;
+    const activeNow = now ?? new Map<string, readonly RawLogEntry[]>();
+    const ended = endedCopies(copies.current, activeNow);
+    copies.current = activeNow;
     for (const [id, log] of ended) {
       const node = nodes.find((n) => n.id === id);
       if (!node || !live) continue;
       setKept((prev) => ({ ...prev, [id]: log }));
-      void read(id, node.repoId).then(() => setKept(({ [id]: _read, ...rest }) => rest));
+      void read(id, node.repoId).then(() =>
+        setKept((prev) => {
+          if (!(id in prev)) return prev;
+          const { [id]: _read, ...rest } = prev;
+          return rest;
+        })
+      );
     }
   }, [live, nodes, read]);
 

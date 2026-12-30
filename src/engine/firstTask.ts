@@ -1,26 +1,4 @@
-import type { CapabilityNode } from './capabilityGraph';
-import { WHOLE_PROJECT, assignWorkNodesToDomains } from './unifiedGraph';
-import type { WorkNode } from './workGraph';
 import type { CliMode } from './workGraphCli';
-
-/**
- * The areas somebody has worked in. The map used to draw every part of the code and what imports what, so a project
- * without a single task was already full of shapes and arrows that said nothing about the work.
- */
-export function areasWithWork(
-  areas: readonly CapabilityNode[],
-  steps: readonly WorkNode[],
-  pastChats: readonly WorkNode[]
-): CapabilityNode[] {
-  const used = new Set(Object.values(assignWorkNodesToDomains([...steps, ...pastChats], areas, false)));
-  const drawn = areas.filter((a) => used.has(a.id));
-  // Once areas are drawn, a step that is in none of them needs a place too, and a guessed area would be a false one
-  const homeless = Object.keys(assignWorkNodesToDomains(steps, drawn, false)).length < steps.length;
-  if (homeless && (drawn.length > 0 || pastChats.length > 0)) {
-    drawn.push({ id: WHOLE_PROJECT, label: 'Whole project', files: [], fileCount: 0, commits: [], chats: [] });
-  }
-  return drawn;
-}
 
 export interface FirstTask {
   id: string;
