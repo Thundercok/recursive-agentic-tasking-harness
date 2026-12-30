@@ -539,7 +539,7 @@ export function CliControlDrawer({
                     onChange={(e) => onChangeModel(e.target.value)}
                     className="flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[12px] text-[var(--ink)] outline-none"
                   >
-                    <option value="">auto (lane default)</option>
+                    <option value="">the agent’s default</option>
                     {models.filter((m) => m.slug !== 'default').map((m) => (
                       <option key={m.slug} value={m.slug}>
                         {m.slug}{m.lane ? ` (${m.lane})` : ''}
@@ -562,7 +562,7 @@ export function CliControlDrawer({
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <select
-                  aria-label="Race lane A"
+                  aria-label="First agent"
                   value={raceLaneA}
                   onChange={(e) => setRaceLaneA(e.target.value as CliLane)}
                   className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--ink)]"
@@ -574,7 +574,7 @@ export function CliControlDrawer({
                   ))}
                 </select>
                 <select
-                  aria-label="Race lane B"
+                  aria-label="Second agent"
                   value={raceLaneB}
                   onChange={(e) => setRaceLaneB(e.target.value as CliLane)}
                   className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--ink)]"
@@ -593,7 +593,7 @@ export function CliControlDrawer({
                   data-testid="cli-race-prompt-input"
                   value={racePrompt}
                   onChange={(e) => setRacePrompt(e.target.value)}
-                  placeholder="Describe the task to race across both lanes…"
+                  placeholder="Describe the task to give to both agents…"
                   className="flex-1 rounded-[7px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-2.5 py-1.5 text-[12.5px] text-[var(--ink)] outline-none focus:border-[var(--ink-secondary)]"
                 />
                 <button

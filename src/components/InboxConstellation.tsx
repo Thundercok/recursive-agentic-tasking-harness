@@ -194,7 +194,7 @@ export function InboxConstellation({
         viewBox={`0 0 ${sky.width} ${sky.height}`}
         className="orbit-enter absolute inset-0 h-full w-full"
         role="img"
-        aria-label="Inbox constellation sky"
+        aria-label="Chats in the Inbox"
       >
         <CosmicDefs />
         <CosmicStarfield width={sky.width} height={sky.height} count={180} seed={90210} />
@@ -367,8 +367,8 @@ export function InboxConstellation({
         <h1 className="sky-title">Inbox</h1>
         <p className="mt-0.5 text-[12px] text-[var(--muted)]">
           {filterCounts.total === 0
-            ? 'Clear sky — start a note or task below to light a star'
-            : `${filterCounts.total} chat${filterCounts.total === 1 ? '' : 's'} · ${filterCounts.constellations} constellation${filterCounts.constellations === 1 ? '' : 's'}${filterCounts.docx > 0 ? ` · ${filterCounts.docx} with .docx` : ''}${filterCounts.active > 0 ? ` · ${filterCounts.active} active` : ''}`}
+            ? 'No chats yet. Start a note or a task below.'
+            : `${filterCounts.total} chat${filterCounts.total === 1 ? '' : 's'}${filterCounts.docx > 0 ? ` · ${filterCounts.docx} with .docx` : ''}${filterCounts.active > 0 ? ` · ${filterCounts.active} active` : ''}`}
         </p>
       </header>
 
@@ -382,7 +382,7 @@ export function InboxConstellation({
           {(
             [
               ['all', `All ${filterCounts.total}`],
-              ['constellations', `Constellations ${filterCounts.constellations}`],
+              ...(filterCounts.constellations > 0 ? ([['constellations', `With files ${filterCounts.constellations}`]] as const) : []),
               ...(filterCounts.docx > 0 ? ([['docx', `Has .docx ${filterCounts.docx}`]] as const) : []),
               ...(filterCounts.diff > 0 ? ([['diff', `Has diff ${filterCounts.diff}`]] as const) : []),
               ...(filterCounts.active > 0 ? ([['active', `Active ${filterCounts.active}`]] as const) : []),
@@ -410,7 +410,7 @@ export function InboxConstellation({
           <div className="flex flex-col items-center gap-2 text-center opacity-75">
             <Sparkles className="h-5 w-5 text-[var(--accent)]" />
             <p className="font-editorial text-[19px] text-[var(--ink-secondary)]">
-              {filter === 'all' ? 'Every note starts as a single star.' : 'No stars match this filter.'}
+              {filter === 'all' ? 'Nothing here yet.' : 'No chats match this filter.'}
             </p>
           </div>
         </div>

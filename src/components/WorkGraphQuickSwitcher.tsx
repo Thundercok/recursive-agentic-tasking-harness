@@ -103,7 +103,7 @@ export function WorkGraphQuickSwitcher({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Quick jump across repos, nodes, and files"
+      aria-label="Jump to a project, chat or file"
       data-testid="workgraph-quick-switcher"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -122,7 +122,7 @@ export function WorkGraphQuickSwitcher({
             role="combobox"
             aria-expanded="true"
             aria-controls="wg-quick-switcher-list"
-            aria-label="Jump to repository, node, file, or subsystem"
+            aria-label="Jump to a project, chat, file or part"
             data-testid="quick-switcher-input"
             value={query}
             onChange={(e) => {

@@ -808,7 +808,7 @@ export function ChatOrbitView({
               {totalCounts.total === 0 ? `No chats in ${project} yet.` : 'No chats match this filter.'}
             </p>
             <p className="text-[12px] text-[var(--muted)]">
-              {totalCounts.total === 0 ? 'Describe a task below to launch the first planet.' : 'Switch back to All to view every chat.'}
+              {totalCounts.total === 0 ? 'Describe a task below to start one.' : 'Switch back to All to view every chat.'}
             </p>
           </div>
         </div>

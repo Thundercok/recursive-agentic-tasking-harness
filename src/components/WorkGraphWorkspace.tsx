@@ -580,14 +580,14 @@ export function WorkGraphWorkspace({
 
   const renamePlate = useCallback(
     (repoId: string, currentName: string) => {
-      const nextName = window.prompt('Rename plate:', currentName)?.trim();
+      const nextName = window.prompt('Rename project:', currentName)?.trim();
       if (!nextName) return;
       setPlateTitles((prev) => {
         const next = { ...prev, [repoId]: nextName };
         persistDeskMeta({ titles: next });
         return next;
       });
-      showToast(`Renamed plate to "${nextName}".`);
+      showToast(`Renamed to "${nextName}".`);
     },
     [persistDeskMeta]
   );
@@ -630,7 +630,7 @@ export function WorkGraphWorkspace({
         const fallback = workspace.repos.find((r) => r.repoId !== repoId && !hiddenRepos.includes(r.repoId));
         if (fallback) setActiveRepoId(fallback.repoId);
       }
-      showToast(`Deleted plate "${displayName}".`);
+      showToast(`Deleted "${displayName}".`);
     },
     [hiddenRepos, persistDeskMeta, workspace.repos]
   );
@@ -694,11 +694,11 @@ export function WorkGraphWorkspace({
         .filter((r) => r.repoId !== '_inbox' && r.repoId !== 'Github')
         .map((r) => r.repoId);
       const target = window
-        .prompt(`Move "${node.title}" to which plate?\n\nAvailable: ${candidates.slice(0, 12).join(', ')}`, candidates[0] || '')
+        .prompt(`Move "${node.title}" to which project?\n\nAvailable: ${candidates.slice(0, 12).join(', ')}`, candidates[0] || '')
         ?.trim();
       if (!target) return;
       if (!workspace.repos.some((r) => r.repoId === target)) {
-        showToast(`Plate "${target}" not found.`);
+        showToast(`No project called "${target}".`);
         return;
       }
       const movedNode: WorkNode = { ...node, repoId: target, parentIds: [] };
@@ -2474,9 +2474,9 @@ export function WorkGraphWorkspace({
             wireDrag.hoverTargetId
           );
           if (result.ok) {
-            commitOverlay(() => result.overlay, 'Connected nodes.', true);
+            commitOverlay(() => result.overlay, 'Connected.', true);
           } else {
-            showToast(result.reason ?? 'Cannot connect those nodes.');
+            showToast(result.reason ?? 'These two cannot be connected.');
           }
         } else {
           // Dropped on empty canvas -> select source as parent, mark spawn point, focus dock
@@ -2708,7 +2708,7 @@ export function WorkGraphWorkspace({
     }
     commitOverlay(
       (prev) => collapseGroupsInOverlay(prev, collapsibleGroups),
-      `Collapsed ${collapsibleGroups.reduce((s, g) => s + g.length, 0)} settled steps.`,
+      `Collapsed ${collapsibleGroups.reduce((s, g) => s + g.length, 0)} finished chats.`,
       true
     );
   }, [activeRepoHasCollapsed, collapsedView.stackToMembers, collapsibleGroups, commitOverlay, showToast]);
@@ -3034,7 +3034,7 @@ export function WorkGraphWorkspace({
     (proposed: readonly GraphChatAction[]) => {
       const actions = openGraphActions(proposed, visibleNodes, shelvedIds);
       if (actions.length === 0) {
-        showToast('Nothing left to change: these steps are done or gone.');
+        showToast('Nothing left to change: these chats are done or gone.');
         return;
       }
       const before = overlayRef.current;
@@ -3877,11 +3877,11 @@ export function WorkGraphWorkspace({
           : [
               open,
               ...newChat,
-              { id: 'pin', label: pinnedPlates.includes(repoId) ? 'Unpin plate' : 'Pin plate', onSelect: () => togglePinPlate(repoId) },
-              { id: 'rename', label: 'Rename plate', onSelect: () => renamePlate(repoId, label) },
+              { id: 'pin', label: pinnedPlates.includes(repoId) ? 'Unpin' : 'Pin', onSelect: () => togglePinPlate(repoId) },
+              { id: 'rename', label: 'Rename', onSelect: () => renamePlate(repoId, label) },
               {
                 id: 'untangle',
-                label: 'Untangle graph',
+                label: 'Untangle',
                 shortcut: '⌥N',
                 dividerBefore: true,
                 onSelect: () => {
@@ -3900,7 +3900,7 @@ export function WorkGraphWorkspace({
               },
               {
                 id: 'delete-plate',
-                label: 'Delete plate…',
+                label: 'Delete project…',
                 danger: true,
                 onSelect: () => deletePlate(repoId, label, workspace.repos.find((r) => r.repoId === repoId)?.nodes ?? []),
               },
@@ -3949,7 +3949,7 @@ export function WorkGraphWorkspace({
             }
             return next;
           },
-          `Simplified ${data.updates.length} nodes (${data.engine || 'local'}).`,
+          `Simplified ${data.updates.length} titles.`,
           true
         );
       }
@@ -4121,7 +4121,7 @@ export function WorkGraphWorkspace({
     (customTitle?: string) => {
       const eligibleIds = validSelectedIds.filter((id) => !groupIdFromProxyNodeId(id));
       if (eligibleIds.length < 2) {
-        showToast('Shift+Click 2 or more nodes to group them.');
+        showToast('Shift+Click two or more chats to group them.');
         return;
       }
       const res = createGroupInOverlay(overlay, activeRepo.repoId, eligibleIds, {
@@ -4137,7 +4137,7 @@ export function WorkGraphWorkspace({
   const handleAutoGroupRepo = useCallback(() => {
     const res = autoGroupRepoNodesInOverlay(overlay, activeRepo.repoId, visibleRepoNodes);
     if (res.createdGroups.length === 0) {
-      showToast('No ungrouped node clusters found to auto-group.');
+      showToast('Nothing here to group.');
       return;
     }
     commitOverlay(
@@ -4324,7 +4324,7 @@ export function WorkGraphWorkspace({
           setSelectedAgent(target as CliLane);
           setSelectedModel('');
           appendCliLog(rawInput, `Active lane set to ${target}`, `lane = ${target}`);
-          showToast(`Execution lane: ${target}.`);
+          showToast(`Agent: ${target}.`);
         } else {
           setCliDrawerTab('routing');
           setCliDrawerOpen(true);
@@ -4360,7 +4360,7 @@ export function WorkGraphWorkspace({
         } else {
           setCliDrawerTab('routing');
           setCliDrawerOpen(true);
-          showToast('Pick 2 lanes & prompt in Routing & Race.');
+          showToast('Pick two agents and a task under Routing & Race.');
         }
         return;
       }
@@ -4423,7 +4423,7 @@ export function WorkGraphWorkspace({
       // 7. Node-scoped actions: /retry, /steer, /queue, /diff, /rename, /shelve, /unarchive, /pin
       if (command === 'retry') {
         if (!focusedNode) {
-          showToast('Select a node to retry.');
+          showToast('Pick a chat to retry.');
           return;
         }
         const retryMsg = rawArg || 'Retry this step cleanly and run verification checks.';
@@ -4446,7 +4446,7 @@ export function WorkGraphWorkspace({
       }
       if (command === 'steer') {
         if (!focusedNode || !rawArg) {
-          showToast('Select a node and provide steering text: /steer <instruction>');
+          showToast('Pick a chat, then: /steer <instruction>');
           return;
         }
         const sender = onSendNodeChat;
@@ -4457,7 +4457,7 @@ export function WorkGraphWorkspace({
       }
       if (command === 'queue') {
         if (!focusedNode || !rawArg) {
-          showToast('Select a node and provide follow-up text: /queue <prompt>');
+          showToast('Pick a chat, then: /queue <prompt>');
           return;
         }
         const newId = `queued-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
@@ -4486,7 +4486,7 @@ export function WorkGraphWorkspace({
           setCheckpointFor(focusedNode.id);
           showToast(`Opened diffs for "${focusedNode.title}".`);
         } else {
-          showToast('Select a node to inspect its diff.');
+          showToast('Pick a chat to see its changes.');
         }
         return;
       }
@@ -4519,7 +4519,7 @@ export function WorkGraphWorkspace({
           handleShelveNode(focusedNode);
           appendCliLog('/shelve', `Shelved "${focusedNode.title}"`, '');
         } else {
-          showToast('Select a node to shelve.');
+          showToast('Pick a chat to shelve.');
         }
         return;
       }
@@ -4537,7 +4537,7 @@ export function WorkGraphWorkspace({
           );
           appendCliLog('/pin', `Pinned "${focusedNode.title}"`, '');
         } else {
-          showToast('Select a node to pin.');
+          showToast('Pick a chat to pin.');
         }
         return;
       }
@@ -5339,7 +5339,7 @@ export function WorkGraphWorkspace({
         <div className="relative flex items-center">
           <input
             type="search"
-            aria-label="Search nodes across repositories"
+            aria-label="Search chats in every project"
             data-testid="rail-search-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -5698,7 +5698,7 @@ export function WorkGraphWorkspace({
         >
           <span>Harness stats</span>
           <span className="font-mono text-[11px] tabular-nums">
-            {workspace.totalCounts.turns}t
+            {workspace.totalCounts.turns} turns
           </span>
         </button>
         )}
@@ -5851,11 +5851,11 @@ export function WorkGraphWorkspace({
                 y: e.clientY,
                 header: repo.displayName,
                 items: [
-                  { id: 'open', label: 'Open plate', onSelect: () => handleSelectRepo(repo.repoId) },
+                  { id: 'open', label: 'Open', onSelect: () => handleSelectRepo(repo.repoId) },
                   { id: 'pin', label: pinnedPlates.includes(repo.repoId) ? 'Unpin' : 'Pin', onSelect: () => togglePinPlate(repo.repoId) },
-                  { id: 'rename', label: 'Rename plate', onSelect: () => renamePlate(repo.repoId, repo.displayName) },
+                  { id: 'rename', label: 'Rename', onSelect: () => renamePlate(repo.repoId, repo.displayName) },
                   { id: 'hide', label: 'Hide from list', dividerBefore: true, onSelect: () => toggleHideRepo(repo.repoId, true) },
-                  { id: 'delete', label: 'Delete plate…', danger: true, onSelect: () => deletePlate(repo.repoId, repo.displayName, repo.nodes) },
+                  { id: 'delete', label: 'Delete project…', danger: true, onSelect: () => deletePlate(repo.repoId, repo.displayName, repo.nodes) },
                 ],
               });
             }}
@@ -5876,7 +5876,7 @@ export function WorkGraphWorkspace({
               items: [
                 {
                   id: 'wheel',
-                  label: 'Radial menu',
+                  label: 'Quick menu',
                   shortcut: 'Q',
                   onSelect: () => {
                     setWheelAnchor({ x: cx, y: cy });
@@ -5885,7 +5885,7 @@ export function WorkGraphWorkspace({
                 },
                 {
                   id: 'untangle',
-                  label: 'Untangle graph',
+                  label: 'Untangle',
                   shortcut: '⌥N',
                   onSelect: () => handleUntangleGraph(),
                 },
@@ -5964,11 +5964,11 @@ export function WorkGraphWorkspace({
               </span>
             ))}
             <span className={`ml-1 hidden rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-mono text-[11.5px] tabular-nums text-[var(--muted)] sm:inline`}>
-              {!sunNamesIt && visibleRepoNodes.length > 0 && `${visibleRepoNodes.length} step${visibleRepoNodes.length === 1 ? '' : 's'}`}
+              {!sunNamesIt && visibleRepoNodes.length > 0 && `${visibleRepoNodes.length} chat${visibleRepoNodes.length === 1 ? '' : 's'}`}
               {frontierHiddenCount > 0 && (
                 <>
                   {' '}
-                  · {frontierHiddenCount} settled hidden{' '}
+                  · {frontierHiddenCount} finished hidden{' '}
                   <button
                     type="button"
                     data-testid="breadcrumb-show-all-btn"
@@ -6019,7 +6019,7 @@ export function WorkGraphWorkspace({
                   />
                 </ErrorBoundary>
               ) : graphView === 'files' ? (
-                <ErrorBoundary compact scopeLabel="Files HexMap">
+                <ErrorBoundary compact scopeLabel="Files">
                   <HexMap
                     key={`hex-${activeRepo.repoId}`}
                     project={activeRepo.repoId}
@@ -6051,7 +6051,7 @@ export function WorkGraphWorkspace({
                   />
                 </ErrorBoundary>
               ) : (
-                <ErrorBoundary compact scopeLabel="Chats Orbit">
+                <ErrorBoundary compact scopeLabel="Chats">
                   <ChatOrbitView
                     key={`chatorbit-${activeRepo.repoId}`}
                     project={activeRepo.repoId}
@@ -6120,7 +6120,7 @@ export function WorkGraphWorkspace({
               onPointerDown={showInboxSky ? (e) => e.stopPropagation() : undefined}
               className={showInboxSky ? 'cursor-default' : 'invisible'}
             >
-              <ErrorBoundary compact scopeLabel="Inbox Constellation">
+              <ErrorBoundary compact scopeLabel="Inbox">
                 <InboxConstellation
                   chats={mapChats}
                   pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
@@ -6311,7 +6311,7 @@ export function WorkGraphWorkspace({
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
-                  {graphView === 'cards' ? 'Show the cosmic map' : 'Show steps as cards'}
+                  {graphView === 'cards' ? 'Show the map' : 'Show steps as cards'}
                 </button>
                 <button
                   type="button"
@@ -6376,7 +6376,7 @@ export function WorkGraphWorkspace({
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
-                  <span>Frontier only</span>
+                  <span>Hide finished chats</span>
                   <span
                     className={`font-mono text-[11px] ${
                       canvasViewMode === 'frontier' ? 'text-[var(--accent)] font-medium' : 'text-[var(--muted)]'
@@ -6407,9 +6407,9 @@ export function WorkGraphWorkspace({
                   }}
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
-                  <span>Auto-group nodes</span>
+                  <span>Group by folder</span>
                   <span className="font-mono text-[10.5px] text-[var(--muted)]">
-                    {activeRepoGroups.length > 0 ? `${activeRepoGroups.length}` : '0t'}
+                    {activeRepoGroups.length > 0 ? activeRepoGroups.length : ''}
                   </span>
                 </button>
                 <button
@@ -6575,11 +6575,11 @@ export function WorkGraphWorkspace({
                       )}
                       <span
                         className="shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--muted)]"
-                        title={`${frame.memberCount} nodes${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
+                        title={`${frame.memberCount} chats${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
                       >
                         {isNarrowFrame
                           ? `${frame.memberCount}${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount}!` : ''}`
-                          : `${frame.memberCount} nodes${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
+                          : `${frame.memberCount} chats${frame.needsYouCount > 0 ? ` · ${frame.needsYouCount} waiting` : ''}`}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] text-[var(--muted)]">
@@ -6996,7 +6996,7 @@ export function WorkGraphWorkspace({
                           ? [
                               {
                                 id: 'move-plate',
-                                label: 'Move to plate…',
+                                label: 'Move to project…',
                                 onSelect: () => moveNodeToPlate(node),
                               },
                             ]
@@ -7399,7 +7399,7 @@ export function WorkGraphWorkspace({
                         {hereName}
                       </span>
                       {visibleRepoNodes.length > 0 && activeRepo.repoId !== 'Github' && (
-                        <span className="ml-2 hidden sm:inline text-[11px]">· Click a step to go on from it</span>
+                        <span className="ml-2 hidden sm:inline text-[11px]">· Click a chat to go on from it</span>
                       )}
                     </span>
                     {homeChat && (
@@ -7736,7 +7736,7 @@ export function WorkGraphWorkspace({
         <aside
           key={inspectedNode.id}
           ref={inspectorAsideRef}
-          aria-label="Node deep chat"
+          aria-label="Chat"
           data-testid="node-inspector-sheet"
           className="rat-zoom-in pointer-events-none fixed inset-0 z-30 flex items-stretch justify-center text-[var(--ink)] md:justify-start"
         >
@@ -7779,7 +7779,7 @@ export function WorkGraphWorkspace({
                         y: r.bottom + 4,
                         header: inspectedNode.title,
                         items: [
-                          { id: 'retry', label: 'Retry step', onSelect: () => void handleRunSlashCommand('/retry') },
+                          { id: 'retry', label: 'Retry', onSelect: () => void handleRunSlashCommand('/retry') },
                           { id: 'handoff', label: 'Handoff context', onSelect: () => void handleSmartHandoff(inspectedNode) },
                           // A project's own chat is as lasting as the project: it cannot be put away
                           ...(isHomeOpen
@@ -8093,7 +8093,7 @@ export function WorkGraphWorkspace({
                                       {open.map((act, i) => (
                                         <li key={i}>· {summarizeGraphAction(act, visibleNodes)}</li>
                                       ))}
-                                      {open.length === 0 && <li>Nothing left to change: these steps are done or gone.</li>}
+                                      {open.length === 0 && <li>Nothing left to change: these chats are done or gone.</li>}
                                     </ul>
                                   </div>
                                 );
@@ -8113,7 +8113,7 @@ export function WorkGraphWorkspace({
                         </div>
                       ) : (
                         <p className="text-[12.5px] text-[var(--muted)]">
-                          No messages recorded yet. Type below to start chatting on this node.
+                          No messages yet.
                         </p>
                       )}
 
@@ -8558,7 +8558,7 @@ export function WorkGraphWorkspace({
         onChangeLane={(lane) => {
           setSelectedAgent(lane);
           setSelectedModel(''); // the old agent's model means nothing to the new one
-          showToast(`Execution lane set to ${lane}.`);
+          showToast(`Agent set to ${lane}.`);
         }}
         onChangeModel={(model) => {
           setSelectedModel(model);

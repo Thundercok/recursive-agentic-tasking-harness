@@ -400,7 +400,7 @@ export function CosmicChatInspectorRail({
           {(
             [
               { id: 'files', label: `Files${totalArtifacts > 0 ? ` (${totalArtifacts})` : ''}` },
-              { id: 'vitals', label: 'Vitals' },
+              { id: 'vitals', label: 'Health' },
               {
                 id: 'related',
                 label: `Related${parents.length + childrenNodes.length > 0 ? ` (${parents.length + childrenNodes.length})` : ''}`,
@@ -507,7 +507,7 @@ export function CosmicChatInspectorRail({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[10px] uppercase tracking-[0.11em] text-[var(--muted)]">
-                      Uploaded Inputs
+                      Your files
                     </span>
                     <span className="font-mono text-[10px] tabular-nums text-[var(--muted)]">
                       {attachedDocs.length}
@@ -653,7 +653,7 @@ export function CosmicChatInspectorRail({
                 </div>
               ) : attachedDocs.length + made.length === 0 ? (
                 <p className="text-[11.5px] text-[var(--muted)]">
-                  No files or attachments recorded yet.
+                  No files yet.
                 </p>
               ) : null}
 
