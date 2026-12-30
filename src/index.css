@@ -312,7 +312,6 @@ button:active:not(:disabled) {
 .cosmic-canvas text { font-family: inherit; paint-order: stroke; stroke: #141413; stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
 :root[data-theme="light"] .cosmic-canvas text { stroke: #ECEBE6; }
 .orbit-arc { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-width: 1; transition: stroke-opacity .18s ease, stroke .18s ease; }
-.orbit-arc.is-guide { stroke-opacity: .075; stroke-dasharray: 2 6; }
 .orbit-arc-label { text-anchor: middle; font-size: 9.5px; font-weight: 600; letter-spacing: .16em; fill: var(--muted); fill-opacity: .55; stroke: none !important; }
 .orbit-file-hex-badge { fill: var(--bg-subtle); stroke: var(--ink-secondary); stroke-width: 1; stroke-opacity: .6; }
 .orbit-arc.is-core { stroke: var(--ink); stroke-opacity: .16; }

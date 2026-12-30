@@ -202,15 +202,6 @@ export function ChatOrbitView({
   const titleLineH = 29;
   const titleY = core.cy - (core.titleLines.length * titleLineH) / 2 - 14;
 
-  const guideRadii = useMemo(() => {
-    if (layout.arcs.length >= 2) return [];
-    const span = Math.max(220, core.edgeX - (room.left + 120));
-    return [
-      { id: 'guide-1', radius: core.r + span * 0.22, label: 'ACTIVE' },
-      { id: 'guide-2', radius: core.r + span * 0.56, label: 'RECENT' },
-    ];
-  }, [core.edgeX, core.r, layout.arcs.length, room.left]);
-
   const hovered = hoveredId ? layout.planets.find((p) => p.node.id === hoveredId) ?? null : null;
   const pickedPlanet = pickedChatId ? layout.planets.find((p) => p.node.id === pickedChatId) ?? null : null;
   const activePlanet = hovered ?? pickedPlanet;
@@ -260,25 +251,13 @@ export function ChatOrbitView({
 
         {/* Orbital arcs with quiet astronomical labels */}
         <g aria-hidden="true">
-          {guideRadii.map((g) => (
-            <g key={g.id}>
-              <circle cx={core.cx} cy={core.cy} r={g.radius} className="orbit-arc is-guide" />
-              <text
-                x={core.cx - Math.sqrt(Math.max(0, g.radius * g.radius - (core.cy - (room.top + 68)) ** 2))}
-                y={room.top + 60}
-                className="orbit-arc-label"
-              >
-                {g.label}
-              </text>
-            </g>
-          ))}
           {layout.arcs.map((arc) => {
             const labelY = Math.max(room.top + 58, 72);
             const lx = core.cx - Math.sqrt(Math.max(0, arc.radius * arc.radius - (core.cy - labelY) ** 2));
             return (
               <g key={arc.id}>
                 <circle cx={core.cx} cy={core.cy} r={arc.radius} className={`orbit-arc${arc.kind === 'active' ? ' is-core' : ''}`} />
-                {lx > room.left + 32 && lx < core.edgeX - 32 && (
+                {arc.named && lx > room.left + 32 && lx < core.edgeX - 32 && (
                   <text x={lx} y={labelY - 8} className="orbit-arc-label">
                     {RING_LABEL[arc.kind]}
                   </text>

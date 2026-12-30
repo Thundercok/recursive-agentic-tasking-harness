@@ -70,7 +70,8 @@ export interface ChatOrbitLayout {
   width: number;
   height: number;
   core: { cx: number; cy: number; r: number; edgeX: number; titleLines: string[]; statsLine: string };
-  arcs: Array<{ id: string; radius: number; kind: 'active' | 'recent' | 'earlier' }>;
+  /** `named` on the first ring of each kind only: a kind with many chats has several rings. */
+  arcs: Array<{ id: string; radius: number; kind: 'active' | 'recent' | 'earlier'; named: boolean }>;
   planets: ChatPlanet[];
   links: ChatOrbitLink[];
   conflicts: SharedFileConflict[];
@@ -155,6 +156,17 @@ function spreadY(count: number, minY: number, maxY: number): number[] {
   const start = center - total / 2;
   const step = total / (count - 1);
   return Array.from({ length: count }, (_, i) => start + i * step);
+}
+
+/** How many rings each kind of chat gets: three chats to a ring as long as there is width for one more, at least one ring each. */
+export function ringsPerKind(counts: readonly number[], width: number): number[] {
+  const rings = counts.map((n) => Math.max(1, Math.ceil(n / 3)));
+  const fit = Math.max(counts.length, Math.floor(width / 185) + 1);
+  for (let total = rings.reduce((a, b) => a + b, 0); total > fit; total--) {
+    const thinnest = rings.reduce((best, n, i) => (n > 1 && counts[i] / n < counts[best] / rings[best] ? i : best), rings.indexOf(Math.max(...rings)));
+    rings[thinnest]--;
+  }
+  return rings;
 }
 
 /** Approximates the planet's text label bounding box in canvas space for collision-avoidance checks. */
@@ -486,12 +498,16 @@ export function computeChatOrbitLayout(
     });
   };
 
-  const nArcs = buckets.length;
-  buckets.forEach((b, bi) => {
-    const frac = nArcs === 1 ? 0.34 : bi / Math.max(1, nArcs - 1);
+  const perKind = ringsPerKind(buckets.map((b) => b.items.length), spanX);
+  const lanes = buckets.flatMap((b, bi) => {
+    const size = Math.ceil(b.items.length / perKind[bi]);
+    return Array.from({ length: perKind[bi] }, (_, i) => ({ kind: b.kind, named: i === 0, items: b.items.slice(i * size, (i + 1) * size) }));
+  });
+  lanes.forEach((b, bi) => {
+    const frac = lanes.length === 1 ? 0.34 : bi / (lanes.length - 1);
     const targetX = rightStart - spanX * (0.04 + frac * 0.78);
     const radius = Math.max(coreR + 112 + bi * 40, coreCx - targetX);
-    arcs.push({ id: `chat-arc-${b.kind}`, radius, kind: b.kind });
+    arcs.push({ id: `chat-arc-${b.kind}-${bi}`, radius, kind: b.kind, named: b.named });
 
     const ys = spreadY(b.items.length, safeTop + 26, safeBottom - 46);
     b.items.forEach((c, i) => {

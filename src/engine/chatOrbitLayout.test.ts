@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeChatOrbitLayout, planetLabelRect } from './chatOrbitLayout';
+import { computeChatOrbitLayout, planetLabelRect, ringsPerKind } from './chatOrbitLayout';
 import { SAMPLE_WORK_GRAPH_REPOS } from './workGraphSample';
 import type { WorkNode } from './workGraph';
 
@@ -159,4 +159,20 @@ test('computeChatOrbitLayout enforces zero planet or label collisions on real ra
     );
     assert.equal(labelsOverlap, false, 'Split exit-124 and Token diet labels must never overlap');
   }
+});
+
+test('chats of one kind spread over several rings where there is width, and the kind is named once', () => {
+  assert.deepEqual(ringsPerKind([4], 900), [2]);
+  assert.deepEqual(ringsPerKind([4], 150), [1]);
+  assert.deepEqual(ringsPerKind([2, 6, 8], 300), [1, 1, 1]);
+  assert.deepEqual(ringsPerKind([2, 6, 8], 560), [1, 1, 2]);
+
+  const chats = Array.from({ length: 7 }, (_, i) => ({ node: makeChat(`p${i}`, `Chat ${i}`, 'done', 60 * i), pastKey: `k${i}` }));
+  const layout = computeChatOrbitLayout('rat', chats, 1220, 900, { left: 16, top: 52, right: 16, bottom: 140 });
+  assert.equal(layout.arcs.length, 3);
+  assert.deepEqual(layout.arcs.map((a) => a.named), [true, false, false]);
+  assert.equal(layout.planets.length, 7);
+  const newest = layout.planets.find((p) => p.node.id === 'p0')!;
+  const oldest = layout.planets.find((p) => p.node.id === 'p6')!;
+  assert.ok(newest.x > oldest.x, 'the newest is on the ring nearest to the project');
 });
