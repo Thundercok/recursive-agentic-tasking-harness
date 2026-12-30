@@ -14,6 +14,17 @@ export interface WorkspaceDiskPayload {
   enabledToolIds: string[];
   /** The Web Desk's work graph edits (src/engine/workGraph.ts WorkGraphOverlay); the browser validates the shape. */
   workGraphOverlay?: Record<string, unknown>;
+  /**
+   * Counts saves; only the server sets it. A PUT that names the revision it was based on (`baseRevision`) is
+   * refused with 409 when another tab or device saved since, so one browser no longer overwrites another's
+   * threads and notes. A file written before revisions existed reads as 0.
+   */
+  revision?: number;
+}
+
+export function workspaceRevision(workspace: WorkspaceDiskPayload | null): number {
+  const r = workspace?.revision;
+  return typeof r === 'number' && Number.isSafeInteger(r) && r >= 0 ? r : 0;
 }
 
 const WORKSPACE_STORE_FILE = webStateFile('.rat_workspace.json');
@@ -68,6 +79,9 @@ function normalizeWorkspacePayload(raw: unknown): WorkspaceDiskPayload | null {
     notes,
     enabledToolIds,
     ...(workGraphOverlay ? { workGraphOverlay } : {}),
+    ...(typeof obj.revision === 'number' && Number.isSafeInteger(obj.revision) && obj.revision >= 0
+      ? { revision: obj.revision }
+      : {}),
   };
 }
 
@@ -153,6 +167,7 @@ export function registerLocalStoreRoutes(app: Express): void {
         ok: true,
         exists: workspace !== null,
         workspace,
+        revision: workspaceRevision(workspace),
         freshSince: readFreshSince(),
         storage: 'local-file',
       });
@@ -176,7 +191,28 @@ export function registerLocalStoreRoutes(app: Express): void {
         return;
       }
 
+      // Read, compare and write run without an await, so two requests to this server cannot interleave here
+      const current = readWorkspaceDisk();
+      const currentRevision = workspaceRevision(current);
+      const baseRevision = (req.body as { baseRevision?: unknown }).baseRevision;
+      const hasBase = baseRevision !== undefined && baseRevision !== null; // an older Desk sends none and saves as before
+      if (hasBase && !(typeof baseRevision === 'number' && Number.isSafeInteger(baseRevision) && baseRevision >= 0)) {
+        res.status(400).json({ ok: false, error: 'baseRevision must be a whole number.' });
+        return;
+      }
+      if (hasBase && baseRevision !== currentRevision) {
+        res.status(409).json({
+          ok: false,
+          conflict: true,
+          error: 'The workspace was saved from another tab or device. Merge with this copy and save again.',
+          workspace: current,
+          revision: currentRevision,
+        });
+        return;
+      }
+
       normalized.updatedAt = new Date().toISOString();
+      normalized.revision = currentRevision + 1; // never the client's own number
       const byteLength = Buffer.byteLength(JSON.stringify(normalized), 'utf8');
       if (byteLength > MAX_WORKSPACE_BYTES) {
         res.status(413).json({
@@ -190,6 +226,7 @@ export function registerLocalStoreRoutes(app: Express): void {
       res.json({
         ok: true,
         updatedAt: normalized.updatedAt,
+        revision: normalized.revision,
         bytes: byteLength,
         storage: 'local-file',
       });

@@ -16,11 +16,14 @@ import {
 import {
   buildWorkspaceBundle,
   extractSnapshotFromBundle,
+  normalizeWorkspaceBundle,
   parseImportedWorkspace,
   reconcileWorkspaceBundles,
   serializeWorkspaceForExport,
+  type PersistedWorkspaceBundle,
   type WorkspaceSyncState,
 } from '../engine/workspaceSync';
+import { adoptMergedWorkspace, saveWorkspaceMerging } from '../engine/workspaceMerge';
 import { createDebouncedTask } from '../engine/debouncedTask';
 import { localDateStamp } from '../engine/noteSorting';
 
@@ -54,32 +57,68 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
   const saveTimerRef = useRef<number | null>(null);
   const skipNextRemoteSaveRef = useRef(false);
 
+  // The server copy this tab last read or wrote, and its revision. A save names that revision; when another tab or
+  // device saved since, the server answers 409 with its copy, and this tab merges (three-way against the copy it
+  // last synced) and saves again, instead of writing over the other tab's threads and notes.
+  const syncedRef = useRef<PersistedWorkspaceBundle | null>(null);
+  const revisionRef = useRef<number | null>(null);
+  const latestRef = useRef({ workspace, notes, enabledToolIds });
+  latestRef.current = { workspace, notes, enabledToolIds };
+  // One save at a time: two in flight named the same revision and the second always met a 409
+  const pushChainRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const adoptMerged = useCallback((sent: PersistedWorkspaceBundle, merged: PersistedWorkspaceBundle) => {
+    const cur = latestRef.current;
+    const adopted = adoptMergedWorkspace(
+      sent,
+      { snapshot: cur.workspace, notes: cur.notes, enabledToolIds: cur.enabledToolIds },
+      merged
+    );
+    if (!adopted) return;
+    // What the tab now shows is what the server holds: no need to save it again (an edit made meanwhile still is)
+    if (adopted.matchesSaved) skipNextRemoteSaveRef.current = true;
+    setWorkspace(adopted.state.snapshot);
+    setNotes(adopted.state.notes);
+    setEnabledToolIds(adopted.state.enabledToolIds);
+  }, []);
+
   const pushToServer = useCallback(
-    async (
-      nextWorkspace: WorkspaceSnapshot,
-      nextNotes: SmartNote[],
-      nextTools: ExternalToolId[]
-    ): Promise<boolean> => {
-      setSyncState('saving');
-      try {
-        const bundle = buildWorkspaceBundle(nextWorkspace, nextNotes, nextTools);
-        const resp = await apiFetch('/api/workspace', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(bundle),
-        });
-        if (!resp.ok) {
+    (nextWorkspace: WorkspaceSnapshot, nextNotes: SmartNote[], nextTools: ExternalToolId[]): Promise<boolean> => {
+      const run = async (): Promise<boolean> => {
+        setSyncState('saving');
+        try {
+          const local = buildWorkspaceBundle(nextWorkspace, nextNotes, nextTools);
+          const result = await saveWorkspaceMerging({
+            local,
+            base: syncedRef.current,
+            // Unknown revision (the load failed): 0, so a file another tab saved is merged with, not overwritten
+            baseRevision: revisionRef.current ?? 0,
+            put: (body) =>
+              apiFetch('/api/workspace', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+              }),
+          });
+          if (result.ok) {
+            revisionRef.current = result.revision;
+            syncedRef.current = result.saved;
+            if (result.saved !== local) adoptMerged(local, result.saved);
+            setSyncState('synced');
+            return true;
+          }
+          setSyncState('fallback');
+          return false;
+        } catch {
           setSyncState('fallback');
           return false;
         }
-        setSyncState('synced');
-        return true;
-      } catch {
-        setSyncState('fallback');
-        return false;
-      }
+      };
+      const next = pushChainRef.current.then(run, run);
+      pushChainRef.current = next;
+      return next;
     },
-    []
+    [adoptMerged]
   );
 
   // Hydrate from server-backed `.rat_workspace.json` on mount, migrating existing browser data if server is empty
@@ -105,9 +144,12 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
           ok?: boolean;
           exists?: boolean;
           workspace?: unknown;
+          revision?: number;
           freshSince?: number;
         };
         if (cancelled) return;
+        revisionRef.current = typeof data.revision === 'number' ? data.revision : null;
+        syncedRef.current = data.exists ? normalizeWorkspaceBundle(data.workspace) : null;
 
         const { resolved, source } = reconcileWorkspaceBundles(
           browserBundle,
