@@ -63,7 +63,7 @@ def _tail_for_screen(rendered: str, max_lines: int = RECAP_MAX_LINES) -> str:
 class ShellEventView:
     """Drains RuntimeEvents on the main thread into append-only scrollback."""
 
-    live_steps: bool | None = None  # None: follow WAKEUP_LIVE_STEPS
+    live_steps: bool | None = None  # None: follow RAT_LIVE_STEPS
 
     def __init__(self, engine: WakeupEngine, sessions: SessionManager, runtime: ExecutionManager) -> None:
         self.engine = engine

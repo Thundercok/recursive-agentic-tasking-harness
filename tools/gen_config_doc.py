@@ -95,13 +95,13 @@ WHAT = {
     "RAT_OLLAMA_TOOLS": "`0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop.",
     "RAT_ANTIGRAVITY_BRAIN_DIRS": "Folders with Antigravity transcripts for the quota estimate (`:`-separated), "
                                   "when they are not in the usual places.",
-    "WAKEUP_REPLY_STYLE": "Text put before every agent prompt (answer-first, short replies by default); "
+    "RAT_REPLY_STYLE": "Text put before every agent prompt (answer-first, short replies by default); "
                           "set it empty to send none.",
-    "WAKEUP_NO_DIET": "`1` turns the token diet (slicing, radar, log compression) off.",
-    "WAKEUP_NO_ASSIST": "`1` stops the shell from offering to answer a prompt locally.",
-    "WAKEUP_LIVE_STEPS": "`1` prints every tool call in the scrollback as it happens.",
-    "WAKEUP_NO_TITLE": "`1` stops rat from setting the terminal title.",
-    "WAKEUP_NO_QUOTA_SYNC": "`1` stops the background Antigravity quota sync.",
+    "RAT_NO_DIET": "`1` turns the token diet (slicing, radar, log compression) off.",
+    "RAT_NO_ASSIST": "`1` stops the shell from offering to answer a prompt locally.",
+    "RAT_LIVE_STEPS": "`1` prints every tool call in the scrollback as it happens.",
+    "RAT_NO_TITLE": "`1` stops rat from setting the terminal title.",
+    "RAT_NO_QUOTA_SYNC": "`1` stops the background Antigravity quota sync.",
 }
 # Not settings: rat sets these for the commands it starts (hooks, jobs, the Web Desk's Python).
 SET_BY_RAT = {
@@ -113,6 +113,7 @@ SET_BY_RAT = {
     "RAT_JOB_CHAT": "Jobs: the chat the result is sent back to.",
     "RAT_JOB_OWNER": "Jobs: the rat process that started the job.",
     "RAT_EMIT_EVENTS": "Web Desk: makes `python -m rat` stream its progress as events.",
+    "RAT_SUBSHELL": "`/sh`: `1` in the shell rat opens (and `WAKEUP_SUBSHELL`), so a prompt can show it is rat's.",
 }
 HEAD = "| Variable | What it does | Read in |\n|:---|:---|:---|\n"
 

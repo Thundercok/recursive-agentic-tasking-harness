@@ -22,7 +22,7 @@ from rat.style import C_ERROR, C_MUTED, C_WARN, RESET
 
 def _run_subshell(cwd: Path) -> None:
     shell = os.environ.get("SHELL") or "/bin/zsh"
-    env = dict(envfile.child_env(cwd), WAKEUP_SUBSHELL="1")
+    env = {**envfile.child_env(cwd), "RAT_SUBSHELL": "1", "WAKEUP_SUBSHELL": "1"}  # a prompt can show it is rat's
     print(f"{C_MUTED}  subshell: {shell} in {cwd}  (type `exit` or press Ctrl+D to return){RESET}")
     try:
         subprocess.run([shell, "-i"], cwd=str(cwd), env=env)

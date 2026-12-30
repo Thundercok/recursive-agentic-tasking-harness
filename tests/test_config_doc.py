@@ -44,7 +44,7 @@ def test_doc_says_what_first_run_settings_do():
         assert len(rows[name].split("|")[2].strip()) > 10, rows[name]
 
 
-def test_doc_lists_old_names_without_a_new_twin():
+def test_doc_lists_an_old_name_only_without_a_new_twin():
     text = _load().render()
-    assert "`WAKEUP_REPLY_STYLE`" in text  # still only has its old name
+    assert "| `WAKEUP_REPLY_STYLE`" not in text and "| `RAT_REPLY_STYLE`" in text  # every switch has its RAT_ name now
     assert "| `WAKEUP_ORDER`" not in text  # RAT_ORDER's row covers it

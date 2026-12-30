@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 
+from rat.config import env_first
 from rat.log import warn
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -157,7 +158,7 @@ def maybe_sync_async(
     since most Claude use happens outside RAT (other Claude Code sessions) and never reaches its cache.
     """
     global _SYNC_IN_FLIGHT, _LAST_ATTEMPT_TS
-    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("WAKEUP_NO_QUOTA_SYNC") == "1":
+    if os.environ.get("PYTEST_CURRENT_TEST") or env_first("RAT_NO_QUOTA_SYNC", "WAKEUP_NO_QUOTA_SYNC") == "1":
         return False
     now = time.time()
     with _SYNC_LOCK:

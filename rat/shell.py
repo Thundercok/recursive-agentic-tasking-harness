@@ -10,6 +10,7 @@ from pathlib import Path
 
 from rich.console import Console
 
+from rat.config import env_first
 from rat.lanes import lane_name, quota_pool
 from rat.log import warn
 from rat.pastes import collapse
@@ -175,7 +176,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
 
     if (
         ctx.sessions.state.assist_mode
-        and os.environ.get("WAKEUP_NO_ASSIST") != "1"
+        and env_first("RAT_NO_ASSIST", "WAKEUP_NO_ASSIST") != "1"
         and not ordered
         and not ctx.runtime.is_running(skey)
     ):
@@ -573,7 +574,7 @@ def _submit_prompt(
 
 async def _stale_launch_check(ctx: CommandContext) -> None:
     """On interactive launch, offer a fresh /new chat when resuming a large idle chat."""
-    if not ctx.sessions.state.assist_mode or os.environ.get("WAKEUP_NO_ASSIST") == "1":
+    if not ctx.sessions.state.assist_mode or env_first("RAT_NO_ASSIST", "WAKEUP_NO_ASSIST") == "1":
         return
     from rat.context_controller import (
         CLAUDE_TTL_SECONDS,

@@ -1,13 +1,13 @@
 """The live dock under the prompt: run progress, repo, context, quota, sessions."""
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from rat.config import env_first
 from rat import notify
 from rat.engine import WakeupEngine
 from rat.lanes import quota_pool
@@ -40,8 +40,8 @@ _STEPS_EXPANDED: bool = True
 
 def live_steps_enabled() -> bool:
     """Steps are folded into one "Ran N steps" line per turn by default (the dock shows them as a tree, /steps
-    expands them). WAKEUP_LIVE_STEPS=1 prints every tool call in the scrollback as it happens."""
-    return os.environ.get("WAKEUP_LIVE_STEPS", "0") == "1"
+    expands them). RAT_LIVE_STEPS=1 (or the older WAKEUP_LIVE_STEPS) prints every tool call in the scrollback as it happens."""
+    return env_first("RAT_LIVE_STEPS", "WAKEUP_LIVE_STEPS", default="0") == "1"
 
 
 _LAST_TERM_TITLE: str = ""
@@ -472,7 +472,7 @@ def running_line(runtime, skey: str, cols: int) -> str:
 
 
 def _running_tree(runtime, skey: str, now: float, cols: int) -> list[str]:
-    """With steps folded (WAKEUP_LIVE_STEPS=0): the spinner line and the last steps as a tree (/steps folds it)."""
+    """With steps folded (RAT_LIVE_STEPS=0): the spinner line and the last steps as a tree (/steps folds it)."""
     snap = runtime.get_snapshot(skey)
     if snap is None:
         return []

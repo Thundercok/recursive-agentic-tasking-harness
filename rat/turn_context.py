@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from rat.config import env_first
 from rat import chat_name, coupling, github_ctx, model_ladder, subchat
 from rat.adapters import adapter_class
 from rat.context_controller import (
@@ -237,7 +238,7 @@ def prepare_turn_context(
             project_instructions=proj_instructions,
             state_dir=store.cfg.state_dir,
         )
-        style_txt = os.environ.get("WAKEUP_REPLY_STYLE", default_style).strip()
+        style_txt = env_first("RAT_REPLY_STYLE", "WAKEUP_REPLY_STYLE", default=default_style).strip()
         if style_txt:
             resumed_saved += estimate_tokens(f"[REPLY STYLE: {style_txt}]")
     if lean:
@@ -277,7 +278,7 @@ def prepare_turn_context(
         not eff_bypass
         and getattr(state, "assist_mode", True)
         and not lean
-        and os.environ.get("WAKEUP_NO_ASSIST") != "1"
+        and env_first("RAT_NO_ASSIST", "WAKEUP_NO_ASSIST") != "1"
         and agent != "ollama"
         and not (resumed_thread and len(prompt.strip()) < STEERING_CHARS and not shifted)
     ):
@@ -308,7 +309,7 @@ def prepare_turn_context(
             radar_block = f"{radar_block.strip()}\n\n{skills_block}".strip()
 
     other_chat = ""
-    if not lean and getattr(state, "assist_mode", True) and os.environ.get("WAKEUP_NO_ASSIST") != "1":
+    if not lean and getattr(state, "assist_mode", True) and env_first("RAT_NO_ASSIST", "WAKEUP_NO_ASSIST") != "1":
         told = get_seen_radar_targets(f"{chat_key}:{agent}:{conv_id}", state_dir=store.cfg.state_dir) if conv_id else ()
         mine = [*session_state.files[-8:], *(h.rel_path for h in r_hits)]
         try:

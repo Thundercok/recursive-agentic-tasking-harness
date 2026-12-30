@@ -22,11 +22,12 @@ _LAST_TERM_TITLE = ""
 
 
 def set_terminal_title(title: str) -> None:
-    import os
     import sys
 
     global _LAST_TERM_TITLE
-    if os.environ.get("WAKEUP_NO_TITLE") == "1":
+    from rat.config import env_first
+
+    if env_first("RAT_NO_TITLE", "WAKEUP_NO_TITLE") == "1":
         return
     out = getattr(sys, "__stdout__", None)
     if out is None or not out.isatty():

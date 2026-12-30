@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-import os
 import re
 
+from rat.config import env_first
 from rat.log_compressor import compress_tool_output
 from rat.pastes import collapse
 from rat.prompt_cache import assemble_cache_stable_prompt, deduplicate_history_turns
@@ -15,7 +15,7 @@ ASK_STYLE = (  # the format of the "you decide" box (rat.ask)
     "<ask> then the question on one line, then 2-4 options as lines '1. ...', mark your pick with a trailing *, "
     "then </ask>."
 )
-# Prepended to every agent prompt. Override with WAKEUP_REPLY_STYLE (set it to "" to disable).
+# Prepended to every agent prompt. Override with RAT_REPLY_STYLE (or the older WAKEUP_REPLY_STYLE); "" disables it.
 DEFAULT_REPLY_STYLE = (
     "Lead with the answer or outcome in 1-2 sentences. Then at most 5 short bullets. "
     "No preamble, no recap of every step. Skip narration between tool calls. "
@@ -104,7 +104,8 @@ def build_contextual_prompt(
         summary_block = "Earlier in this chat (summary of older turns):\n" + earlier_summary.strip()
         history_block = f"{summary_block}\n\n{history_block}" if history_block else summary_block
 
-    reply_style = os.environ.get("WAKEUP_REPLY_STYLE", DEFAULT_REPLY_STYLE).strip() if include_reply_style else ""
+    reply_style = (env_first("RAT_REPLY_STYLE", "WAKEUP_REPLY_STYLE", default=DEFAULT_REPLY_STYLE).strip()
+                   if include_reply_style else "")
     mode_notice = _MODE_PREFIX.get(mode, "") if include_reply_style else ""
     if (
         not project_instructions.strip()
@@ -182,7 +183,8 @@ def frame_prompt(
     default_style: str = DEFAULT_REPLY_STYLE,
 ) -> str:
     """Frame prompt in cache-friendly order: invariant reply style + project instructions FIRST, volatile mode/radar near the tail."""
-    reply_style = os.environ.get("WAKEUP_REPLY_STYLE", default_style).strip() if include_reply_style else ""
+    reply_style = (env_first("RAT_REPLY_STYLE", "WAKEUP_REPLY_STYLE", default=default_style).strip()
+                   if include_reply_style else "")
     mode_notice = _MODE_PREFIX.get(mode, "")
     tail_additions = [p for p in (mode_notice, radar_block.strip()) if p]
 

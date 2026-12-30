@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import ast
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from rat.config import env_first
 from rat.log_compressor import compress_tool_output, estimate_tokens, looks_like_log_or_tool_output
 from rat.multilang_slicer import (
     MULTILANG_EXTS,
@@ -65,7 +65,7 @@ def is_diet_bypassed(state: object | None = None, *, bypass_turn: bool = False) 
     """Return True if automatic token-saving optimizations should be bypassed."""
     if bypass_turn:
         return True
-    if os.environ.get("WAKEUP_NO_DIET", "").strip().lower() in ("1", "true", "yes"):
+    if (env_first("RAT_NO_DIET", "WAKEUP_NO_DIET") or "").strip().lower() in ("1", "true", "yes"):
         return True
     if state is not None and bool(getattr(state, "diet_paused", False)):
         return True

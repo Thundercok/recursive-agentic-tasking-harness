@@ -1,7 +1,7 @@
 """rat's settings (environment variables, see docs/CONFIG.md) and the paths of its state files.
 
-The settings read here have a RAT_* name; the older WAKEUP_* name is still read when the RAT_* one is unset. A few
-switches elsewhere still have only their WAKEUP_* name (docs/CONFIG.md, "Older names"). A value rat
+The settings read here have a RAT_* name; the older WAKEUP_* name is still read when the RAT_* one is unset. Switches
+read elsewhere do the same through `env_first`. A value rat
 cannot use is replaced by the default and described in `WakeupConfig.warnings`, which the `rat` command prints once.
 """
 from __future__ import annotations
@@ -107,6 +107,15 @@ def _setting(*names: str) -> tuple[str, str]:
         if raw:
             return raw, var
     return "", names[0]
+
+
+def env_first(*names: str, default: str | None = None) -> str | None:
+    """The value of the first of `names` that is in the environment, empty or not (an empty RAT_REPLY_STYLE means no
+    style, not "ask the old name"), else `default`. Callers name RAT_X first and the older WAKEUP_X after it."""
+    for var in names:
+        if var in os.environ:
+            return os.environ[var]
+    return default
 
 
 def _token_count(raw: str) -> int | None:

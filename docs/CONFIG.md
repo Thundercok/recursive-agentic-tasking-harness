@@ -42,12 +42,17 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/commands/inline_view.py`, `rat/shell.py`, `rat/ui/text.py` |
 | `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |
 | `RAT_LINKS` | `0` prints file paths as plain text instead of terminal links. | `rat/ui/text.py` |
+| `RAT_LIVE_STEPS` | `1` prints every tool call in the scrollback as it happens. | `rat/ui/dock.py` |
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratDiagnosticsChatCliRoutes.ts` |
 | `RAT_LOOP_LIMIT` | Used when `RAT_CLAUDE_LOOP_LIMIT` is not set. | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
 | `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex task; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | Cost of one run above which a backfilled cost is treated as wrong; `0` disables. | `rat/cost_backfill.py` |
+| `RAT_NO_ASSIST` | `1` stops the shell from offering to answer a prompt locally. | `rat/shell.py`, `rat/turn_context.py` |
+| `RAT_NO_DIET` | `1` turns the token diet (slicing, radar, log compression) off. | `rat/token_diet_surgical.py` |
+| `RAT_NO_QUOTA_SYNC` | `1` stops the background Antigravity quota sync. | `rat/agy_usage.py` |
 | `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
+| `RAT_NO_TITLE` | `1` stops rat from setting the terminal title. | `rat/ui/layout.py` |
 | `RAT_OLLAMA_COMMANDS` | Programs the Ollama tool loop's `run_command` may start besides its built-in allow-list, comma-separated (`deno test,just`); `*` lets it run any shell command. | `rat/tool_loop.py` |
 | `RAT_OLLAMA_TOOLS` | `0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop. | `rat/adapters/ollama.py` |
 | `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py`, `server/ratDiagnosticsChatCliRoutes.ts` |
@@ -55,6 +60,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py`, `server/artifactRoutes.ts` |
 | `RAT_PROJECTS_ROOT` | Web Desk: one more folder whose files preview, download and reveal may open (not the projects folder; that is `RAT_PROJECTS_DIR`). | `server/artifactRoutes.ts` |
 | `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/artifactRoutes.ts`, `server/ratCoreExecutors.ts`, `server/ratCoreTreeRoutes.ts` |
+| `RAT_REPLY_STYLE` | Text put before every agent prompt (answer-first, short replies by default); set it empty to send none. | `rat/prompting.py`, `rat/turn_context.py` |
 | `RAT_RESOURCE_POLICY` | `0` stops passing over lanes whose quota reading is stale. | `rat/resource_policy.py` |
 | `RAT_ROTATE_TOKENS` | Context size at which a resumed Claude conversation of a chat starts fresh. Default `120000`; `0` never. | `rat/subchat.py` |
 | `RAT_ROUTER` | Learned router mode: `order`, `shadow` (default, logs only) or `learned`. | `rat/learned_router.py` |
@@ -63,19 +69,6 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_STUB_MODE` | Web Desk: `1` answers with simulated replies, no agent CLI or API key needed. | `server/stubMode.ts` |
 | `RAT_SUB_ROTATE_TOKENS` | The same for a sub-chat. Default `30000`. | `rat/subchat.py` |
 | `RAT_TURN_TOKEN_CAP` | Safety stop: tokens one turn may use (default 100k/400k/400k for a light/routine/complex task, 20k/300k/300k on the ladder; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
-
-## Older names
-
-Settings that still have only their `WAKEUP_*` name.
-
-| Variable | What it does | Read in |
-|:---|:---|:---|
-| `WAKEUP_LIVE_STEPS` | `1` prints every tool call in the scrollback as it happens. | `rat/ui/dock.py` |
-| `WAKEUP_NO_ASSIST` | `1` stops the shell from offering to answer a prompt locally. | `rat/shell.py`, `rat/turn_context.py` |
-| `WAKEUP_NO_DIET` | `1` turns the token diet (slicing, radar, log compression) off. | `rat/token_diet_surgical.py` |
-| `WAKEUP_NO_QUOTA_SYNC` | `1` stops the background Antigravity quota sync. | `rat/agy_usage.py` |
-| `WAKEUP_NO_TITLE` | `1` stops rat from setting the terminal title. | `rat/ui/layout.py` |
-| `WAKEUP_REPLY_STYLE` | Text put before every agent prompt (answer-first, short replies by default); set it empty to send none. | `rat/prompting.py`, `rat/turn_context.py` |
 
 ## Set by rat
 
@@ -90,4 +83,5 @@ Not settings: rat puts these in the environment of the hooks, jobs and processes
 | `RAT_JOB_CHAT` | Jobs: the chat the result is sent back to. | `rat/children.py`, `rat/jobs.py` |
 | `RAT_JOB_OWNER` | Jobs: the rat process that started the job. | `rat/across.py`, `rat/children.py`, `rat/jobs.py` |
 | `RAT_JOB_PROJECT` | Jobs: the project of the chat that started the job. | `rat/children.py`, `rat/jobs.py` |
+| `RAT_SUBSHELL` | `/sh`: `1` in the shell rat opens (and `WAKEUP_SUBSHELL`), so a prompt can show it is rat's. | `rat/commands/dispatch.py` |
 | `RAT_VERDICT` | Hooks: the turn's verdict (`verified`, `low` or `rejected`). | `rat/turn_verify.py` |
