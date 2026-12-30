@@ -617,7 +617,17 @@ export function useWorkspaceSlashAndActions({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'rename', title: rawArg, project: focusedNode.repoId, chatId: focusedNode.id }),
-          }).catch(() => {});
+          })
+            .then(async (res) => {
+              const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+              if (!res.ok || data.ok === false) {
+                // The Desk shows the new name; say that RAT kept the old one
+                const why = data.error || `HTTP ${res.status}`;
+                appendCliLog(rawInput, `Renamed here only: RAT kept the old name (${why})`, JSON.stringify(data, null, 2), false);
+                showToast(`Renamed here only: ${why}`);
+              }
+            })
+            .catch(() => {});
         }
         return;
       }
@@ -694,9 +704,19 @@ export function useWorkspaceSlashAndActions({
       }
       if (command === 'status' || command === 'vitals' || command === 'efficiency' || command === 'history') {
         try {
-          const res = await apiFetch(`/api/rat/exec?cmd=${encodeURIComponent(command)}`);
-          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; output?: string; error?: string };
-          appendCliLog(`/${command}`, `rat ${command}`, data.output || data.error || '', Boolean(data.ok !== false));
+          // The route is POST with argv; a GET answered 404 and the console showed that instead of the output.
+          const res = await apiFetch('/api/rat/exec', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ argv: command === 'history' ? ['history', '--limit', '8'] : [command] }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            reason?: string;
+            envelope?: { ok?: boolean; data?: { stdout?: string; error?: string; stderr?: string } };
+          };
+          const out = data.envelope?.data;
+          const text = (out?.stdout || out?.error || out?.stderr || data.reason || `HTTP ${res.status}`).trim();
+          appendCliLog(`/${command}`, `rat ${command}`, text, res.ok && data.envelope?.ok !== false && !data.reason);
         } catch {
           appendCliLog(`/${command}`, 'Offline', 'Could not reach backend.', false);
         }

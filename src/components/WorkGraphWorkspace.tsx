@@ -850,7 +850,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const handleShelveNode = useCallback(
     (node: WorkNode) => {
-      mutateArchive({ key: workNodeArchiveKey(node.repoId, node.id), visibility: 'shelved', title: node.title });
+      // A chat restored from the archive is known by its archive key ("claude:…"), not by a worknode key
+      mutateArchive({ key: node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id), visibility: 'shelved', title: node.title });
       if (inspectedNodeId === node.id) setInspectedNodeId(null);
       showToast(`Shelved "${node.title}".`);
     },
@@ -870,7 +871,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const handleBinNode = useCallback(
     (node: WorkNode) => {
-      mutateArchive({ action: 'bin', key: workNodeArchiveKey(node.repoId, node.id) });
+      mutateArchive({ action: 'bin', key: node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id) });
       if (inspectedNodeId === node.id) setInspectedNodeId(null);
       showToast(`Binned "${node.title}".`);
     },
@@ -879,15 +880,35 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const hardDeleteNode = useCallback(
     (node: WorkNode) => {
-      const key = workNodeArchiveKey(node.repoId, node.id);
-      mutateArchive({ action: 'bin', key });
+      if (!window.confirm(`Delete "${node.title}"?\n\nThe chat leaves the Desk and moves to the Trash.`)) return;
+      mutateArchive({ action: 'bin', key: node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id) });
+      if (inspectedNodeId === node.id) setInspectedNodeId(null);
+      // The server trashes a transcript by its archive key; a "worknode:" key names none, and it refused every one.
+      const key =
+        node.archiveKey ??
+        (node.conversationId?.includes(':')
+          ? node.conversationId
+          : node.conversationId
+            ? `rat_state:${node.conversationId}`
+            : null);
+      if (!key) {
+        showToast(`Binned "${node.title}"; it has no transcript to move to the Trash.`);
+        return;
+      }
       void apiFetch('/api/rat/archive/delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key, confirm: true }),
-      }).catch(() => {});
-      if (inspectedNodeId === node.id) setInspectedNodeId(null);
-      showToast(`Moved "${node.title}" to Trash.`);
+      })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+          showToast(
+            res.ok && data.ok !== false
+              ? `Moved "${node.title}" to Trash.`
+              : `Binned "${node.title}", but its transcript stays: ${data.error || `HTTP ${res.status}`}`
+          );
+        })
+        .catch(() => showToast(`Binned "${node.title}"; the Trash could not be reached.`));
     },
     [inspectedNodeId, mutateArchive, showToast]
   );
@@ -1626,10 +1647,15 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Handled already (the composer's @ or / list took the Esc), or still composing (Vietnamese and other IMEs)
+      if (e.defaultPrevented || e.isComposing) return;
       const target = e.target as HTMLElement | null;
       const inTextInput =
         Boolean(target) &&
-        (target!.tagName === 'INPUT' || target!.tagName === 'TEXTAREA' || target!.isContentEditable);
+        (target!.tagName === 'INPUT' ||
+          target!.tagName === 'TEXTAREA' ||
+          target!.tagName === 'SELECT' ||
+          target!.isContentEditable);
 
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
@@ -1637,7 +1663,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         return;
       }
 
-      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && triageQueue.items.length > 0) {
+      // Not while typing: on a Mac ⌥[ and ⌥] type “ and ‘, and on a German layout ⌥5 and ⌥6 type [ and ]
+      if (!inTextInput && e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && triageQueue.items.length > 0) {
         if ((e.key === ']' || e.code === 'BracketRight') && triageQueue.next) {
           e.preventDefault();
           handleOpenTriageItem(triageQueue.next);
