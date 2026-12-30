@@ -172,6 +172,7 @@ import { FileText, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { HexMap } from './HexMap';
 import { ChatOrbitView } from './ChatOrbitView';
 import { InboxConstellation } from './InboxConstellation';
+import { NowPlayingPill } from './NowPlayingPill';
 import { CosmicChatInspectorRail, extractAttachedDocs } from './CosmicChatInspectorRail';
 import { ArtifactViewer, type ArtifactViewerRequest } from './ArtifactViewer';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -6214,11 +6215,12 @@ export function WorkGraphWorkspace({
             />
           )}
 
-          {/* Quiet Top-Right Canvas Bar (Files | Chats · CLI · ⋯) */}
+          {/* Quiet Top-Right Canvas Bar (what plays · Files | Chats · CLI · ⋯) */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto absolute top-3.5 right-4 z-30 items-center gap-2 ${inspectedNode && chatIsNarrow ? 'hidden' : 'flex'}`}
           >
+            {!inspectedNode && <NowPlayingPill />}
             {showMap && activeRepo.repoId !== 'Github' && (
               <div
                 role="tablist"
