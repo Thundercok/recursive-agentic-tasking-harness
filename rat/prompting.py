@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import os
+import re
 
 from rat.log_compressor import compress_tool_output
 from rat.pastes import collapse
@@ -43,6 +44,17 @@ MISSED_FULL_CHARS = 2800  # the newest turns, given in full
 MISSED_NEWEST_CHARS = 1500  # the newest answer
 MISSED_ANSWER_CHARS = 500  # the other answers given in full
 MISSED_LINES = 20
+
+
+_DOCUMENT = re.compile(r"\S\.(?:docx?|pptx|xlsx|pdf)(?!\w|\.\w)", re.I)
+
+
+def look_first_hint(prompt: str) -> str:
+    """For a prompt that names a document: documents were handed over that nobody had looked at."""
+    if not _DOCUMENT.search(prompt or ""):
+        return ""
+    return ("[DOCUMENTS: before you say a document is done, render it to an image and look at every page you changed. "
+            "If you cannot, say so in the first line of the reply.]")
 
 
 def _clip_prompt(text: str) -> str:

@@ -29,5 +29,14 @@ def test_rung_model_survives_session_effort(rung) -> None:
     assert resolve_agy_model_and_effort(kw["model"], kw["effort"])[0] == rung.model
 
 
+def test_a_routine_turn_has_time_for_its_calls() -> None:
+    """40 calls of about 11 s do not fit in the default 300 s."""
+    def seconds(tier: str) -> float:
+        plan = SimpleNamespace(tier=tier, reason="ladder", cap_tokens=None, max_model_calls=None)
+        return _kw(ladder_plan=plan)["budget"].max_seconds
+
+    assert [seconds(t) for t in ("light", "routine", "complex")] == [60, 120, 120]
+
+
 def test_session_effort_still_applies_without_a_ladder() -> None:
     assert _kw()["effort"] == "medium"

@@ -38,6 +38,7 @@ test('/api/rat/board serves a project\'s chats as BoardSession and SessionCoupli
     'from rat.config import load_config',
     'from rat.store import SessionTurn, WorkspaceStore',
     's = WorkspaceStore(load_config())',
+    's.record_project_visit(Path(".").resolve(), s.load_state())',  // as a real turn does: a worktree is found by it
     'd = "diff --git a/README.md b/README.md\\n--- a/README.md\\n+++ b/README.md\\n@@ -1 +1 @@\\n+x\\n"',
     'for c in ("c-one", "c-two"):',
     '    s.append_turn(Path(".").resolve(), SessionTurn.make("claude", "xin chào", "xong", "verified", diff=d), chat_id=c)',

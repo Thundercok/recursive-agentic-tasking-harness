@@ -44,7 +44,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |
 | `RAT_LOOP_LIMIT` |  | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
-| `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 10/16/28 by task size, 15/16/32 on the ladder; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
+| `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex task; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 | `RAT_MAX_RUN_COST_USD` | Cost of one run above which a backfilled cost is treated as wrong; `0` disables. | `rat/cost_backfill.py` |
 | `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
 | `RAT_OLLAMA_COMMANDS` | Programs the Ollama tool loop's `run_command` may start besides its built-in allow-list, comma-separated (`deno test,just`); `*` lets it run any shell command. | `rat/tool_loop.py` |
@@ -61,7 +61,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_STICKY_ROUTING` | `0` lets an unpinned turn leave the lane that holds the chat's conversation. | `rat/routing.py` |
 | `RAT_STUB_MODE` | Web Desk: `1` answers with simulated replies, no agent CLI or API key needed. | `server/stubMode.ts` |
 | `RAT_SUB_ROTATE_TOKENS` | The same for a sub-chat. Default `30000`. | `rat/subchat.py` |
-| `RAT_TURN_TOKEN_CAP` | Safety stop: tokens one turn may use (default 200k/500k/1M by task size; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
+| `RAT_TURN_TOKEN_CAP` | Safety stop: tokens one turn may use (default 100k/400k/400k for a light/routine/complex task, 20k/300k/300k on the ladder; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
 
 ## Older names
 

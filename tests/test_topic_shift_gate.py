@@ -227,6 +227,23 @@ def test_an_option_the_last_reply_offered_is_never_a_topic_shift() -> None:
     assert assess_topic_shift("write terraform module for postgres backups", history).shifted is True
 
 
+def test_rats_own_prompts_are_never_a_topic_shift() -> None:
+    from rat.context_controller import assess_topic_shift
+    from rat.model_ladder import CONTINUE_PROMPT, escalation_prompt
+    from rat.prompting import CHECK_FIX_HEAD
+
+    history = [
+        SessionTurn.make("claude", "format the Word report like the sample", "Changed the margins of report.docx.", "verified"),
+        SessionTurn.make("claude", "add page numbers to the footer", "Page numbers added in the footer.", "verified"),
+    ]
+    check_fix = f"{CHECK_FIX_HEAD} Correct the cause inside the code; never change or skip this check.\n\n$ pytest   (exit 1)\n1 failed"
+    climbed = escalation_prompt("write terraform module for postgres backups", "haiku", "model asked: several modules")
+    for prompt in (CONTINUE_PROMPT, check_fix, climbed):
+        res = assess_topic_shift(prompt, history)
+        assert (res.shifted, res.reason) == (False, "RAT's own prompt")
+    assert assess_topic_shift("write terraform module for postgres backups", history).shifted is True
+
+
 def test_topic_shift_gate_short_followup_idle_grace(tmp_path: Path, monkeypatch) -> None:
     def _make_gemini_ctx(name: str, ctx_tok: int, age_s: float) -> CommandContext:
         ctx = _make_ctx(tmp_path / name, [])

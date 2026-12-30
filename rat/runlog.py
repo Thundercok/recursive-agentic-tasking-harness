@@ -33,10 +33,11 @@ class RunLogEntry:
     est_tokens: int | None = None  # len/4 estimate of prompt + response, for every call
     completed: bool | None = None  # exit 0 and not rejected by verification
     context_action: str = ""  # context_controller action for resumed stateful turns
-    cost_usd: float | None = None  # provider-billed dollars for this call (Claude only; None when not reported)
+    cost_usd: float | None = None  # dollars for this call (None when neither reported nor estimated); see cost_source
     chat_key: str = ""  # project:chat the call belongs to; "" for rows written before this field
     context_saved_tokens: int = 0  # estimated uncached-equivalent tokens saved by context reset
-    cost_source: str = ""  # where cost_usd came from: provider (CLI billed it) | table (prices.json estimate) | ""
+    cost_source: str = ""  # where cost_usd came from: provider (CLI billed it) | table (prices.json estimate) |
+    # estimated (a Claude run RAT stopped: from its tokens and the priced runs of its model) | ""
     billable_tokens: int | None = None  # uncached-equivalent burn (cache reads at 0.1x): what the quota counts; `tokens` is the raw total
     reject_reason: str = ""  # non-empty when verdict == "rejected"
     # The call's tokens by kind, summed over its API calls; None when the lane does not report them.

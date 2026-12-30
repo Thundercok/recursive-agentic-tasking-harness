@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from rat.health import ChatHealth
 from rat.lanes import canonical
-from rat.order import parse_order, was_offered
+from rat.order import is_rats_own, parse_order, was_offered
 from rat.pricing import cache_multipliers
 from rat.multilang_slicer import detect_language, multilang_code_outline
 from rat.store import SessionTurn
@@ -236,6 +236,8 @@ def assess_topic_shift(
         return TopicShiftSignal(False, 1.0, 0, "offered option")
     if parse_order(p_text):
         return TopicShiftSignal(False, 1.0, 0, "go-on order")
+    if is_rats_own(p_text):
+        return TopicShiftSignal(False, 1.0, 0, "RAT's own prompt")
     p_terms = _topic_terms(p_text)
     if len(p_terms) < min_prompt_terms:
         return TopicShiftSignal(False, 1.0, 0, "short follow-up")
@@ -323,8 +325,14 @@ def expected_calls(mode: str, task_tier: str) -> int:
     return {"light": 3, "routine": 6, "complex": 10}.get((task_tier or "routine").strip().lower(), 6)
 
 
-_DEFAULT_TURN_TOKEN_CAPS: dict[str, int] = {"light": 100_000, "routine": 180_000, "complex": 400_000}
-_DEFAULT_TURN_MODEL_CALLS: dict[str, int] = {"light": 10, "routine": 16, "complex": 28}
+_DEFAULT_TURN_TOKEN_CAPS: dict[str, int] = {"light": 100_000, "routine": 400_000, "complex": 400_000}
+_DEFAULT_TURN_MODEL_CALLS: dict[str, int] = {"light": 15, "routine": 40, "complex": 40}
+
+
+def turn_seconds(mode: str, task_tier: str, base: float) -> float:
+    """The wall time a turn gets: twice `base` for building, since 40 calls of about 11 s do not fit in 300 s."""
+    small = (task_tier or "").strip().lower() == "light" or (mode or "build").strip().lower() in ("ask", "plan", "architect")
+    return base if small else base * 2
 
 
 def _env_opt_int(name: str, default: int) -> int | None:
@@ -350,8 +358,8 @@ def default_turn_caps(mode: str, task_tier: str) -> tuple[int | None, int | None
     if m in ("ask", "plan", "architect"):
         tok_default, calls_default = 120_000, 8
     else:
-        tok_default = _DEFAULT_TURN_TOKEN_CAPS.get(t, 180_000)
-        calls_default = _DEFAULT_TURN_MODEL_CALLS.get(t, 16)
+        tok_default = _DEFAULT_TURN_TOKEN_CAPS.get(t, _DEFAULT_TURN_TOKEN_CAPS["routine"])
+        calls_default = _DEFAULT_TURN_MODEL_CALLS.get(t, _DEFAULT_TURN_MODEL_CALLS["routine"])
     return _env_opt_int("RAT_TURN_TOKEN_CAP", tok_default), _env_opt_int("RAT_MAX_MODEL_CALLS", calls_default)
 
 

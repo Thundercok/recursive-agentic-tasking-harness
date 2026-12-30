@@ -91,8 +91,7 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
     prompt = spell_out(store, folder, chat_id, str(request.get("prompt") or ""))
     store.ensure_chat(folder, chat_id, text["title"] or prompt)
     emit("chat_id", {"chatId": chat_id, "workdir": str(folder)})
-    sessions = SessionManager(store, state)
-    chosen = sessions.get_config(folder, chat_id)  # what the user set for this chat in the terminal
+    chosen = SessionManager(store, state).get_config(folder, chat_id)  # what the user set for this chat in the terminal
     eff_agent = text["agent"] or chosen.agent
     # Do not carry an old agent's model (e.g. Claude's "sonnet") onto a different pinned lane.
     eff_model = text["model"] or (chosen.model if eff_agent == chosen.agent else None)
@@ -104,6 +103,9 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
     )
 
     def go() -> dict[str, Any]:
+        # Read again: the turn this one waited for has stored its thread, and this one goes on in it.
+        now = replace(turn, state=store.load_state())
+        sessions = SessionManager(store, now.state)
         desk_children.drop_orphans(store, folder, chat_id)
         children.new_request(store, folder, chat_id, prompt)
         edits: list[str] = []
@@ -114,7 +116,7 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
             emit(ev.type, ev.data)
 
         try:
-            done = RatApplication(engine).execute(turn, on_event=on_event)
+            done = RatApplication(engine).execute(now, on_event=on_event)
         except Exception as exc:
             deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, None, str(exc) or type(exc).__name__)
             raise

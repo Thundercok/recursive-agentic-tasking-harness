@@ -8,8 +8,8 @@ from rat.adapters.base import AgentResult, Budget
 from rat.config import WakeupConfig
 from rat.lanes import quota_pool
 from rat.log_compressor import estimate_tokens
-from rat.pricing import estimate_cost, load_prices
-from rat.runlog import RunLogEntry, append_entry
+from rat.pricing import estimate_cost, estimate_from_split, load_prices
+from rat.runlog import RunLogEntry, append_entry, read_entries
 from rat.store import WorkspaceStore, _replace_text
 from rat.verifier import VerificationReport
 from rat.worktree import BIG_DIFF_BYTES, store_diff
@@ -83,10 +83,13 @@ def log_agent_call(
     if billable == 0 and res.cache_read_tokens > 0:
         billable = max(1, res.cache_read_tokens // 10)
     cost_usd, cost_source = res.cost_usd, "provider" if res.cost_usd is not None else ""
+    split = getattr(res, "token_split", None)
+    if cost_usd is None and split is not None and res.agent_name.startswith("claude"):
+        cost_usd = estimate_from_split(split, eff_model or "", read_entries(cfg.runlog_file, last=500))
+        cost_source = "estimated" if cost_usd is not None else ""
     if cost_usd is None:  # the CLI billed nothing in dollars (AGY): price it from the user's table, if there is one
         cost_usd = estimate_cost(load_prices(cfg.prices_file), eff_model or "", res.agent_name, billable)
         cost_source = "table" if cost_usd is not None else ""
-    split = getattr(res, "token_split", None)
     reject_reason = ""
     if verdict.status == "rejected":
         if res.stopped_reason:  # RAT stopped it (cap, loop guard): the kill signal is ours, not the agent's failure

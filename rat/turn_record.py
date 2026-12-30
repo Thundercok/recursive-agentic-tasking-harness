@@ -7,10 +7,12 @@ from pathlib import Path
 
 from rat import subchat
 from rat.ledger import extract_diff_events, extract_ollama_events
+from rat.model_ladder import parse_escalate
 from rat.outcomes import TurnOutcome, denied_dicts
 from rat.rolling_summary import fold_turns
 from rat.skills import extract_stream_tool_trace, record_verified_skill
 from rat.store import SessionTurn, WorkspaceStore
+from rat.vitals import is_correction
 
 
 def refresh_rolling_summary(store: WorkspaceStore, local_model: str | None, workdir: Path, chat_id: str) -> None:
@@ -105,7 +107,8 @@ def record_turn(
     if diff_evs:
         store.append_ledger_events(workdir, diff_evs, chat_id=chat_id)
 
-    if outcome.verdict.status == "verified":
+    gave_back = parse_escalate(outcome.response_text) is not None  # the task went on to a stronger model, undone
+    if outcome.verdict.status == "verified" and not gave_back and not is_correction(request):
         # rat's own untracked-file audit rides in tool_trace too; it is not one of the agent's tool calls and
         # must not hide the stream trace a Claude turn's skill is learned from.
         trace = [
@@ -120,7 +123,7 @@ def record_turn(
                 verdict=outcome.verdict.status,
                 agent=outcome.result.agent_version or outcome.result.agent_name,
             )
-    if extract_state and outcome.result.exit_code == 0 and shutil.which("ollama"):
+    if extract_state and outcome.result.exit_code == 0 and not gave_back and shutil.which("ollama"):
         def _bg_extract() -> None:
             evs = extract_ollama_events(request, outcome.response_text, turn=turn_num, local_model=local_model)
             if evs:

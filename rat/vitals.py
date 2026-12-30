@@ -45,6 +45,7 @@ EN_PATTERNS = (
     "revert it",
     "revert your",
     "wtf",
+    "you fucked",
 )
 VI_PATTERNS_ACCENTED = (
     "vẫn sai",

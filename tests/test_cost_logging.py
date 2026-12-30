@@ -247,3 +247,83 @@ def test_cmd_cost_lanes_wires_claude_share_and_window(tmp_path: Path, capsys) ->
     assert "opus 100% (1 runs)" in out
     assert "5h 20% used" in out and "7d 10% used" in out
     assert "$" not in out
+
+
+# ── a run RAT stopped reports no dollars: its cost is estimated from the priced runs of its model ──
+
+RATE = 0.000001  # dollars per weight
+
+
+def _priced(times: float = 1.0, model: str = "sonnet", source: str = "provider") -> RunLogEntry:
+    """A run of weight 32*100 + 100*50 + 40*200 + 1*3800 = 20,000."""
+    return _entry(model=model, cost_usd=20_000 * RATE * times, cost_source=source, input_tokens=100, output_tokens=50,
+                  cache_write_tokens=200, cache_read_tokens=3_800)
+
+
+def _stopped():
+    from rat.adapters.base import TokenSplit
+
+    return TokenSplit(input=5_000, output=2_000, cache_write=10_000, cache_read=240_000)  # weight 1,000,000
+
+
+def test_a_stopped_run_costs_what_the_models_priced_runs_cost_by_weight() -> None:
+    import pytest
+
+    from rat.pricing import estimate_from_split
+
+    assert estimate_from_split(_stopped(), "sonnet", [_priced()] * 5) == pytest.approx(1.0)
+    # the median: one run far off changes nothing
+    assert estimate_from_split(_stopped(), "sonnet", [_priced()] * 4 + [_priced(10)]) == pytest.approx(1.0)
+
+
+def test_no_cost_is_made_up_from_too_little() -> None:
+    from rat.adapters.base import TokenSplit
+    from rat.pricing import estimate_from_split
+
+    assert estimate_from_split(_stopped(), "sonnet", [_priced()] * 4) is None
+    assert estimate_from_split(_stopped(), "sonnet", [_priced(model="haiku")] * 9) is None
+    for source in ("estimated", "table"):  # a guess is no ground for the next one
+        assert estimate_from_split(_stopped(), "sonnet", [_priced()] * 4 + [_priced(source=source)] * 5) is None
+    assert estimate_from_split(_stopped(), "sonnet", [_priced()] * 4 + [_entry(model="sonnet", cost_usd=1.0)] * 5) is None  # no split
+    assert estimate_from_split(TokenSplit(), "sonnet", [_priced()] * 5) is None  # it never reached the model
+
+
+def test_the_run_log_gets_the_estimate_and_keeps_the_clis_own_price(tmp_path: Path) -> None:
+    import pytest
+
+    from rat.adapters.base import AgentResult, Budget
+    from rat.config import WakeupConfig
+    from rat.store import WorkspaceStore
+    from rat.turn_log import log_agent_call
+    from rat.verifier import VerificationReport
+
+    cfg = WakeupConfig(state_dir=tmp_path / "state")
+    cfg.raw_dir.mkdir(parents=True)
+    for _ in range(5):
+        append_entry(cfg.runlog_file, _priced())
+
+    def log(**result) -> RunLogEntry:
+        res = AgentResult(stdout="", stderr="", exit_code=1, diff="", agent_name="claude_code", tokens=10, token_split=_stopped(), **result)
+        log_agent_call(cfg, WorkspaceStore(cfg), task_id="t", agent="claude", prompt="p", workdir=tmp_path, res=res,
+                       verdict=VerificationReport("rejected", []), resp_text="", budget=Budget(), eff_model="sonnet", meta={})
+        return read_entries(cfg.runlog_file)[-1]
+
+    stopped = log(stopped_reason="turn_cap")
+    assert stopped.cost_usd == pytest.approx(1.0) and stopped.cost_source == "estimated"
+    billed = log(cost_usd=0.42)
+    assert (billed.cost_usd, billed.cost_source) == (0.42, "provider")
+
+
+def test_the_cost_report_says_what_is_estimated() -> None:
+    from datetime import datetime, timezone
+
+    from rat.cost_report import format_report, summarize
+
+    now = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    at = {"timestamp": "2026-12-15T01:00:00+00:00", "model": "sonnet"}
+    billed = _entry(**at, cost_usd=1.0, cost_source="provider")
+    guessed = _entry(**at, cost_usd=0.5, cost_source="estimated")
+    line = "of which $0.50 estimated: runs RAT stopped, which report no price"
+    out = format_report(summarize([billed, guessed], 7, now=now, tz=timezone.utc), 7)
+    assert "$1.50" in out and line in out
+    assert "estimated" not in format_report(summarize([billed], 7, now=now, tz=timezone.utc), 7)

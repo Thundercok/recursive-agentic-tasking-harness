@@ -125,7 +125,8 @@ _GO_AHEADS = frozenset({"ok", "okay", "yes", "y", "go", "go on", "go ahead", "ne
                         "làm đi", "làm luôn", "làm luôn đi", "làm tiếp", "làm tiếp đi", "sửa đi", "đồng ý", "duyệt", "1"})
 
 
-def _is_rats_own(prompt: str) -> bool:
+def is_rats_own(prompt: str) -> bool:
+    """Did RAT write this prompt itself, to go on with the task it is on?"""
     from rat.children import WAKE_HEAD
     from rat.model_ladder import CONTINUE_PROMPT, is_escalated
     from rat.prompting import CHECK_FIX_HEAD, RULE_FIX_HEAD, add_test_prompt
@@ -136,33 +137,53 @@ def _is_rats_own(prompt: str) -> bool:
 def goal_of(turns: Sequence[SessionTurn]) -> str:
     """The last request the user typed, found by walking back over picks and go-aheads; "" when there is none.
     A pick at "what next?" is a request of its own."""
+    return _goal_at(turns)[0]
+
+
+def _goal_at(turns: Sequence[SessionTurn]) -> tuple[str, int]:
+    """`goal_of`, and how many turns came before that request."""
     if not turns:
-        return ""
+        return "", 0
     _, ask = parse_ask(turns[-1].response)
     if ask is not None and is_whats_next(ask) and kind_of(ask) == "go":
-        return ask.options[ask.recommended]
+        return ask.options[ask.recommended], len(turns)
     for n in range(len(turns) - 1, -1, -1):
         prompt = turns[n].prompt.strip()
-        if not prompt or parse_order(prompt) or _is_rats_own(prompt) or _norm(prompt).rstrip(".!") in _GO_AHEADS:
+        if not prompt or parse_order(prompt) or is_rats_own(prompt) or _norm(prompt).rstrip(".!") in _GO_AHEADS:
             continue
         before = turns[n - 1].response if n else ""
         if was_offered(prompt, before):
             _, ask = parse_ask(before)
             if ask is None or not is_whats_next(ask):
                 continue
-        return prompt
-    return ""
+        return prompt, n
+    return "", 0
 
 
 # ── what RAT sends ──────────────────────────────────────────────────────────
 
+def _goes_on(text: str) -> bool:
+    return is_rats_own(text) or _norm(text).rstrip(".!") in _GO_AHEADS
+
+
+def has_climbed(prompt: str, turns: Sequence[SessionTurn]) -> bool:
+    """Is `prompt` about a task that already moved up to a stronger model?"""
+    from rat.model_ladder import is_escalated
+
+    text = prompt.strip()
+    return is_escalated(text) or (_goes_on(text) and any(is_escalated(t.prompt) for t in turns[_goal_at(turns)[1]:]))
+
+
 def size_of(prompt: str, turns: Sequence[SessionTurn]) -> str:
     """The tier of the work a prompt stands for. "Continue" or "làm đi" is as big as the request it goes on with: sized
-    by its own words, the second half of a big task got a small task's cap and was cut again."""
+    by its own words, the second half of a big task got a small task's cap and was cut again. A task the cheap model could not
+    do is big, whatever its words say."""
     from rat.resource_policy import classify_task
 
     text = prompt.strip()
-    if text and (_is_rats_own(text) or _norm(text).rstrip(".!") in _GO_AHEADS):
+    if has_climbed(text, turns):
+        return "complex"
+    if _goes_on(text):
         text = goal_of(turns) or text
     return classify_task(text).tier if text else "routine"
 
