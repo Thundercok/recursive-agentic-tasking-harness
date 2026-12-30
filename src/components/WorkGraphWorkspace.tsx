@@ -202,6 +202,7 @@ import { chatItems, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } fro
 import { WeaponWheel } from './WeaponWheel';
 import { ContextMenu, type ContextMenuState } from './ContextMenu';
 import { GithubMetaMap } from './GithubMetaMap';
+import { chatNames, isUntangleChat, untangleDraft, untangleTitle } from '../engine/untangle';
 import { openGraphActions, parseGraphChatActions, summarizeGraphAction, withoutGraphBlocks, type GraphChatAction } from '../engine/graphChatActions';
 import { outOfTurns, type UsagePool } from '../engine/usage';
 import { agentName, modeAfterSend } from '../engine/turnSetup';
@@ -3084,78 +3085,42 @@ export function WorkGraphWorkspace({
     [activeRepo.nodes, activeRepo.repoId, commitOverlay, mutateArchive, shelvedIds, showToast, visibleNodes]
   );
 
+  /** Puts the question in the message box; nothing runs until the user sends it. */
   const handleUntangleGraph = useCallback(() => {
-    const waitingLines = waitingItems.filter((item) => visibleNodes.has(item.node.id)).slice(0, 12).map(
-      (item, i) =>
-        `${i + 1}. [id=${item.node.id}] [${item.repoId}] ${item.node.title}${item.node.needsYouQuestion ? ` — "${item.node.needsYouQuestion}"` : ''}`
-    );
-    const activeLines = activeRepo.nodes
-      .filter((n) => n.status !== 'done' && visibleNodes.has(n.id))
-      .slice(0, 16)
-      .map((n, i) => {
-        const files = (n.files ?? []).slice(0, 2).join(', ');
-        return `${i + 1}. [id=${n.id}] (${n.status}) ${n.title}${files ? ` · files: ${files}` : ''}`;
-      });
-    const prompt = [
-      `Help me untangle "${activeRepo.repoId}" and organize the graph cleanly (prefer grouping by folder or clear responsibility like Model / View / Controller when requested).`,
-      waitingLines.length > 0
-        ? `\nWaiting on me:\n${waitingLines.join('\n')}`
-        : '\nWaiting on me: none.',
-      activeLines.length > 0
-        ? `\nOpen nodes in ${activeRepo.repoId}:\n${activeLines.join('\n')}`
-        : '',
-      '\nExplain briefly what to clear first. When proposing canvas updates, include a fenced ```rat-graph JSON array using only valid node IDs above:',
-      '```rat-graph',
-      '[{"action":"group","title":"Folder or Layer","nodeIds":["id1","id2"]},{"action":"done","nodeId":"id3"}]',
-      '```',
-      'Supported actions: group (title, nodeIds), rename (nodeId, title), done (nodeId), reopen (nodeId), shelve (nodeId), bin (nodeId).',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const title = `Next & untangle · ${activeRepo.repoId}`;
-    const newId = newChatId();
-    const convId = onDispatchWorkStep({
-      repoId: activeRepo.repoId,
-      chatId: newId,
-      title,
-      prompt,
-      beside: [],
-      ...laneSettings,
+    const { repoId } = activeRepo;
+    const kept = drafts[NEW_TASK]?.trim();
+    // Onto the project itself, so the message starts a chat of its own there
+    setInspectedNodeId(null);
+    setInspectedShelvedKey(null);
+    setSelectedIds([]);
+    setSelectedDomainId(null);
+    setMapPlace(null);
+    setPickedFilePath(null);
+    setPickedPartId(null);
+    setHexResetTick((n) => n + 1);
+    setMobileRailOpen(false);
+    setNewChatIn(repoId);
+    if (kept && !kept.startsWith(untangleTitle(repoId))) {
+      showToast('Send or clear what is in the message box first.');
+    } else {
+      const inSight = (n: WorkNode) => visibleNodes.has(n.id) && !isUntangleChat(n);
+      setPromptDraft(
+        untangleDraft({
+          repoId,
+          waiting: waitingItems.map((w) => w.node).filter(inSight).slice(0, 12),
+          open: activeRepo.nodes.filter((n) => n.status !== 'done' && inSight(n)).slice(0, 16),
+          names: chatNames(visibleNodes),
+        }),
+        NEW_TASK
+      );
+    }
+    window.requestAnimationFrame(() => {
+      const box = promptInputRef.current;
+      box?.focus();
+      box?.setSelectionRange(0, 0); // read from its first line
+      if (box) box.scrollTop = 0;
     });
-    const newNode: WorkNode = {
-      id: newId,
-      repoId: activeRepo.repoId,
-      parentIds: [],
-      title,
-      summary: 'Untangling stuck nodes and proposing graph cleanup.',
-      status: 'running',
-      step: 'do',
-      agent: selectedAgent,
-      files: [],
-      rawInput: prompt,
-      rawLog: [{ id: `lg-${newId}`, role: 'user', content: prompt }],
-      conversationId: convId,
-      updatedMinutesAgo: 0,
-      createdOrder: activeRepo.nodes.length + 1,
-    };
-    commitOverlay(
-      (prev) => addWorkNodeInOverlay(prev, newNode),
-      'Started untangle chat.',
-      true
-    );
-    setSelectedIds([newId]);
-    setInspectedNodeId(newId);
-  }, [
-    activeRepo.nodes,
-    activeRepo.repoId,
-    commitOverlay,
-    laneSettings,
-    onDispatchWorkStep,
-    overlay.positions,
-    positionedById,
-    selectedAgent,
-    waitingItems, visibleNodes]);
+  }, [activeRepo, drafts, setPromptDraft, showToast, visibleNodes, waitingItems]);
   const handleUntangleGraphRef = useRef(handleUntangleGraph);
   handleUntangleGraphRef.current = handleUntangleGraph;
 
@@ -5481,7 +5446,7 @@ export function WorkGraphWorkspace({
         <button
           type="button"
           data-testid="rail-triage-btn"
-          title="Ask the model to untangle and update the graph (Alt+N)"
+          title="Write a message that asks what to clear first (Alt+N)"
           onClick={handleUntangleGraph}
           className="whitespace-nowrap font-mono text-[10.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
         >
@@ -7639,7 +7604,7 @@ export function WorkGraphWorkspace({
                           ? 'Next step, paste notes, or type / for CLI commands…'
                           : 'Describe a task, paste notes, or type / for RAT CLI…'
                   }
-                  className="max-h-28 min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13.5px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
+                  className={`${inspectedNode ? 'max-h-28' : 'max-h-44 [field-sizing:content]'} min-h-[38px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13.5px] leading-snug text-[var(--ink)] placeholder:text-[var(--muted)] outline-none`}
                 />
 
                 {pastedLineCount >= 3 && (

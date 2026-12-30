@@ -10,6 +10,7 @@ import {
 } from './line';
 import type { GraphBounds } from './graphLayout';
 import { WAITING_NOTE } from './repoTurn';
+import { isUntangleChat } from './untangle';
 import type { WorkspaceConversation, WorkspaceProject } from './workspaceStore';
 
 export const NODE_WIDTH = 248;
@@ -2236,7 +2237,7 @@ export function getWaitingNodesAcrossRepos(
       if (merged.binnedIds.has(key)) continue;
       const rec = merged.items[key];
       const vis: ItemVisibility = rec?.visibility ?? defaultVisibilityForNode(node);
-      if (vis !== 'active') continue;
+      if (vis !== 'active' || isUntangleChat(node)) continue;
       items.push({ repoId: repo.repoId, node });
     }
   }
