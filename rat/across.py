@@ -147,7 +147,8 @@ def open_in_projects(store: WorkspaceStore, folder: Path, parent_id: str, words:
             _make_chat(store, folder, cid, links[cid])
             opened.append(name)
         if not opened:
-            for cid in [c for c, link in links.items() if link.get("family") == family and link["status"] == "skipped"]:
+            # the Projects chat's own entry names the family too, with no status
+            for cid in [c for c, link in links.items() if link.get("family") == family and link.get("status") == "skipped"]:
                 del links[cid]  # nothing to wait for: the agent reads why from the command
     return opened, left
 
@@ -243,7 +244,10 @@ def _changes(copy: Path, command: str) -> str:
         try:
             code = proc.wait(COMMAND_S)
         except BaseException as exc:  # also when this process is stopped: nothing of the command stays behind
-            os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # not on Windows: the AttributeError left the command running
+            except (AttributeError, OSError):
+                proc.kill()
             proc.wait()
             if isinstance(exc, subprocess.TimeoutExpired):
                 return f"it took longer than {COMMAND_S} seconds"

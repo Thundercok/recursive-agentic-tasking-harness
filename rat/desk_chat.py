@@ -67,13 +67,13 @@ def made_files(turns: Sequence[SessionTurn], folder: Path) -> list[dict]:
             raw = unquote(next(g for g in m.groups() if g)).strip()
             if "://" in raw or raw in in_diffs or len(raw) > 1024:
                 continue
-            path = Path(raw).expanduser()
-            path = path if path.is_absolute() else folder / path
             try:
+                path = Path(raw).expanduser()  # "~=2.5" or "~bob/x" without such a user: RuntimeError
+                path = path if path.is_absolute() else folder / path
                 st = path.stat()
                 if path.is_file() and st.st_mtime >= since:
                     found[path.resolve()] = st.st_mtime
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):
                 continue
     home = folder.resolve()
     keep = [p for p in found if not (p.is_relative_to(home) and str(p.relative_to(home)) in in_diffs)]

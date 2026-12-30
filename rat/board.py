@@ -148,7 +148,10 @@ def repos_in(base: Path) -> list[Path]:
 def add_project(store: WorkspaceStore, folder: str) -> str:
     """Add the folder a person typed to the projects RAT knows; returns the name the web app calls it by."""
     text = folder.strip().strip("'\"")
-    path = Path(text).expanduser()
+    try:
+        path = Path(text).expanduser()
+    except RuntimeError:  # "~bob/code" for a user this machine does not have
+        raise ValueError(f"There is no folder at {text}.") from None
     if not text or not path.is_absolute():
         raise ValueError("Give the whole path of the folder, such as ~/code/my-app.")
     if not path.is_dir():
