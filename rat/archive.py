@@ -580,8 +580,92 @@ def set_archive_entry_state(
     return {"key": key, **asdict(updated)}
 
 
+def _is_chat_log(rel: Path) -> bool:
+    """A chat's own log in rat's state: sessions/<project>/<chat>.jsonl (or a project's old sessions/<project>.jsonl).
+    Everything else there (the state, settings, run log, locks, a chat's inbox, ledger or budget) is rat's own."""
+    parts = rel.parts
+    if len(parts) not in (2, 3) or parts[0] != "sessions" or rel.suffix.lower() != ".jsonl":
+        return False
+    return not rel.name.lower().endswith(".inbox.jsonl") and not rel.name.startswith((".", "_"))
+
+
+def _default_trash() -> tuple[Path | None, str]:
+    """(the trash folder, its kind): "mac" (~/.Trash), "freedesktop" ($XDG_DATA_HOME/Trash with files/ and info/,
+    what Linux file managers put back from) or "windows" (the Recycle Bin, through the shell; no folder)."""
+    if sys.platform == "darwin":
+        return Path.home() / ".Trash", "mac"
+    if sys.platform == "win32":
+        return None, "windows"
+    data = os.environ.get("XDG_DATA_HOME", "").strip()
+    base = Path(data) if data and Path(data).is_absolute() else Path.home() / ".local" / "share"
+    return base / "Trash", "freedesktop"
+
+
+def _to_mac_trash(target: Path, bin_dir: Path) -> Path:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    dest, n = bin_dir / target.name, 1
+    while dest.exists():
+        n += 1
+        dest = bin_dir / f"{target.stem} {n}{target.suffix}"
+    shutil.move(str(target), str(dest))
+    return dest
+
+
+def _to_freedesktop_trash(target: Path, bin_dir: Path) -> Path:
+    """The FreeDesktop.org trash: the file in files/, and info/<name>.trashinfo saying where it was and when, made
+    first and exclusively so that two deletes never take one name."""
+    from urllib.parse import quote  # noqa: PLC0415
+
+    files, info = bin_dir / "files", bin_dir / "info"
+    files.mkdir(parents=True, exist_ok=True)
+    info.mkdir(parents=True, exist_ok=True)
+    stem, suffix = (target.name, "") if target.is_dir() else (target.stem, target.suffix)
+    body = (f"[Trash Info]\nPath={quote(str(target.absolute()), safe='/')}\n"
+            f"DeletionDate={datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}\n").encode("utf-8")
+    n = 1
+    while True:
+        name = target.name if n == 1 else f"{stem}.{n}{suffix}"
+        record = info / f"{name}.trashinfo"
+        if not (files / name).exists():
+            try:
+                fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                fd = -1
+            if fd >= 0:
+                break
+        n += 1
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(body)
+        shutil.move(str(target), str(files / name))
+    except BaseException:
+        record.unlink(missing_ok=True)
+        raise
+    return files / name
+
+
+def _to_recycle_bin(target: Path) -> None:
+    """Windows: SHFileOperationW with FOF_ALLOWUNDO puts it in the Recycle Bin (ctypes, no package needed)."""
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    class _Op(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+    fo_delete, allow_undo, no_confirm, silent, no_error_ui = 0x0003, 0x0040, 0x0010, 0x0004, 0x0400
+    op = _Op(None, fo_delete, str(target.absolute()) + "\0", None, allow_undo | no_confirm | silent | no_error_ui,
+             False, None, None)
+    code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))  # type: ignore[attr-defined]
+    if code or op.fAnyOperationsAborted or target.exists():
+        raise OSError(f"the Recycle Bin did not take it (code {code})")
+
+
 def trash_entry(source: str, entry_id: str, *, roots: ArchiveRoots | None = None, trash: Path | None = None) -> dict:
-    """Move one conversation to the macOS Trash, where it can still be put back. An Antigravity one is a folder."""
+    """Move one conversation to the trash, where it can still be put back: ~/.Trash on macOS, the freedesktop trash on
+    Linux, the Recycle Bin on Windows (`trash`, a plain folder, replaces them). An Antigravity one is a folder. Of
+    rat's own state only a chat's log can go."""
     if source not in ("claude", "antigravity", "rat_state"):
         return {"ok": False, "error": f"Refusing to delete source {source!r}."}
     r = roots or default_roots()
@@ -590,17 +674,23 @@ def trash_entry(source: str, entry_id: str, *, roots: ArchiveRoots | None = None
     except (ValueError, FileNotFoundError) as exc:
         return {"ok": False, "error": str(exc)}
     root = _root_for(source, r).resolve()
+    if source == "rat_state" and not _is_chat_log(target.relative_to(root)):
+        return {"ok": False, "error": f"Only a chat's log can be deleted here; {entry_id} is rat's own state."}
     if source == "antigravity":
         target = root / target.relative_to(root).parts[0]
-    bin_dir = trash or Path.home() / ".Trash"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    dest, n = bin_dir / target.name, 1
-    while dest.exists():
-        n += 1
-        dest = bin_dir / f"{target.stem} {n}{target.suffix}"
-    shutil.move(str(target), str(dest))
+    bin_dir, kind = (trash, "mac") if trash is not None else _default_trash()
+    try:
+        if kind == "windows":
+            _to_recycle_bin(target)
+            dest = "Recycle Bin"
+        elif kind == "freedesktop":
+            dest = str(_to_freedesktop_trash(target, bin_dir))
+        else:
+            dest = str(_to_mac_trash(target, bin_dir))
+    except OSError as exc:
+        return {"ok": False, "error": f"Could not move it to the trash: {exc}"}
     bin_entry(f"{source}:{entry_id}", roots=r)
-    return {"ok": True, "trashed": str(dest)}
+    return {"ok": True, "trashed": dest}
 
 
 def bin_entry(key: str, *, roots: ArchiveRoots | None = None) -> dict:
