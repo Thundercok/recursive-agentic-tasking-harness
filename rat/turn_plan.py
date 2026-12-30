@@ -8,6 +8,7 @@ from pathlib import Path
 from rat import model_ladder
 from rat.adapters.base import Budget
 from rat.budget_guard import BudgetExceededError, evaluate_chat_budget
+from rat.context_controller import turn_seconds
 from rat.outcomes import RouteDecision, TurnOutcome
 from rat.resource_policy import classify_task
 from rat.turn_budget import turn_failed
@@ -102,7 +103,7 @@ def build_exec_kwargs(
     if ladder_plan is not None:
         kw["budget"] = Budget(
             max_steps=10,
-            max_seconds=default_timeout * (2 if ladder_plan.tier == "complex" else 1),  # its calls take about 8 s each
+            max_seconds=turn_seconds("build", ladder_plan.tier, default_timeout),
             turn_token_cap=ladder_plan.cap_tokens, max_model_calls=ladder_plan.max_model_calls,
         )
     return kw

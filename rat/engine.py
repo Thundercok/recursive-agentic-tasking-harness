@@ -24,6 +24,7 @@ from rat.config import WakeupConfig, load_config
 from rat.context_controller import (
     assess_topic_shift,
     default_turn_caps,
+    turn_seconds,
 )
 from rat.health import ChatHealth, evaluate_chat_health
 from rat.intent import assess_local_confidence, classify_intent
@@ -180,7 +181,7 @@ class WakeupEngine:
             cap_tok, cap_calls = default_turn_caps(mode, meta_tier)
             b = Budget(
                 max_steps=10,
-                max_seconds=self.cfg.default_timeout,
+                max_seconds=turn_seconds(mode, meta_tier, self.cfg.default_timeout),
                 turn_token_cap=cap_tok,
                 max_model_calls=cap_calls,
             )

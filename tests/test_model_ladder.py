@@ -60,7 +60,7 @@ def test_claude_model_calls_count_deduplicates_by_id() -> None:
 def test_big_profile_runs_each_tier_on_its_rung_up_to_the_ceiling() -> None:
     light, routine, complex_ = (ml.plan_turn(ON, t) for t in ("light", "routine", "complex"))
     assert (light.lane, light.model, light.cap_tokens) == ("agy-gemini", "gemini-4-neon-low", 20_000)
-    assert (routine.model, routine.cap_tokens) == ("gemini-4-neon-medium", 120_000)
+    assert (routine.model, routine.cap_tokens) == ("gemini-4-neon-medium", 300_000)
     # the default ceiling is rung 1: complex runs there, with the complex cap, and nothing asks
     assert complex_.model == "gemini-4-neon-medium" and complex_.ceiling == 1 and complex_.cap_tokens == 300_000
     assert ml.plan_turn(replace(ON, ceiling=2), "complex").model == "gemini-4-neon-high"
@@ -327,7 +327,7 @@ def test_engine_routes_by_rung_and_caps_the_turn(tmp_path: Path, monkeypatch) ->
     eng.execute_chat_turn(COMPLEX, work, "c", st, pinned_agent="agy-gemini")
     first = calls[-1]
     assert (first["agent"], first["model"]) == ("agy-gemini", "gemini-4-neon-medium")  # the default ceiling
-    assert first["budget"].turn_token_cap == 300_000 and first["budget"].max_model_calls == 32
+    assert first["budget"].turn_token_cap == 300_000 and first["budget"].max_model_calls == 40
     assert first["call_meta"]["route_reason"].startswith("ladder neon-medium")
     assert ml.escalate_instruction() not in first["prompt"]  # at the ceiling there is nowhere to climb
     ml.save_ladder(eng.store, work, "c", replace(ON, ceiling=2))

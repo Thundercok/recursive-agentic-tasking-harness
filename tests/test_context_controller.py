@@ -277,9 +277,9 @@ def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) ->
     monkeypatch.delenv("RAT_TURN_TOKEN_CAP", raising=False)
     monkeypatch.delenv("RAT_MAX_MODEL_CALLS", raising=False)
     assert default_turn_caps("ask", "routine") == (120_000, 8)
-    assert default_turn_caps("build", "light") == (100_000, 10)
-    assert default_turn_caps("build", "routine") == (180_000, 16)
-    assert default_turn_caps("build", "complex") == (400_000, 28)
+    assert default_turn_caps("build", "light") == (100_000, 15)
+    assert default_turn_caps("build", "routine") == (400_000, 40)
+    assert default_turn_caps("build", "complex") == (400_000, 40)
 
     monkeypatch.setenv("RAT_TURN_TOKEN_CAP", "0")
     monkeypatch.setenv("RAT_MAX_MODEL_CALLS", "8")
@@ -303,6 +303,13 @@ def test_default_turn_caps_env_and_engine_wiring(tmp_path: Path, monkeypatch) ->
     eng.execute_once("agy-claude", "inspect module", tmp_path, use_worktree=False, mode="build")
     assert seen_budgets[0].turn_token_cap is None
     assert seen_budgets[0].max_model_calls == 8
+
+    # A light turn, and one that only reads, keep the plain time limit; the others get twice that.
+    base = eng.cfg.default_timeout
+    for mode, tier, want in (("build", "light", 1), ("build", "routine", 2), ("build", "complex", 2), ("ask", "routine", 1),
+                             ("plan", "complex", 1)):
+        eng.execute_once("agy-claude", "inspect module", tmp_path, use_worktree=False, mode=mode, call_meta={"task_tier": tier})
+        assert seen_budgets[-1].max_seconds == base * want, (mode, tier)
 
     # execute_chat_turn preserves explicit 0 cache_read_tokens (not None) and footer surfaces safety cap stop
     monkeypatch.setenv("WAKEUP_NO_ASSIST", "1")

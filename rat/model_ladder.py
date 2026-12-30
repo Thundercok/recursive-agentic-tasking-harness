@@ -57,11 +57,13 @@ LANE_LADDERS: dict[str, tuple[Rung, ...]] = {
     ),
 }
 TIER_RUNG: dict[str, int] = {"light": 0, "routine": 1, "complex": 2}
-DEFAULT_CAPS: dict[str, int] = {"light": 20_000, "routine": 120_000, "complex": 300_000}
-# By tier, as for turns without a ladder. It was 15 for every size, and from 23 to 28 December that cut 10 of 13 big
-# Claude tasks in the middle; they needed 17 to 31 calls.
-DEFAULT_MODEL_CALLS: dict[str, int] = {"light": 15, "routine": 16, "complex": 32}
-OLD_MAX_MODEL_CALLS = 15  # what chats saved before that hold without the user having chosen it
+DEFAULT_CAPS: dict[str, int] = {"light": 20_000, "routine": 300_000, "complex": 300_000}
+# The caps stop runaways, not work. A size guessed from words says little about the calls a task takes: before there were
+# caps, 5% of Claude's turns took more than 16 and 1% more than 32, "routine" as often as "complex".
+DEFAULT_MODEL_CALLS: dict[str, int] = {"light": 15, "routine": 40, "complex": 40}
+# What chats saved with older defaults hold without the user having chosen it
+OLD_MAX_MODEL_CALLS = 15
+OLD_ROUTINE_CAP = 120_000
 DEFAULT_CEILING = 1  # sonnet / neon-medium / sonnet-medium: opus-class rungs only when the chat raises the ceiling
 TOP = max(len(r) for r in LANE_LADDERS.values()) - 1
 ESCALATED_MARK = "[Escalated from "
@@ -188,7 +190,7 @@ def plan_turn(
         rung, reason = min(int(kept), ceiling), "kept after climbing in this chat"
     caps = settings.caps or DEFAULT_CAPS
     rung_tier = TIERS[min(rung, len(TIERS) - 1)]
-    cap = max(int(caps.get(t, DEFAULT_CAPS.get(t, 120_000))) for t in (tier, rung_tier))
+    cap = max(int(caps.get(t, DEFAULT_CAPS[t])) for t in (tier, rung_tier))
     return LadderPlan(
         tier=tier, rung=rung, ceiling=ceiling, lane=rungs[rung].lane, model=rungs[rung].model,
         cap_tokens=cap, max_model_calls=settings.max_model_calls or DEFAULT_MODEL_CALLS[tier],
@@ -314,7 +316,7 @@ def load_ladder(store, project_dir: Path, chat_id: str = "default") -> LadderSet
     if isinstance(raw_caps, dict):
         for t in TIERS:
             v = raw_caps.get(t)
-            if isinstance(v, int) and v > 0:
+            if isinstance(v, int) and v > 0 and (t, v) != ("routine", OLD_ROUTINE_CAP):
                 caps[t] = v
     prof = d.get("profile")
     calls = d.get("max_model_calls")
