@@ -114,7 +114,7 @@ def test_two_desk_answers_at_once_both_succeed(tmp_path):
     assert not failures, f"{len(failures)} of 90 answer requests crashed; first: {failures[0]}"
 
 
-NODE_PATCH = ("server/ratCoreTreeRoutes.ts", "app.patch('/api/rat-core/trees/:id/nodes/:nodeId'")
+NODE_PATCH = "tree.patch_rat_core_trees_by_id_nodes_by_nodeid"  # rat/desk/tree.py
 
 
 def test_a_step_edit_from_the_desk_is_refused_while_a_terminal_run_holds_the_lock(tmp_path):
@@ -123,13 +123,13 @@ def test_a_step_edit_from_the_desk_is_refused_while_a_terminal_run_holds_the_loc
     run = waiting_run(state, tmp_path)
     payload = {"id": run.tree.id, "nodeId": "root", "patch": {"goal": "a new goal"}, "shouldResume": False}
     with T.running_lock(state, run.tree.id):
-        out = run_route(route_script(*NODE_PATCH), state, payload)
+        out = run_route(NODE_PATCH, state, payload)
         data = json.loads(out.stdout)
         run.emit("budget_raised", run.tree.root, "cap now $4.00")
     if data["ok"]:
         on_disk = json.loads(T.tree_file(state, run.tree.id).read_text())
         assert on_disk["root"]["goal"] == "a new goal", "the run's next save undid the Desk's edit"
     assert data.get("busy"), data
-    out = run_route(route_script(*NODE_PATCH), state, payload)  # once the run is over, the edit goes through
+    out = run_route(NODE_PATCH, state, payload)  # once the run is over, the edit goes through
     assert json.loads(out.stdout)["ok"], out.stdout
     assert json.loads(T.tree_file(state, run.tree.id).read_text())["root"]["goal"] == "a new goal"

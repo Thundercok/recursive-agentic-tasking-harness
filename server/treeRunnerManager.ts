@@ -1,6 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { killGroup, spawnGroup } from './childGroups.ts';
 import { ROOT_DIR } from './env.ts';
+import { pythonArgs, type DeskRoute } from './ratCoreExecutors.ts';
 
 export interface ActiveTreeRunner {
   treeId: string;
@@ -10,7 +11,8 @@ export interface ActiveTreeRunner {
 
 export interface TreeRunnerSpawnOptions {
   pyBin: string;
-  script: string;
+  /** A rat/desk route (`python -m rat.desk`) or, as before, a script (`python -c`). */
+  script: string | DeskRoute;
   stdinPayload: Record<string, unknown>;
   /** Called once when the runner ends, however it ends: what it wrote is on disk by then. */
   onExit?: () => void;
@@ -68,7 +70,7 @@ export function createTreeRunnerManager(deps: TreeRunnerManagerDeps = {}): TreeR
     }
 
     try {
-      const child = spawnFn(opts.pyBin, ['-u', '-c', opts.script], {
+      const child = spawnFn(opts.pyBin, ['-u', ...pythonArgs(opts.script)], {
         cwd: ROOT_DIR,
         env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' },
       });

@@ -18,11 +18,11 @@ import pytest
 
 from rat import tree as T
 from rat.tree import CallResult, CheckOutcome, Hooks, TreeRun, new_tree
-from tests.test_tree_desk_answer_race import route_script, run_route
+from tests.test_tree_desk_answer_race import run_route
 
 pytestmark = pytest.mark.skipif(T.fcntl is None, reason="needs flock")
 
-CANCEL = ("server/ratCoreTreeRoutes.ts", "app.post('/api/rat-core/trees/:id/cancel'")
+CANCEL = "tree.post_rat_core_trees_by_id_cancel"  # rat/desk/tree.py, in its own process: the run holds a lock here
 
 
 class LiveRun:
@@ -70,7 +70,7 @@ def test_a_desk_stop_during_a_terminal_run_stops_it_and_is_not_undone(tmp_path, 
     state = tmp_path / "state"
     live = LiveRun(state, tmp_path).start()
     try:
-        out = run_route(route_script(*CANCEL), state, {"id": live.tree.id, "targetStatus": mode})
+        out = run_route(CANCEL, state, {"id": live.tree.id, "targetStatus": mode})
         assert out.returncode == 0, out.stderr
         data = json.loads(out.stdout)
         assert data["ok"] and not data.get("pending"), data
@@ -92,7 +92,7 @@ def test_a_run_that_cannot_stop_yet_takes_the_request_later(tmp_path):
     state = tmp_path / "state"
     live = LiveRun(state, tmp_path, honour_cancel=False).start()
     try:
-        out = run_route(route_script(*CANCEL), state,
+        out = run_route(CANCEL, state,
                         {"id": live.tree.id, "targetStatus": "cancelled", "waitSeconds": 0.5})
         data = json.loads(out.stdout)
         assert data["ok"] and data.get("pending"), data
@@ -125,7 +125,7 @@ def test_cancel_with_no_live_run_writes_the_status_and_leaves_no_request(tmp_pat
     t.status = "failed"
     T.trees_dir(state).mkdir(parents=True)
     T.atomic_write_json(T.tree_file(state, t.id), t.to_dict())
-    out = run_route(route_script(*CANCEL), state, {"id": t.id, "targetStatus": "cancelled"})
+    out = run_route(CANCEL, state, {"id": t.id, "targetStatus": "cancelled"})
     data = json.loads(out.stdout)
     assert data["ok"] and not data.get("pending")
     assert on_disk(state, t.id)["status"] == "cancelled"
@@ -138,7 +138,7 @@ def test_a_finished_tree_is_not_relabelled(tmp_path):
     t.status, t.phase = "done", "end"
     T.trees_dir(state).mkdir(parents=True)
     T.atomic_write_json(T.tree_file(state, t.id), t.to_dict())
-    out = run_route(route_script(*CANCEL), state, {"id": t.id, "targetStatus": "cancelled"})
+    out = run_route(CANCEL, state, {"id": t.id, "targetStatus": "cancelled"})
     data = json.loads(out.stdout)
     assert data["ok"] and data["tree"]["status"] == "done"
     assert on_disk(state, t.id)["status"] == "done"
