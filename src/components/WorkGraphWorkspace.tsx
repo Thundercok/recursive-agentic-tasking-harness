@@ -3518,6 +3518,9 @@ export function WorkGraphWorkspace({
     };
   }, [openChatId]);
   const isReplyingInDeepChat = Boolean(inspectedNode);
+  /** The project's name is already on the page. */
+  const hereName = ['_inbox', 'Github'].includes(activeRepo.repoId) ? activeRepoName : 'this project';
+  const sunNamesIt = showMap && graphView === 'chats' && activeRepo.repoId !== 'Github';
   const chatIsNarrow = canvasSize.width < 768; // the chat then fills the canvas
   const deepChatStage = useMemo(
     () => computeDeepChatStage(canvasSize.width, canvasSize.height),
@@ -5441,60 +5444,32 @@ export function WorkGraphWorkspace({
         )}
       </div>
 
-      {/* Top Section: Waiting on you (1-3 cross-repo needs_you nodes + 1-click Triage flow) */}
-      {!noWorkYet && (
-        <>
-      <div className="flex items-center justify-between gap-2 px-3.5 pt-1 pb-1 text-[11px] font-medium text-[var(--muted)]">
-        <span>Waiting on you</span>
-        {waitingItems.length > 0 && (
-        <button
-          type="button"
-          data-testid="rail-triage-btn"
-          title="Write a message that asks what to clear first (Alt+N)"
-          onClick={handleUntangleGraph}
-          className="whitespace-nowrap font-mono text-[10.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-        >
-          {`Untangle (${waitingItems.length})`}
-        </button>
-        )}
-      </div>
-      <div className="px-2 pb-2 space-y-0.5">
-        {waitingItems.length === 0 ? (
-          <div className="px-2 py-1 text-[12px] text-[var(--muted)]">All clear</div>
-        ) : (
-          waitingItems.slice(0, 4).map(({ repoId, node }) => {
-            const isActive =
-              activeRepo.repoId === repoId && validSelectedIds.includes(node.id);
-            return (
-              <button
-                key={`${repoId}:${node.id}`}
-                type="button"
-                data-testid={`waiting-jump-${repoId}-${node.id}`}
-                onClick={() => handleOpenTriageItem({ repoId, node })}
-                className={`flex w-full flex-col rounded-[6px] px-2 py-1.5 text-left transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[var(--bg-hover)] text-[var(--ink)]'
-                    : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--ink)]'
-                }`}
-              >
-                <span className="flex items-center gap-1.5 text-[12px] font-medium leading-snug text-[var(--ink)]">
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{node.title}</span>
-                </span>
-                {node.id !== workspace.repos.find((r) => r.repoId === repoId)?.home?.id && (
-                  <span className="pl-3 text-[11px] text-[var(--muted)] truncate">
-                    {plateTitles[repoId] || shownRepoName(repoId)}
-                  </span>
-                )}
-              </button>
-            );
-          })
-        )}
-      </div>
-        </>
+      {/* How many chats wait; which ones is marked in the tree below, so no name is listed twice */}
+      {waitingItems.length > 0 && (
+        <div className="flex items-center justify-between gap-2 px-2 pb-1 text-[11px] font-medium">
+          <button
+            type="button"
+            data-testid="rail-waiting-next"
+            title={waitingItems.map((w) => w.node.title).join('\n')}
+            onClick={() => {
+              const at = waitingItems.findIndex((w) => w.node.id === inspectedNodeId);
+              handleOpenTriageItem(waitingItems[(at + 1) % waitingItems.length]);
+            }}
+            className="flex min-w-0 items-center gap-1.5 rounded-[6px] px-2 py-1 text-[12.5px] text-[var(--ink)] hover:bg-[var(--bg-hover)]/60 cursor-pointer"
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+            {waitingItems.length} waiting on you
+          </button>
+          <button
+            type="button"
+            data-testid="rail-triage-btn"
+            title="Write a message that asks what to clear first (Alt+N)"
+            onClick={handleUntangleGraph}
+            className="whitespace-nowrap px-1.5 text-[var(--accent)] hover:underline cursor-pointer"
+          >
+            Untangle
+          </button>
+        </div>
       )}
 
       {/* Recursive Tree: Inbox (no-project notes) + Github ▸ active plates ▸ quiet folded */}
@@ -5964,7 +5939,7 @@ export function WorkGraphWorkspace({
               type="button"
               onClick={() => setZoomRootId(null)}
               title={activeRepoName}
-              className={`hidden min-w-0 max-w-full truncate rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-editorial md:inline text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
+              className={`hidden min-w-0 max-w-full truncate rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-editorial ${sunNamesIt ? '' : 'md:inline'} text-[19px] font-normal tracking-[-0.01em] cursor-pointer ${
                 zoomBreadcrumb.length > 0
                   ? 'text-[var(--muted)] hover:text-[var(--ink)]'
                   : 'text-[var(--ink)]'
@@ -5989,7 +5964,7 @@ export function WorkGraphWorkspace({
               </span>
             ))}
             <span className={`ml-1 hidden rounded-[6px] ${showMap ? 'bg-transparent' : 'bg-[var(--bg)]'} font-mono text-[11.5px] tabular-nums text-[var(--muted)] sm:inline`}>
-              {visibleRepoNodes.length > 0 && `${visibleRepoNodes.length} step${visibleRepoNodes.length === 1 ? '' : 's'}`}
+              {!sunNamesIt && visibleRepoNodes.length > 0 && `${visibleRepoNodes.length} step${visibleRepoNodes.length === 1 ? '' : 's'}`}
               {frontierHiddenCount > 0 && (
                 <>
                   {' '}
@@ -7304,31 +7279,9 @@ export function WorkGraphWorkspace({
                   ×
                 </button>
               </AnswerChoices>
-              ) : (
+              ) : inspectedNode ? null : (
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12px]">
-                {inspectedNode ? (
-                  <>
-                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
-                      <span className="text-[var(--muted)]">Replying to</span>{' '}
-                      <span className="font-medium text-[var(--ink)]">
-                        {inspectedNode.title}
-                      </span>
-                    </span>
-                    <div className="flex shrink-0 items-center gap-2.5">
-                      <button
-                        type="button"
-                        aria-label="Close chat"
-                        onClick={() => {
-                          setInspectedNodeId(null);
-                          setSplitDrafts(null);
-                        }}
-                        className="text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  </>
-                ) : mapPart && selectedIds.length === 0 ? (
+                {mapPart && selectedIds.length === 0 ? (
                   <span className="min-w-0 truncate text-[var(--muted)]">
                     New task in <span className="font-medium text-[var(--ink)]">{mapPart.label}</span>
                   </span>
@@ -7443,7 +7396,7 @@ export function WorkGraphWorkspace({
                     <span className="min-w-0 truncate text-[var(--muted)]">
                       {toHomeChat ? 'To' : homeChat ? 'New chat in' : 'New task in'}{' '}
                       <span className="font-medium text-[var(--ink)]">
-                        {activeRepoName}
+                        {hereName}
                       </span>
                       {visibleRepoNodes.length > 0 && activeRepo.repoId !== 'Github' && (
                         <span className="ml-2 hidden sm:inline text-[11px]">· Click a step to go on from it</span>
@@ -7456,7 +7409,7 @@ export function WorkGraphWorkspace({
                         onClick={() => setNewChatIn(toHomeChat ? activeRepo.repoId : null)}
                         className="shrink-0 whitespace-nowrap text-[11.5px] text-[var(--muted)] hover:text-[var(--ink)] hover:underline cursor-pointer"
                       >
-                        {toHomeChat ? 'New chat' : `To ${activeRepoName} instead`}
+                        {toHomeChat ? 'New chat' : `To ${hereName} instead`}
                       </button>
                     )}
                   </>
@@ -7584,7 +7537,7 @@ export function WorkGraphWorkspace({
                   }}
                   placeholder={
                     inspectedNode
-                      ? `Reply to "${inspectedNode.title}"…`
+                      ? 'Reply…'
                       : confirmingPush
                       ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter runs it, Esc cancels`
                       : singleSelectedNeedsYou

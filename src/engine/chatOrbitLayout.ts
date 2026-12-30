@@ -276,7 +276,7 @@ export function computeChatOrbitLayout(
     cy: coreCy,
     r: coreR,
     edgeX,
-    titleLines: shortLines(project.replace(/-/g, ' '), Math.min(13, Math.floor(sunText / 11.5)), 3),
+    titleLines: shortLines(project.replace(/-/g, ' '), Math.min(13, Math.floor(sunText / 11.5)), 4),
     statsLines:
       chats.length === 0
         ? ['No chats yet']

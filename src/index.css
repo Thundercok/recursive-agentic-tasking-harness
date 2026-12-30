@@ -323,12 +323,10 @@ button:active:not(:disabled) {
 .orbit-sun-title { text-anchor: end; font-family: var(--font-serif) !important; font-size: 26px; fill: #FFF7F2; stroke: none !important; }
 .orbit-sun-about { text-anchor: end; font-size: 12px; fill: #F9DDD2; fill-opacity: .94; stroke: none !important; }
 .orbit-sun-back { text-anchor: end; font-size: 10px; font-weight: 600; letter-spacing: .16em; fill: #F9DDD2; fill-opacity: .84; stroke: none !important; }
-.orbit-sun-meta { text-anchor: end; font-size: 11px; font-weight: 500; fill: #FFF7F2; fill-opacity: .90; stroke: none !important; }
 .orbit-project-title { font-family: var(--font-serif); font-size: 21px; font-weight: 400; letter-spacing: -.01em; color: var(--ink); line-height: 1.2; }
 :root[data-theme="light"] .orbit-sun-title { fill: #2E140B; }
 :root[data-theme="light"] .orbit-sun-about,
-:root[data-theme="light"] .orbit-sun-back,
-:root[data-theme="light"] .orbit-sun-meta { fill: #4E2416; }
+:root[data-theme="light"] .orbit-sun-back { fill: #4E2416; }
 
 .orbit-body { cursor: pointer; outline: none; transition: opacity .18s ease; }
 .orbit-body.is-dim { opacity: .42; }

@@ -41,7 +41,7 @@ export interface ChatOrbitViewProps {
   onMenu: (e: MouseEvent, node: WorkNode, pastKey?: string) => void;
   /** A menu is open: the card of the chat under the pointer stays away. */
   menuOpen?: boolean;
-  /** Optional shortcut inside the right Core semicircle to jump straight to the Files (HexMap) view. */
+  /** Optional shortcut to jump straight to the Files (HexMap) view. */
   onOpenFiles?: () => void;
   /** Jump directly to a specific territory (`partId`) inside Files (`HexMap`). */
   onOpenTerritory?: (partId: string) => void;
@@ -299,7 +299,7 @@ export function ChatOrbitView({
         </g>
 
         {/* Right giant Core semicircle — Project identity + live chat summary */}
-        <g className={onOpenFiles ? 'cursor-pointer' : undefined} onClick={onOpenFiles}>
+        <g>
           <circle cx={core.cx} cy={core.cy} r={core.r * 1.44} fill="url(#cos-halo-warm)" opacity=".42" aria-hidden="true" />
           <circle cx={core.cx} cy={core.cy} r={core.r} fill="url(#cos-sun)" />
           <text x={textX} y={titleY - 26} className="orbit-sun-back">
@@ -315,11 +315,6 @@ export function ChatOrbitView({
               {line}
             </text>
           ))}
-          {onOpenFiles && (
-            <text x={textX} y={titleY + core.titleLines.length * titleLineH + 18 + core.statsLines.length * 16} className="orbit-sun-meta">
-              Open Files map →
-            </text>
-          )}
         </g>
 
         {/* Every planet IS a chat — rendered with editorial Saturn-wrap segmented progress rings */}

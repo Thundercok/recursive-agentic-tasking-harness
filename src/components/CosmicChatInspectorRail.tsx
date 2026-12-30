@@ -348,15 +348,9 @@ export function CosmicChatInspectorRail({
             </g>
           )}
         </svg>
-        <div className="mt-1 flex w-full items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--muted)]">
-          <span className="min-w-0 truncate">{isInbox ? 'Inbox star' : repoLabel}</span>
-          <span className="shrink-0 whitespace-nowrap" style={{ color: TONE_DOT[tone] }}>
-            {round > 1 ? `r${round} · ` : ''}
-            {formatNodeStatusLabel(node)}
-          </span>
-        </div>
-        <div className="mt-0.5 w-full text-center font-editorial text-[16px] leading-snug text-[var(--ink)]">
-          {node.title}
+        <div className="mt-1 font-mono text-[10px] uppercase tracking-[0.12em]" style={{ color: TONE_DOT[tone] }}>
+          {round > 1 ? `r${round} · ` : ''}
+          {formatNodeStatusLabel(node)}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--muted)]">
           <span>{agentName(node.agent)}</span>
