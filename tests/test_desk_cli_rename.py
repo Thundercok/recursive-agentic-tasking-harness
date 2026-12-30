@@ -21,7 +21,7 @@ from rat.store import WorkspaceStore
 from tests.test_tree_desk_answer_race import route_script
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI_ACTION = ("server/ratCoreDiagnosticsRoutes.ts", "app.post('/api/rat/cli-action'")
+CLI_ACTION = ("server/ratDiagnosticsChatCliRoutes.ts", "app.post('/api/rat/cli-action'")
 
 
 def _run(state: Path, payload: dict) -> dict:

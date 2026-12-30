@@ -40,7 +40,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_IMG_PREVIEW` | Inline image preview in the terminal; `0` turns it off. | `rat/commands/inline_view.py`, `rat/shell.py`, `rat/ui/text.py` |
 | `RAT_LADDER` | `big` or `small` turns on the model ladder without `/ladder`. | `rat/model_ladder.py` |
 | `RAT_LINKS` | `0` prints file paths as plain text instead of terminal links. | `rat/ui/text.py` |
-| `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |
+| `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratDiagnosticsChatCliRoutes.ts` |
 | `RAT_LOOP_LIMIT` | Used when `RAT_CLAUDE_LOOP_LIMIT` is not set. | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
 | `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex task; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
@@ -48,7 +48,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
 | `RAT_OLLAMA_COMMANDS` | Programs the Ollama tool loop's `run_command` may start besides its built-in allow-list, comma-separated (`deno test,just`); `*` lets it run any shell command. | `rat/tool_loop.py` |
 | `RAT_OLLAMA_TOOLS` | `0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop. | `rat/adapters/ollama.py` |
-| `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py`, `server/ratCoreDiagnosticsRoutes.ts` |
+| `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py`, `server/ratDiagnosticsChatCliRoutes.ts` |
 | `RAT_PREWARM` | `1` loads the local Ollama model and the radar index in the background when the shell starts. | `rat/shell.py` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py`, `server/artifactRoutes.ts` |
 | `RAT_PROJECTS_ROOT` | Web Desk: one more folder whose files preview, download and reveal may open (not the projects folder; that is `RAT_PROJECTS_DIR`). | `server/artifactRoutes.ts` |

@@ -1,6 +1,6 @@
 """The Web Desk's /tree write routes vs a run that is still going.
 
-POST /api/rat-core/trees/:id/answer (server/ratCoreDiagnosticsRoutes.ts) runs an inline Python script that loads the
+POST /api/rat-core/trees/:id/answer (server/ratDiagnosticsChatCliRoutes.ts) runs an inline Python script that loads the
 tree, edits it and writes it back, without the tree's running lock. A run that holds the lock (a `rat tree` in a
 terminal, or the Desk's own background resume) keeps its own copy in memory and saves it on every event, so the
 Desk's edit is undone and the two writers hand out the same event `seq`.
@@ -41,7 +41,7 @@ def route_script(ts_file: str, route: str, var: str = "script") -> str:
     return "\n".join(lines)
 
 
-ANSWER = ("server/ratCoreDiagnosticsRoutes.ts", "app.post('/api/rat-core/trees/:id/answer'")
+ANSWER = ("server/ratDiagnosticsChatCliRoutes.ts", "app.post('/api/rat-core/trees/:id/answer'")
 
 
 def run_route(script: str, state: Path, payload: dict) -> subprocess.CompletedProcess:
