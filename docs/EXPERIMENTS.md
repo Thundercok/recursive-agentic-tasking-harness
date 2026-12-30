@@ -167,4 +167,25 @@ Why: [the plan](superpowers/plans/2026-12-30-smart-and-cheap.md). Counted with `
 **Re-measure on 2027-01-08** with `uv run python tools/turn_waste.py`, minus the "live log only" column above.
 
 - Good: `cap_stops` under 5% of `turns`, and no new `unpriced_claude`. A model needs five priced runs in the last 500 rows before a stopped run of it gets an estimate.
-- Go back to smaller caps if the median tokens of a routine call rise by more than 20%: above 43,600 over all lanes, or 49,700 on the Claude lane.
+- Go back to smaller caps if a routine Sonnet call costs more than 20% above its median of $0.10 (33 calls since 23 December). Not by `tokens`, as was written here first: Claude's output is counted in full since the change below, so that number rises by itself.
+
+## False alarms and Claude's output (2026-12-30)
+
+**The verifier's "low".** Replayed with today's code on 2,764 kept runs, it called 1,038 of them (38%) doubtful. Of a sample read by hand, hardly any was a wrong claim.
+
+| Cause | Now |
+|:---|:---|
+| A tool's output is one line of JSON in the log, so "# pass 9" or "OK" on a line of its own was never found: 127 of 202 runs told "no evidence for the tests" had it | Each event is unfolded to its texts |
+| Only what a tool printed counted, so a quiet `git commit -q` or an edit outside the repo was no evidence | The commands and edits that worked count too |
+| "tiles are merged", "the canvas is released" read as git and a release | The line has to speak of git, or begin with the deed |
+| Every number was a claim, also "try 5 to 10 seeds" | Only a count of something done: "12 tests", "moved 120 rows" |
+
+- Low: 1,038 → about 440 runs (16%). The 500 runs taken from those without a remark got none, but for two that are now rejected.
+- Rejected for a test claim: 14 fewer, 3 new. The three are deliberate failures at the end of a run, so they are wrong too.
+- **Given up:** a made-up measurement ("45 ms") is no longer noticed. Files are the largest rest (398 remarks): files that are only mentioned, or were changed in an earlier turn.
+
+**Claude's output tokens** were logged at the figure a message starts with: 44,786 of 330,919 since 23 December. Now the one at its end is taken, and list prices ($4 per million cache write, $0.10 cache read, $10 output, $3.20 input) give the CLI's own price within 1% on 41 of 41 Sonnet runs.
+
+- With the real figures, 58 Sonnet calls cost $10.95: about half is new context, 30% output, 20% re-reading. The table "Where the dollars go" above has too little output.
+- The 17 stopped runs cost $6.81, not $6.19. Rows logged before this keep the low figure, so an estimate for a stopped run is somewhat high until 250 newer runs are in the log.
+- Repeated reading is not worth a fix: 7% of what tools returned was already in the same thread.

@@ -157,6 +157,9 @@ class _ModelCalls:
         self._split: dict[str, TokenSplit] = {}
         self._unmetered: set[str] = set()
         self._anon = 0
+        self._open: dict[object, str] = {}  # the message now streaming, per chat (a helper has its own)
+        self._first: dict[str, dict] = {}  # each message's usage as it began
+        self._ended: set[str] = set()
 
     def observe(self, msg: object) -> None:
         mid = msg.get("id") if isinstance(msg, dict) else None
@@ -166,6 +169,29 @@ class _ModelCalls:
             key = f"anon-{self._anon}"
             self._anon += 1
         usage = msg.get("usage") if isinstance(msg, dict) else None
+        if key in self._ended:
+            return
+        if isinstance(usage, dict):
+            self._first[key] = usage
+        self._note(key, usage)
+
+    def observe_stream(self, ev: dict) -> dict:
+        """A message's usage at its start says an output of a few tokens; the real one comes with its last delta.
+        Returns the inner event."""
+        inner = ev.get("event")
+        if not isinstance(inner, dict):
+            return {}
+        chat = ev.get("parent_tool_use_id")
+        if inner.get("type") == "message_start":
+            mid = (inner.get("message") or {}).get("id")
+            self._open[chat] = mid if isinstance(mid, str) else ""
+        elif inner.get("type") == "message_delta" and isinstance(inner.get("usage"), dict):
+            if (mid := self._open.get(chat)) and mid in self._first:
+                self._ended.add(mid)
+                self._note(mid, {**self._first[mid], **inner["usage"]})
+        return inner
+
+    def _note(self, key: str, usage: object) -> None:
         if isinstance(usage, dict):
             self._unmetered.discard(key)
             self._usage[key] = _context_size(usage)[0] or 0
@@ -536,7 +562,7 @@ class ClaudeCodeAdapter(AgentAdapter):
 
                     et = ev.get("type")
                     if et == "stream_event":
-                        inner = _start_paragraph(ev.get("event") or {}, streamed_parts, on_delta)
+                        inner = _start_paragraph(calls.observe_stream(ev), streamed_parts, on_delta)
                         if isinstance(inner, dict) and inner.get("type") == "content_block_delta":
                             d = inner.get("delta") or {}
                             if isinstance(d, dict) and d.get("type") == "text_delta" and isinstance(d.get("text"), str):
