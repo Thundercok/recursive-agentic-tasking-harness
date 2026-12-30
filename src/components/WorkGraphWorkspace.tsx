@@ -5911,22 +5911,18 @@ export function WorkGraphWorkspace({
                   shortcut: '⌥N',
                   onSelect: () => handleUntangleGraph(),
                 },
-                {
-                  id: 'autogroup',
-                  label: 'Group by folder',
-                  onSelect: () => void runSlashRef.current('/autogroup'),
-                },
+                ...(cardsShown
+                  ? [{ id: 'autogroup', label: 'Group by folder', onSelect: () => void runSlashRef.current('/autogroup') }]
+                  : []),
                 {
                   id: 'sync',
                   label: 'Sync quota',
                   dividerBefore: true,
                   onSelect: () => onRefreshUsage?.(),
                 },
-                {
-                  id: 'fit',
-                  label: 'Fit graph',
-                  onSelect: () => fitGraphToViewport(layout.bounds, true),
-                },
+                ...(cardsShown
+                  ? [{ id: 'fit', label: 'Fit graph', onSelect: () => fitGraphToViewport(layout.bounds, true) }]
+                  : []),
               ],
             });
           }}
@@ -6315,19 +6311,13 @@ export function WorkGraphWorkspace({
                 aria-haspopup="menu"
                 aria-expanded={canvasMenuOpen}
                 onClick={() => setCanvasMenuOpen((v) => !v)}
-                className={`relative px-2.5 py-1 rounded-r-[7px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer ${
+                className={`px-2.5 py-1 rounded-r-[7px] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] whitespace-nowrap cursor-pointer ${
                   canvasMenuOpen ? 'bg-[var(--bg-subtle)] text-[var(--ink)]' : ''
                 }`}
               >
                 <span aria-hidden="true" className="tracking-wider font-medium">
                   ⋯
                 </span>
-                {(canvasViewMode === 'frontier' || activeRepoHasCollapsed || !liveWatch) && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
-                  />
-                )}
               </button>
             </div>
 
@@ -6388,6 +6378,21 @@ export function WorkGraphWorkspace({
                     {loading ? '…' : '↻'}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canvas-simplify-btn"
+                  disabled={assistBusy === 'simplify'}
+                  onClick={() => {
+                    setCanvasMenuOpen(false);
+                    void handleAiSimplifyRepo();
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
+                >
+                  <span>{assistBusy === 'simplify' ? 'Simplifying…' : 'Simplify titles'}</span>
+                </button>
+                {cardsShown && (
+                <>
                 <div className="my-1 h-px bg-[var(--border)]" />
                 <button
                   type="button"
@@ -6420,19 +6425,6 @@ export function WorkGraphWorkspace({
                   className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <span>{activeRepoHasCollapsed ? 'Expand done' : 'Collapse done'}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="canvas-simplify-btn"
-                  disabled={assistBusy === 'simplify'}
-                  onClick={() => {
-                    setCanvasMenuOpen(false);
-                    void handleAiSimplifyRepo();
-                  }}
-                  className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] disabled:opacity-45 cursor-pointer"
-                >
-                  <span>{assistBusy === 'simplify' ? 'Simplifying…' : 'Simplify titles'}</span>
                 </button>
                 <button
                   type="button"
@@ -6478,6 +6470,8 @@ export function WorkGraphWorkspace({
                     {minimapVisible ? 'On' : layout.nodes.length > 15 ? 'Auto' : 'Off'}
                   </span>
                 </button>
+                </>
+                )}
               </div>
             )}
           </div>
