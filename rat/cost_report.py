@@ -28,12 +28,13 @@ def _local_day(stamp: str, tz: tzinfo | None) -> str:
 
 def summarize(entries: list[RunLogEntry], days: int = 7, now: datetime | None = None,
               tz: tzinfo | None = None) -> dict:
-    """{"by_day": {day: {model: usd}}, "total": usd, "runs": n, "unpriced": n} for the last `days` days, by the
+    """{"by_day": {day: {model: usd}}, "total": usd, "runs": n, "unpriced": n, "estimated": usd} for the last `days` days, by the
     calendar of `tz` (the machine's local time zone when None)."""
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     cutoff = (now - timedelta(days=days - 1)).date().isoformat()
     by_day: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     runs = unpriced = 0
+    estimated = 0.0
     for e in entries:
         day = _local_day(e.timestamp, tz) if e.timestamp else ""
         if not day or day < cutoff:
@@ -42,13 +43,17 @@ def summarize(entries: list[RunLogEntry], days: int = 7, now: datetime | None = 
             unpriced += 1
             continue
         runs += 1
+        estimated += e.cost_usd if e.cost_source == "estimated" else 0.0
         by_day[day][e.model or f"{lane_name(e.agent)} (default)"] += e.cost_usd
     total = sum(v for m in by_day.values() for v in m.values())
-    return {"by_day": {d: dict(m) for d, m in sorted(by_day.items())}, "total": total, "runs": runs, "unpriced": unpriced}
+    return {"by_day": {d: dict(m) for d, m in sorted(by_day.items())}, "total": total, "runs": runs, "unpriced": unpriced,
+            "estimated": estimated}
 
 
 def format_report(s: dict, days: int) -> str:
     lines = [f"cost, last {days} days: ${s['total']:.2f} over {s['runs']} priced runs"]
+    if s.get("estimated"):
+        lines.append(f"  of which ${s['estimated']:.2f} estimated: runs RAT stopped, which report no price")
     for day, models in s["by_day"].items():
         lines.append(f"  {day}  ${sum(models.values()):7.2f}")
         for m, usd in sorted(models.items(), key=lambda x: -x[1]):

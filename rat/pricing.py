@@ -7,8 +7,15 @@ No prices ship with rat: provider prices change and AGY bills in quota, not doll
 from __future__ import annotations
 
 import json
+import statistics
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from rat.adapters.base import TokenSplit
+    from rat.runlog import RunLogEntry
 
 
 def load_prices(path: Path) -> dict[str, float]:
@@ -36,6 +43,28 @@ def estimate_cost(prices: dict[str, float], model: str, agent: str, billable_tok
         if keys:
             return round(prices[max(keys, key=len)] * billable_tokens / 1_000_000, 6)
     return None
+
+
+MIN_PRICED = 5  # fewer priced runs of a model say too little about its rate
+
+
+def _weight(uncached: int | None, output: int | None, cache_write: int | None, cache_read: int | None) -> int:
+    """A run's tokens on one scale: what each kind costs next to a cache read (docs/EXPERIMENTS.md)."""
+    return 32 * (uncached or 0) + 100 * (output or 0) + 40 * (cache_write or 0) + (cache_read or 0)
+
+
+def estimate_from_split(split: TokenSplit, model: str, priced: Iterable[RunLogEntry]) -> float | None:
+    """Dollars of a run that reported none (RAT stopped it before the CLI's last event), at the median rate of the runs
+    of `model` that the CLI priced; None with fewer than MIN_PRICED of those."""
+    weight = _weight(split.input, split.output, split.cache_write, split.cache_read)
+    rates = []
+    for e in priced:
+        if model and e.model == model and e.cost_usd and e.cost_source not in ("estimated", "table"):
+            if w := _weight(e.input_tokens, e.output_tokens, e.cache_write_tokens, e.cache_read_tokens):
+                rates.append(e.cost_usd / w)
+    if not weight or len(rates) < MIN_PRICED:
+        return None
+    return round(statistics.median(rates) * weight, 6)
 
 
 # Prompt-cache prices as multiples of a model's base input price, from Anthropic's price page
