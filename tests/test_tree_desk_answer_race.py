@@ -1,19 +1,17 @@
 """The Web Desk's /tree write routes vs a run that is still going.
 
-POST /api/rat-core/trees/:id/answer (server/ratDiagnosticsChatCliRoutes.ts) runs an inline Python script that loads the
+POST /api/rat-core/trees/:id/answer (rat/desk/chat_cli.py, run by server/ratDiagnosticsChatCliRoutes.ts) loads the
 tree, edits it and writes it back, without the tree's running lock. A run that holds the lock (a `rat tree` in a
 terminal, or the Desk's own background resume) keeps its own copy in memory and saves it on every event, so the
 Desk's edit is undone and the two writers hand out the same event `seq`.
 
-These tests run the route's own script, cut out of the TypeScript source, as the server does (python -c, payload on
-stdin), so they test the shipped code, not a copy of it.
+These tests run the route as the server does (`python -m rat.desk <route>`, payload on stdin), each in its own
+process, so they test the shipped code, not a copy of it.
 """
 from __future__ import annotations
 
-import ast
 import json
 import os
-import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -28,30 +26,15 @@ ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(T.fcntl is None, reason="needs flock")
 
 
-def route_script(ts_file: str, route: str, var: str = "script") -> str:
-    """The Python lines of `const <var> = [ ... ].join('\\n')` that follow `route` in `ts_file`."""
-    src = (ROOT / ts_file).read_text(encoding="utf-8")
-    start = src.index(f"const {var} = [", src.index(route))
-    end = src.index("].join('\\n')", start)
-    lines = []
-    for raw in src[start + len(f"const {var} = ["):end].splitlines():
-        s = raw.strip()
-        if not s or s.startswith("//"):
-            continue
-        lines.append(ast.literal_eval(s.rstrip(",")))
-    return "\n".join(lines)
-
-
 ANSWER = "chat_cli.post_rat_core_trees_by_id_answer"  # rat/desk/chat_cli.py
 
 
 def run_route(script: str, state: Path, payload: dict) -> subprocess.CompletedProcess:
     """Run a route in its own process, as the server does: these tests are about two processes at once (the run's
     lock, two answers together), so the route must not share this one. `script` is a rat.desk route
-    ("<module>.<function>", run as `python -m rat.desk`) or a script cut out of the TypeScript."""
+    ("<module>.<function>", run as `python -m rat.desk`)."""
     env = dict(os.environ, RAT_STATE_DIR=str(state), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8")
-    argv = ["-m", "rat.desk", script] if re.fullmatch(r"\w+\.\w+", script) else ["-c", script]
-    return subprocess.run([sys.executable, *argv], input=json.dumps(payload), capture_output=True, text=True,
+    return subprocess.run([sys.executable, "-m", "rat.desk", script], input=json.dumps(payload), capture_output=True, text=True,
                           env=env, cwd=str(ROOT), timeout=60)
 
 
