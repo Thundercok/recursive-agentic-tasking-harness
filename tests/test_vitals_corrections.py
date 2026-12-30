@@ -35,6 +35,7 @@ def test_ordinary_requests_are_not_corrections(text: str) -> None:
     "not what i'd want",
     "you broke the build",
     "I said use tabs",
+    "you fucked this up pretty bad",
 ])
 def test_real_corrections_are_caught(text: str) -> None:
     assert is_correction(text) is True

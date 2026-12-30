@@ -346,3 +346,45 @@ def test_claude_turn_with_untracked_audit_still_learns_from_its_stream(tmp_path:
                 cancelled=False, extract_state=False)
     saved = load_skills(skills_path_for(workdir, cfg=cfg))
     assert len(saved) == 1 and [st.tool for st in saved[0].steps] == ["Write"]
+
+
+def _record_verified(tmp_path: Path, monkeypatch, request: str, reply: str) -> tuple[list[str], list[str], list[str]]:
+    """Record a verified turn that edited a file. The skills saved, the replies read for the ledger, the ledger's files."""
+    from rat import turn_record
+    from rat.adapters.base import AgentResult
+    from rat.outcomes import TurnOutcome
+    from rat.store import WorkspaceStore
+    from rat.verifier import VerificationReport
+
+    cfg = WakeupConfig(state_dir=tmp_path / "state")
+    workdir = tmp_path / "repo"
+    workdir.mkdir()
+    read: list[str] = []
+    monkeypatch.setattr("rat.skills.load_config", lambda: cfg)
+    monkeypatch.setattr(turn_record.shutil, "which", lambda name: "/bin/ollama")
+    monkeypatch.setattr(turn_record.threading, "Thread", lambda target, daemon=None: SimpleNamespace(start=target))
+    monkeypatch.setattr(turn_record, "extract_ollama_events", lambda request, response, **kw: read.append(response) or [])
+    store = WorkspaceStore(cfg)
+    res = AgentResult(stdout="", stderr="", exit_code=0, agent_name="ollama",
+                      diff="diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-a\n+b\n",
+                      tool_trace=[ToolTraceEntry(1, "run_command", {"cmd": "pytest -q"}, True, "1 passed", 0.2)])
+    out = TurnOutcome("t", res, VerificationReport(status="verified"), tmp_path / "raw", reply)
+    record_turn(store, None, workdir, "c", request, out, {}, cancelled=False, extract_state=True)
+    return ([s.title for s in load_skills(skills_path_for(workdir, cfg=cfg))], read,
+            list(store.get_session_state(workdir, chat_id="c").files))
+
+
+def test_a_turn_that_worked_is_learned_from(tmp_path: Path, monkeypatch) -> None:
+    request = "add a header to every page of the report"
+    skills, read, files = _record_verified(tmp_path, monkeypatch, request, "Header added.")
+    assert skills == [request] and read == ["Header added."] and files == ["a.py"]
+
+
+def test_nothing_is_learned_from_a_turn_the_model_gave_back(tmp_path: Path, monkeypatch) -> None:
+    skills, read, files = _record_verified(tmp_path, monkeypatch, "add a header to every page of the report", "ESCALATE: many documents")
+    assert skills == [] and read == [] and files == ["a.py"]
+
+
+def test_a_correction_is_no_skill_but_its_facts_are_kept(tmp_path: Path, monkeypatch) -> None:
+    skills, read, files = _record_verified(tmp_path, monkeypatch, "you fucked this up pretty bad", "Restored the header.")
+    assert skills == [] and read == ["Restored the header."] and files == ["a.py"]
