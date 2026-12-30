@@ -3,6 +3,7 @@ import { ALLOWED_RAT_CORE_AGENTS } from './env.ts';
 import { secretRefusal } from './secretGuard.ts';
 import type { createRatCoreExecutors, PythonRunnerConfig } from './ratCoreExecutors.ts';
 import { defaultTreeRunnerManager, type TreeRunnerManager } from './treeRunnerManager.ts';
+import { CHAT_VIEW_KEYS, getRatReadCache, invalidateAround } from './ratReadCache.ts';
 
 export const TREE_ID_RE = /^[a-f0-9]{4,32}$/;
 export const NODE_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -39,6 +40,7 @@ export function registerRatCoreTreeRoutes(
   runnerManager: TreeRunnerManager = defaultTreeRunnerManager
 ): void {
   const { runRatCorePython } = executors;
+  const cache = getRatReadCache(executors);
   const pyBin = pythonRunner?.bin || process.env.RAT_PYTHON_BIN?.trim() || 'python3';
 
   function startTreeBackgroundResume(treeId: string, builder: string | null) {
@@ -46,6 +48,8 @@ export function registerRatCoreTreeRoutes(
       pyBin,
       script: buildResumePythonScript(),
       stdinPayload: { id: treeId, builder },
+      // The run edits files and chats for minutes after the 202: drop what the Desk read before it ended.
+      onExit: () => cache.invalidateAll(),
     });
   }
 
@@ -56,6 +60,7 @@ export function registerRatCoreTreeRoutes(
       res.status(400).json({ ok: false, error: 'Invalid tree id.' });
       return;
     }
+    invalidateAround(cache, res);
 
     const body = (req.body ?? {}) as { builder?: unknown };
     let builder: string | null = null;
@@ -161,6 +166,7 @@ export function registerRatCoreTreeRoutes(
       res.status(400).json({ ok: false, error: 'Invalid tree id.' });
       return;
     }
+    invalidateAround(cache, res, CHAT_VIEW_KEYS);
 
     const body = (req.body ?? {}) as { mode?: unknown };
     const mode = body.mode === 'cancel' ? 'cancelled' : 'paused';
@@ -263,6 +269,7 @@ export function registerRatCoreTreeRoutes(
       res.status(400).json({ ok: false, error: 'Invalid tree id.' });
       return;
     }
+    invalidateAround(cache, res, CHAT_VIEW_KEYS);
 
     const body = (req.body ?? {}) as {
       decision?: unknown;

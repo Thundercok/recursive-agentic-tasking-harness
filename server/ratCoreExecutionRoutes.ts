@@ -1,4 +1,5 @@
 import type { Express } from 'express';
+import { CHAT_VIEW_KEYS, getRatReadCache, invalidateAround } from './ratReadCache.ts';
 import { MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
 import { runGroup } from './childGroups.ts';
@@ -122,6 +123,9 @@ export function registerRatCoreExecutionRoutes(
   const execTimeoutMs = opts.execTimeoutMs ?? 12000;
   const heartbeatMs = opts.heartbeatMs ?? 15000;
   const { runRatCorePython, runRatCorePythonStream } = executors;
+  // A turn, /undo or a rat command may change any chat or file; /trim and /handoff rewrite one chat. Each drops what
+  // the Desk read before it, now and when it ends (reads used to stay stale for their whole 1.2–8 s TTL).
+  const cache = getRatReadCache(executors);
 
   // 1. Execute single routed/pinned run OR multi-agent --race on isolated worktrees (JSON)
   app.post('/api/rat-core/run', async (req, res) => {
@@ -130,6 +134,7 @@ export function registerRatCoreExecutionRoutes(
       res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: parsed.error });
       return;
     }
+    invalidateAround(cache, res);
 
     const { prompt, pinnedAgent, raceAgents, model, effort, mode, bypassDiet } = parsed;
 
@@ -194,6 +199,7 @@ export function registerRatCoreExecutionRoutes(
       res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: parsed.error });
       return;
     }
+    invalidateAround(cache, res);
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -317,6 +323,7 @@ export function registerRatCoreExecutionRoutes(
       res.status(400).json({ ok: false, available: true, summary: '', tokens_before: 0, tokens_after: 0, used_ollama: false, reason: NAME_THE_CHAT });
       return;
     }
+    invalidateAround(cache, res, CHAT_VIEW_KEYS);
     const script = [
       'import json, sys',
       'from rat.config import load_config',
@@ -369,6 +376,7 @@ export function registerRatCoreExecutionRoutes(
       res.status(400).json({ ok: false, available: true, tokens_before: 0, tokens_after: 0, saved: 0, reason: NAME_THE_CHAT });
       return;
     }
+    invalidateAround(cache, res, CHAT_VIEW_KEYS);
     const script = [
       'import json, sys',
       'from rat.config import load_config',
@@ -411,6 +419,7 @@ export function registerRatCoreExecutionRoutes(
 
   // 3. Safe non-destructive reverse-patch check & apply
   app.post('/api/rat-core/undo', async (req, res) => {
+    invalidateAround(cache, res);
     const body = (req.body ?? {}) as { patch?: unknown; apply?: unknown; taskId?: unknown };
     const patch = typeof body.patch === 'string' ? body.patch : '';
     const apply = body.apply === true;
@@ -460,6 +469,7 @@ export function registerRatCoreExecutionRoutes(
 
   // 4. RAT Local Python CLI Bridge (rat.cli/1 envelope + exit code 0/1/2/3 preservation)
   app.post('/api/rat/exec', async (req, res) => {
+    invalidateAround(cache, res);
     const startedAt = Date.now();
     const parsed = sanitizeArgv((req.body as { argv?: unknown })?.argv);
     if (!parsed.ok) {

@@ -12,6 +12,8 @@ export interface TreeRunnerSpawnOptions {
   pyBin: string;
   script: string;
   stdinPayload: Record<string, unknown>;
+  /** Called once when the runner ends, however it ends: what it wrote is on disk by then. */
+  onExit?: () => void;
 }
 
 export interface TreeRunnerManagerDeps {
@@ -78,9 +80,14 @@ export function createTreeRunnerManager(deps: TreeRunnerManagerDeps = {}): TreeR
       };
       active.set(treeId, entry);
 
+      let ended = false;
       const cleanup = () => {
         if (active.get(treeId) === entry) {
           active.delete(treeId);
+        }
+        if (!ended) {
+          ended = true;
+          opts.onExit?.();
         }
       };
 
