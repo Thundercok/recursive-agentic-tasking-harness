@@ -265,6 +265,26 @@ def _mcp_args(workdir: Path) -> list[str]:
         args.extend(["--mcp-config", str(proj)])
     return args
 
+
+# Claude Code's tools that no turn of RAT called in 2,075 runs: artifacts, schedules, worktrees (RAT makes its own), notebooks,
+# notifications. Their definitions go along on every call.
+UNUSED_TOOLS = ("Artifact", "ArtifactComments", "ArtifactData", "CronCreate", "CronDelete", "CronList", "DesignSync", "EnterWorktree",
+                "ExitWorktree", "ListAgents", "McpTaskCheck", "NotebookEdit", "PushNotification", "RemoteTrigger", "ReportFindings",
+                "SendMessage")
+
+
+def _tool_args() -> list[str]:
+    """`--disallowedTools` with the tools that turns never use (RAT_CLAUDE_TOOLS=all: keep them).
+
+    Measured on Sonnet: a new thread starts with 12.1k tokens instead of 30.4k. `--tools` with a list of the used ones left
+    15.0k: without ToolSearch every tool on it is sent in full. The list is the same in every mode, since another one makes
+    the cached thread worthless.
+    """
+    if os.environ.get("RAT_CLAUDE_TOOLS") == "all" or os.environ.get("RAT_CLAUDE_USER") == "1":
+        return []
+    return ["--disallowedTools", ",".join(UNUSED_TOOLS)]
+
+
 EXPLORE_HINT = (
     "Send every look-up you can already name in one message: several Read/Grep/Glob calls at once, "
     "or one Bash command. Read only the lines you need."
@@ -436,7 +456,7 @@ class ClaudeCodeAdapter(AgentAdapter):
         if self.lean_mode:
             cmd.append("--disable-slash-commands")
             cmd.extend(_mcp_args(workdir))
-            cmd.extend(_settings_args())
+            cmd.extend(_tool_args() + _settings_args())
             cmd.extend(_guard_settings_args())
         if streaming:
             if live_stream_input:

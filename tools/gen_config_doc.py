@@ -69,6 +69,7 @@ WHAT = {
     "RAT_LOOP_TOKEN_BUDGET": "No escalation to another lane once a turn's attempts spent this many tokens. "
                              "Default `400000`.",
     "RAT_CLAUDE_HELPERS": "`1` adds the Haiku `scout` and `runner` subagents on non-Haiku Claude turns. Default off.",
+    "RAT_CLAUDE_TOOLS": "`all` gives Claude turns every tool of Claude Code, also the ones no coding turn has used.",
     "RAT_CLAUDE_MCP": "`1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`.",
     "RAT_CLAUDE_USER": "`1` lets Claude turns load your user-level Claude settings too (your CLAUDE.md is always kept).",
     "RAT_CLAUDE_STREAM_INPUT": "`0` stops sending a message you type during a Claude turn into that running turn.",

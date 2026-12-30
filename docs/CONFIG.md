@@ -27,6 +27,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CLAUDE_LOOP_LIMIT` | Claude turn stops after this many identical tool calls in a row (a stuck loop). Default `4`; `0` never stops it. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_MCP` | `1` lets Claude turns load all your MCP servers, not only the project's `.mcp.json`. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_STREAM_INPUT` | `0` stops sending a message you type during a Claude turn into that running turn. | `rat/adapters/claude_code.py`, `rat/runtime.py` |
+| `RAT_CLAUDE_TOOLS` | `all` gives Claude turns every tool of Claude Code, also the ones no coding turn has used. | `rat/adapters/claude_code.py` |
 | `RAT_CLAUDE_USER` | `1` lets Claude turns load your user-level Claude settings too (your CLAUDE.md is always kept). | `rat/adapters/claude_code.py`, `rat/turn_context.py` |
 | `RAT_CLI_ENTRY` | Web Desk: a different rat entry point to run instead of `-m rat`. | `server/ratCoreExecutors.ts` |
 | `RAT_CONTEXT_POLICY` | `0` stops rat from starting a fresh agent conversation when resuming the old one would cost more (idle cache, bloated thread). | `rat/context_controller.py` |

@@ -204,3 +204,22 @@ Why: [the plan](superpowers/plans/2026-12-30-smart-and-cheap.md). Counted with `
 - With the real figures, 58 Sonnet calls cost $10.95: about half is new context, 30% output, 20% re-reading. The table "Where the dollars go" above has too little output.
 - The 17 stopped runs cost $6.81, not $6.19. Rows logged before this keep the low figure, so an estimate for a stopped run is somewhat high until 250 newer runs are in the log.
 - Repeated reading is not worth a fix: 7% of what tools returned was already in the same thread.
+
+## Tools that no turn uses (2026-12-30)
+
+Claude Code sends the definitions of its tools on every call. In 2,075 kept Claude runs, 16 of the 26 had never been called: artifacts, schedules, worktrees, notebooks, notifications. RAT now leaves them out (`_tool_args` in `rat/adapters/claude_code.py`; `RAT_CLAUDE_TOOLS=all` keeps them).
+
+Context of a new thread, one real Sonnet call each, prompt "Reply with the word ok only." and none of the user's rules:
+
+| Way | Tokens | Cost |
+|:---|---:|---:|
+| All 26 tools | 30,367 | $0.122 |
+| Without schedules, worktrees and the like, artifacts kept | 26,968 | $0.108 |
+| `--tools` with only the used ones | 15,022 | $0.060 |
+| **`--disallowedTools` with the 16 unused ones** | **12,127** | **$0.049** |
+
+- `--tools` is dearer because it drops ToolSearch, so each tool on the list is sent in full. It also had no way to find a tool that is needed once.
+- The gain is on new threads and on threads whose cache is gone. A call that goes on in a cached thread saves about $0.002. Runs before 30 December often had 23 tools, without the artifact ones, so they would have saved less.
+- A chat that is open while this comes in pays once for writing its thread again.
+- Tried on Haiku through RAT's adapter: an edit, a command and a web page in one turn, all fine. In plan mode the reply may say that ExitPlanMode is not available: 1 of 3 turns, and 3 of 3 with all tools.
+- What the tools return is not worth trimming: nearly all of it is code read in pieces under 20k characters.
