@@ -15,7 +15,6 @@ from rat.adapters.base import Budget
 from rat.config import check_state_dir, load_config
 from rat.lanes import LANES
 from rat.engine import WakeupEngine
-from rat.ui.text import smooth_bar
 from rat.runlog import read_entries
 from rat.vitals import find_latest_sessions, inspect_antigravity_session, inspect_claude_session
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, paint
@@ -127,6 +126,8 @@ def cmd_status(engine: WakeupEngine) -> int:
             bc = C_ERROR if r.d7_rem < 15 else (C_WARN if r.d7_rem < 40 else C_OK)
             t = "~" if r.quota_source == "estimated" else ""
             d7_col = f"{t}{r.d7_rem:.0f}%".rjust(4)
+            from rat.ui.text import smooth_bar  # rat.ui pulls in rich and prompt_toolkit: not for every command
+
             detail = f"7d left {d7_col} {_c(smooth_bar(r.d7_rem, 10), bc)}"
             if r.h5_rem is not None:
                 h5_col = f"{t}{r.h5_rem:.0f}%".rjust(4)
