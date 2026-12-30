@@ -59,13 +59,14 @@ export interface ChatOrbitViewProps {
 
 type ChatFilter = 'all' | 'active' | 'done';
 
-const TONE_FILL: Record<ChatOrbTone, string> = {
-  live: 'url(#cos-sphere-live)',
-  attn: 'url(#cos-sphere-warm)',
-  bad: 'url(#cos-sphere-bad)',
-  done: 'url(#cos-sphere-done)',
-  calm: 'url(#cos-sphere-calm)',
+const TONE_LIGHT: Record<ChatOrbTone, string> = {
+  live: 'cos-sphere-live',
+  attn: 'cos-sphere-warm',
+  bad: 'cos-sphere-bad',
+  done: 'cos-sphere-done',
+  calm: 'cos-sphere-calm',
 };
+const lightId = (chatId: string) => `lit-${chatId.replace(/[^\w-]/g, '_')}`;
 
 const TONE_HALO: Record<ChatOrbTone, string> = {
   live: 'url(#cos-halo-live)',
@@ -262,6 +263,14 @@ export function ChatOrbitView({
         aria-label={`Chats in ${project}`}
       >
         <CosmicDefs />
+        {/* The sun lights every planet, so its bright side faces the sun; the colours stay those of its state */}
+        <defs>
+          {layout.planets.map((p) => {
+            const [dx, dy] = [core.cx - p.x, core.cy - p.y];
+            const far = Math.hypot(dx, dy) || 1;
+            return <radialGradient key={p.node.id} id={lightId(p.node.id)} href={`#${TONE_LIGHT[p.tone]}`} cx={(0.5 + (dx / far) * 0.24).toFixed(3)} cy={(0.5 + (dy / far) * 0.24).toFixed(3)} r=".84" />;
+          })}
+        </defs>
         <CosmicStarfield width={layout.width} height={layout.height} count={150} seed={7331} />
 
         {/* Orbital arcs with quiet astronomical labels */}
@@ -407,7 +416,7 @@ export function ChatOrbitView({
               </g>
 
               {/* LAYER 2 (MIDDLE): Shaded 3D chat planet sphere — occludes back ring cleanly */}
-              <circle r={p.r} fill={TONE_FILL[p.tone]} />
+              <circle r={p.r} fill={`url(#${lightId(p.node.id)})`} />
 
               {/* Subtle focus/selection silhouette around the sphere when picked or hovered */}
               {(isPicked || isHovered) && (
