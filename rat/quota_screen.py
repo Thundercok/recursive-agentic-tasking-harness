@@ -180,6 +180,17 @@ def _age_text(age: int | None) -> str:
     return f"{fmt_duration(age)} ago" if age is not None else "never"
 
 
+def used_up_note(store: WorkspaceStore, cfg: WakeupConfig, pool: str) -> str:
+    """What /status says of a pool that /quota calls blocked; "" for one that is not. One rule for both screens: they
+    said "burning credits" and "blocked" of the same pool at the same time."""
+    q = next((p for p in build_quota_report(store, cfg) if p.pool == pool), None)
+    if q is None or q.status != "blocked":
+        return ""
+    back = f"back in {fmt_duration(q.recover_in)}" if q.recover_in is not None else "back time unknown"
+    credits = store.read_credits() if pool != "claude" else None
+    return f"used up · {back}" + (f" · ~{credits:,} AI credits left" if credits else "")
+
+
 def _summary(pools: list[PoolQuota]) -> str:
     blocked = [p for p in pools if p.status == "blocked"]
     low = [p for p in pools if p.status == "low"]

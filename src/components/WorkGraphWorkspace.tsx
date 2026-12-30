@@ -1411,22 +1411,19 @@ export function WorkGraphWorkspace({
     return () => window.clearInterval(id);
   }, [appChatWorks, inspectedNode, liveAvailable, liveWatch, loadChat, onRefresh, wireDrag]);
 
-  // Smaller chats and chats of other apps say nothing here when they go on or end: while one is at work, look again
-  const lookEveryMs = useMemo(() => {
-    const away = everyNode.filter((n) => !n.logIsCopy && (isAtWork(n) || (n.source && n.status === 'running')));
-    return away.some((n) => !n.source) ? 8000 : away.length > 0 ? 30000 : 0;
-  }, [everyNode]);
+  // A smaller chat goes on and ends without this page: while one is at work, look again more often than for the other apps
+  const runsElsewhere = useMemo(() => everyNode.some((n) => !n.logIsCopy && isAtWork(n)), [everyNode]);
   const openForLook = useRef(inspectedNode);
   openForLook.current = inspectedNode;
   useEffect(() => {
-    if (!lookEveryMs || !liveAvailable) return;
+    if (!runsElsewhere || !liveAvailable) return;
     const id = window.setInterval(() => {
       if (document.visibilityState !== 'visible' || panDragRef.current || nodeDragRef.current) return;
       onRefresh({ light: true });
       if (openForLook.current && !openForLook.current.logIsCopy) loadChat(openForLook.current, 0);
-    }, lookEveryMs);
+    }, 8000);
     return () => window.clearInterval(id);
-  }, [liveAvailable, loadChat, lookEveryMs, onRefresh]);
+  }, [liveAvailable, loadChat, onRefresh, runsElsewhere]);
 
   // The chat the next message would go to: the open one, or the question picked on the canvas
   const answeredNode =

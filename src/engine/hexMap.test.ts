@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HEX, ROOT, landOf, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, territoryChats, type HexBox, type RepoGraphPayload } from './hexMap';
+import { HEX, nextPiece, cutMiddle, linksWithin, pinSpots, combSpots, nameWidth, ROOT, landOf, onBoard, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, territoryChats, type HexBox, type RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
 
 const part = (id: string, parent: string | null, files: number, about = 'What it is for in a few words') => ({
@@ -213,4 +213,96 @@ test('no file is left out in silence: what does not fit is one step further, and
   const groups = shown(more.id).map((n) => n.label);
   assert.deepEqual(groups, [...groups].sort());
   assert.equal(groups[0], '038 – 073'); // a chat and 38 files stand in front
+});
+
+test('the name of a part is never cut, and a long file name keeps its end', () => {
+  const names = ['Kinematics', 'Arbitration', 'Telemetry', 'Sign language 2026', 'Ui'];
+  const graph: RepoGraphPayload = {
+    available: true, project: 'app', about: '',
+    parts: [part('', null, 0), ...names.map((n, i) => ({ ...part(`p${i}`, '', 1 + i * 9), label: n })), part('src', '', 0), part('hooks', '', 1)],
+  };
+  graph.parts![graph.parts!.length - 1].files = [['hooks/turnExecutionHelpers.test.ts', 1, 0], ['hooks/turnExecutionHelpers.ts', 1, 0]];
+  graph.parts![graph.parts!.length - 1].fileCount = 2;
+  const tree = buildHexTree(graph, {}, [], {}, 1000);
+  for (const b of layLevel(tree, ROOT).filter((x) => x.piece && x.node.kind === 'part')) {
+    assert.equal(b.label, b.node.label);
+    assert.ok(b.box.width >= nameWidth(b.label), `${b.label} does not fit in ${b.box.width}`);
+  }
+  const files = layLevel(tree, 'part:hooks').filter((b) => b.piece).map((b) => b.label);
+  assert.equal(new Set(files).size, 2);
+  assert.ok(files.some((f) => f.endsWith('…test.ts')) && files.every((f) => f.length <= 24), files.join());
+  assert.equal(cutMiddle('short.ts', 24), 'short.ts');
+});
+
+test('the marks of chats stand on their own piece, beside its hexagons and not on any text', () => {
+  const tree = build();
+  for (const id of [ROOT, 'part:docs', 'part:web']) {
+    const boxes = layLevel(tree, id).filter((b) => b.piece);
+    for (const b of boxes) {
+      const comb = combSpots(b);
+      const textTop = Math.max(...comb.map((c) => c[1])) + 29 - 13;
+      for (const [x, y] of pinSpots(b, 5)) {
+        assert.ok(y + 5 < textTop, `${b.node.label}: a mark lies on its name`);
+        assert.ok(comb.every((c) => Math.hypot(c[0] - x, c[1] - y) > 12), `${b.node.label}: a mark lies on a hexagon`);
+        for (const o of boxes) {
+          if (o === b) continue;
+          const oTop = Math.max(...combSpots(o).map((c) => c[1])) + 16;
+          const w = nameWidth(o.label) / 2;
+          assert.ok(!(Math.abs(o.x - x) < w && y > oTop && y < oTop + 16 + o.lines.length * 16), `${b.node.label}: a mark lies on the text of ${o.node.label}`);
+        }
+      }
+    }
+  }
+});
+
+test('the number of links is the one of the level that is shown', () => {
+  const tree = build();
+  const links: Array<[string, string]> = [['docs/f1.py', 'docs/f2.py'], ['docs/f1.py', 'web/f0.py'], ['tests/f1.py', 'core/a/f1.py']];
+  assert.equal(linksWithin(tree, links, ROOT), 3);
+  assert.equal(linksWithin(tree, links, 'part:docs'), 2);
+  assert.equal(linksWithin(tree, links, 'part:core'), 1);
+  assert.equal(linksWithin(tree, links, 'part:tools'), 0);
+});
+
+test('the land is one block: nothing of it is cut off, and no strip of sea runs through it', () => {
+  const tall = { ...part('', null, 0) };
+  const graph: RepoGraphPayload = { available: true, project: 'app', about: '', parts: [tall, ...Array.from({ length: 14 }, (_, i) => part(`p${i}`, '', i % 5 === 0 ? 60 : 1))] };
+  const pieces = landOf(layLevel(buildHexTree(graph, {}, [], {}, 1000), ROOT));
+  const tiles = pieces.flatMap((p) => p.tiles);
+  const columns = new Map<number, number[]>();
+  for (const [x, y] of tiles) {
+    const [u, v] = onBoard(x, y);
+    const key = Math.round(u);
+    columns.set(key, [...(columns.get(key) ?? []), v]);
+  }
+  for (const vs of columns.values()) {
+    vs.sort((a, b) => a - b);
+    for (let i = 1; i < vs.length; i++) assert.ok(vs[i] - vs[i - 1] < HEX * 3.2, 'a gap in the land');
+  }
+});
+
+test('the arrow keys reach every piece, and lead back', () => {
+  for (const id of [ROOT, 'part:tests', 'part:web']) {
+    const boxes = layLevel(build([chat('c-1')]), id).filter((b) => b.piece);
+    const first = nextPiece(boxes, null, 'right')!;
+    const seen = new Set([first]);
+    const todo = [first];
+    while (todo.length > 0) {
+      const at = todo.pop()!;
+      for (const way of ['left', 'right', 'up', 'down'] as const) {
+        const to = nextPiece(boxes, at, way);
+        if (!to || seen.has(to)) continue;
+        seen.add(to);
+        todo.push(to);
+      }
+    }
+    assert.equal(seen.size, boxes.length, `${id}: ${boxes.filter((b) => !seen.has(b.node.id)).map((b) => b.label)}`);
+    const here = boxes.find((b) => b.node.id === first)!;
+    const right = nextPiece(boxes, first, 'right');
+    if (right) assert.ok(boxes.find((b) => b.node.id === right)!.x > here.x, 'right leads to the right');
+  }
+});
+
+test('a name in capitals gets the room it needs', () => {
+  assert.ok(nameWidth('OVERNIGHT_BENCHMARK.md') > nameWidth('overnight_benchmark.md') * 1.12);
 });

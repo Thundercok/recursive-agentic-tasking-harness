@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { resolveAllowedArtifactPath } from './artifactRoutes.ts';
+import { attachmentHeader, defaultAllowedArtifactRoots, resolveAllowedArtifactPath } from './artifactRoutes.ts';
 
 test('resolveAllowedArtifactPath blocks traversal, outside paths, and secret dotfiles', () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-art-sec-'));
@@ -51,4 +51,35 @@ test('resolveAllowedArtifactPath blocks traversal, outside paths, and secret dot
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('a link with an innocent name does not open the secret it points to', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-art-link-'));
+  try {
+    fs.writeFileSync(path.join(root, '.env.local'), 'SECRET=1\n');
+    fs.mkdirSync(path.join(root, '.ssh'));
+    fs.writeFileSync(path.join(root, '.ssh', 'config'), 'Host x\n');
+    fs.writeFileSync(path.join(root, 'plain.md'), 'hi\n');
+    fs.symlinkSync('.env.local', path.join(root, 'notes.txt'));
+    fs.symlinkSync('.ssh', path.join(root, 'keys'));
+    fs.symlinkSync('plain.md', path.join(root, 'also-plain.md'));
+    assert.equal(resolveAllowedArtifactPath('notes.txt', [root]).ok, false);
+    assert.equal(resolveAllowedArtifactPath('keys/config', [root]).ok, false);
+    assert.equal(resolveAllowedArtifactPath('also-plain.md', [root]).ok, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the folder ~/.rat, which other apps write to, cannot be read', () => {
+  const file = path.join(os.homedir(), '.rat', 'config.json');
+  assert.equal(resolveAllowedArtifactPath(file, defaultAllowedArtifactRoots()).ok, false);
+});
+
+test('a downloaded file keeps its Vietnamese name', () => {
+  const header = attachmentHeader('Báo cáo "thực tập".docx');
+  assert.match(header, /^attachment; filename="[\x20-\x7e]+"; filename\*=UTF-8''/);
+  assert.equal(decodeURIComponent(header.split("UTF-8''")[1]), 'Báo cáo "thực tập".docx');
+  assert.ok(!/[\r\n]/.test(attachmentHeader('a\r\nSet-Cookie: x.txt')));
+  assert.ok(!/['()*]/.test(attachmentHeader("it's (1)*.txt").split("UTF-8''")[1]));
 });
