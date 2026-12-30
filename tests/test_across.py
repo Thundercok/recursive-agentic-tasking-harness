@@ -350,3 +350,70 @@ def test_a_copy_that_was_merged_by_hand_is_taken_away_with_the_next_request(w: W
     w.user_writes()
     w.open("beta=x: y")
     assert git(w.repos["alpha"], "worktree", "list").count("\n") == 0 and git(w.repos["alpha"], "branch", "--format=%(refname:short)") == "main"
+
+
+def test_when_the_cap_is_used_up_the_rest_waits_for_a_yes_and_all_is_merged_together(w: World, monkeypatch):
+    monkeypatch.setenv("RAT_LOOP_TOKEN_BUDGET", "500")  # each chat takes 1000
+    monkeypatch.setattr(children, "AT_ONCE", 1)
+    w.open("*=format: reformat")
+    w.run()
+    assert [f for f, _, _ in w.sent] == ["alpha", "Github"]
+    told = w.sent[-1][2]
+    assert "[beta · not started: the shared cap of 500 tokens is used up]" in told and "1 done, 2 skipped" in told
+    assert "beta, gamma" in told and "rat.across more" in told and "or not. Only when" not in told  # one question, not two
+
+    def more():
+        return across.more(w.store, w.base, TOP, owner=os.getpid())
+
+    with pytest.raises(Refused, match="ask the user first"):
+        more()
+    w.user_writes()
+    (w.repos["gamma"] / "app.py").write_text("half done")
+    assert more() == (["beta"], {"gamma": "it has uncommitted work"})
+    with pytest.raises(Refused, match="not ended"):
+        more()
+    w.work = lambda *a: None  # nothing to change in beta: alpha still waits to be merged
+    w.run()
+    assert [f for f, _, _ in w.sent[2:]] == ["beta", "Github"] and "rat.across merge" in w.sent[-1][2]
+    with pytest.raises(Refused, match="ask the user first"):
+        across.merge(w.store, w.base, TOP)
+
+    git(w.repos["gamma"], "checkout", "-q", "app.py")
+    w.user_writes()
+    w.work = lambda folder, cid, prompt: (folder / "app.py").write_text("x = 1\n")
+    assert more() == (["gamma"], {})
+    w.run()
+    w.user_writes()
+    assert across.merge(w.store, w.base, TOP) == ["alpha: merged into main", "beta: nothing to change", "gamma: merged into main"]
+    w.user_writes()
+    with pytest.raises(Refused, match="nothing is left"):
+        more()
+
+
+def test_a_project_the_user_worked_on_in_its_copy_is_not_started_over(w: World, monkeypatch):
+    monkeypatch.setenv("RAT_LOOP_TOKEN_BUDGET", "500")
+    monkeypatch.setattr(children, "AT_ONCE", 1)
+    w.open("alpha=format: reformat", "beta=format: reformat")
+    w.run()
+    w.user_writes()
+    copy = Path(w.links()["beta"]["in"])
+    with folder_lock.try_folder(w.store, copy):  # the user's turn runs there
+        assert across.more(w.store, w.base, TOP, owner=os.getpid()) == ([], {"beta": "a chat is at work in its copy"})
+    (copy / "app.py").write_text("mine\n")
+    opened, left = across.more(w.store, w.base, TOP, owner=os.getpid())
+    assert opened == [] and "work in its copy" in left["beta"] and (copy / "app.py").read_text() == "mine\n"
+
+
+def test_every_turn_names_what_the_cap_kept_from_starting(w: World, monkeypatch):
+    monkeypatch.setenv("RAT_LOOP_TOKEN_BUDGET", "500")
+    monkeypatch.setattr(children, "AT_ONCE", 1)
+    monkeypatch.setattr(jobs, "OWNER_PID", os.getpid())
+    w.open("alpha=format: reformat", "beta=format: reformat")
+    w.run()
+    with jobs.for_chat(w.store.cfg.state_dir, w.base, TOP):
+        said = across.reminder(w.store, w.base)
+        assert "Not started, the cap was used up: beta." in said and "-m rat.across more" in said
+        w.user_writes()
+        across.more(w.store, w.base, TOP, owner=os.getpid())
+        w.run()
+        assert "Not started" not in across.reminder(w.store, w.base)

@@ -96,7 +96,8 @@ def family_of(links: Links, chat_id: str) -> str:
 
 
 def spent(store, project: Path, links: Links, family: str) -> int:
-    """Tokens of every chat opened for one request, also of those that work in other projects and what these opened."""
+    """Tokens of every chat opened for one request, also of those that work in other projects and what these opened;
+    without those the user has seen before they said to go on (rat.across more)."""
     above = next((Path(link["above"]) for link in links.values() if link.get("above") and link.get("family") == family), None)
     if above is not None:
         return spent(store, above, subchat.load_links(store, above), family)
@@ -105,7 +106,18 @@ def spent(store, project: Path, links: Links, family: str) -> int:
         folder = folder_of(project, links[cid])
         inside = [c for c in _family(subchat.load_links(store, folder), family)] if links[cid].get("in") else []
         total += sum(t.tokens or 0 for c in (cid, *inside) for t in store.load_turns(folder, chat_id=c))
-    return total
+    return total - _seen(links, family)
+
+
+def _seen(links: Links, family: str) -> int:
+    return max((int(links[c].get("seen") or 0) for c in _family(links, family)), default=0)
+
+
+def go_on_over_cap(store, project: Path, links: Links, family: str, again: Sequence[str]) -> None:
+    """The user said yes to a cap's worth more for this request: what is spent so far no longer counts for it."""
+    seen = spent(store, project, links, family) + _seen(links, family)
+    for cid in again:
+        links[cid]["seen"] = seen
 
 
 def open_children(store, project: Path, parent_id: str, tasks: Sequence[str], owner: int) -> list[str]:
