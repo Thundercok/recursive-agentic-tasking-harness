@@ -156,6 +156,50 @@ def test_two_turns_in_one_folder_run_one_after_the_other(desk, monkeypatch):
     assert [k for k, _ in desk.events].count("queued") == 1
 
 
+def _threads_seen(desk, monkeypatch, *chats: str) -> list[tuple[str, str | None]]:
+    """Send one message per chat, the later ones while the first turn runs; each turn stores a thread of its own (t-1,
+    t-2, ...). What each was run with, in the order they ran: (chat, the thread it goes on in)."""
+    monkeypatch.setattr(folder_lock, "WAIT_S", 0.01)
+    app = desk.folder("app")
+    seen, inside = [], threading.Event()
+
+    def work() -> None:
+        request = desk.ran[-1]
+        seen.append((request.chat_id, desk.store.get_conversation_id(app, "claude", request.state, request.chat_id)))
+        inside.set()
+        end = time.time() + 10
+        while [k for k, _ in desk.events].count("queued") < len(chats) - 1 and time.time() < end:
+            time.sleep(0.01)
+        own = WorkspaceStore(desk.store.cfg)
+        own.set_conversation_id(app, "claude", f"t-{len(seen)}", own.load_state(), request.chat_id)
+
+    def send(chat: str) -> None:  # every message of the web app is a process with a store of its own
+        dt.run_turn(WorkspaceStore(desk.store.cfg), None, {"prompt": "go on", "project": "app", "chatId": chat, "agent": "claude"},
+                    lambda kind, data: desk.events.append((kind, data)))
+
+    desk.during = work
+    sent = [threading.Thread(target=send, args=(c,)) for c in chats]
+    sent[0].start()
+    assert inside.wait(10)
+    for t in sent[1:]:
+        t.start()
+    for t in sent:
+        t.join(20)
+    return seen
+
+
+def test_a_waiting_message_goes_on_in_the_thread_of_the_turn_before(desk, monkeypatch):
+    assert _threads_seen(desk, monkeypatch, "c-1", "c-1") == [("c-1", None), ("c-1", "t-1")]
+
+
+def test_the_second_waiting_message_goes_on_in_the_thread_of_the_first(desk, monkeypatch):
+    assert _threads_seen(desk, monkeypatch, "c-1", "c-1", "c-1") == [("c-1", None), ("c-1", "t-1"), ("c-1", "t-2")]
+
+
+def test_a_waiting_message_of_another_chat_gets_no_thread_of_this_one(desk, monkeypatch):
+    assert _threads_seen(desk, monkeypatch, "c-1", "c-2") == [("c-1", None), ("c-2", None)]
+
+
 def test_a_terminal_turn_in_the_folder_is_waited_for(desk, monkeypatch):
     monkeypatch.setattr(folder_lock, "WAIT_S", 0.01)
     app = desk.folder("app")
