@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from functools import cache, lru_cache, partial
 from pathlib import Path
 
-from rat.ask import parse_ask
+from rat.ask import list_line, parse_ask
 from rat.config import WakeupConfig
 from rat.coupling import WINDOW_HOURS, couplings, epoch, imports_of, recent_edits
 from rat.home_chat import PROJECTS
@@ -583,7 +583,7 @@ def board(
             "loopPath": steps,
             "touchedFiles": files,
             "importedFiles": sorted({i for f in files for i in imports(f)} - set(files)) if main_root.is_dir() else [],
-            "settled": c.last_line,
+            "settled": list_line(c.last_line) if c.last_line else c.last_line,
             "updatedAtMinutesAgo": max(0, round((now - epoch(c.updated_at)) / 60)) if c.updated_at else 0,
         }
         if is_arch:

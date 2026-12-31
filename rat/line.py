@@ -15,7 +15,7 @@ from functools import cache, partial
 from pathlib import Path
 
 from rat.app_chats import APPS
-from rat.ask import parse_ask
+from rat.ask import list_line, parse_ask
 from rat.board import (
     INBOX_DIR,
     _RENAMED_REPOS,
@@ -249,7 +249,7 @@ def _app_jobs(cards: list[Card], project: str, now: float) -> list[dict]:
         out.append({
             "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source],
             "step": "do" if c.working else "you", "state": "running" if c.working else "finished",
-            "note": _format_elapsed(minutes), "summary": c.last or c.title, "minutes": minutes, "archived": True,
+            "note": _format_elapsed(minutes), "summary": list_line(c.last or c.title), "minutes": minutes, "archived": True,
             "source": c.source, "files": list(c.recent or c.files if c.working else c.files[:12]),
         })
     return out
@@ -331,7 +331,7 @@ def _project_line(
             "step": step,
             "state": kind,
             "note": note,
-            "summary": (c.last_line or "").strip() or title,
+            "summary": list_line((c.last_line or "").strip() or title),
             "minutes": minutes,
         }
         if question:
@@ -506,7 +506,12 @@ def line_with_boards(store: WorkspaceStore, state: WakeupState, fallback: Path, 
         try:
             found = find_project(state, project["project"], fallback, allow_archived_slugs=archived, store=store if archived else None)
             if found is not None:
-                out["boards"].append({**board(store, found, state, include_archived=archived), "project": project["project"]})
+                b = board(store, found, state, include_archived=archived)
+                # A chat on the line already carries its reply line as the job's summary: the Desk reads that one.
+                on_line = {j["id"] for j in [*project["jobs"], *([project["home"]] if "home" in project else [])]}
+                b["sessions"] = [{k: v for k, v in s.items() if k != "settled"} if s.get("id") in on_line else s
+                                 for s in b.get("sessions", [])]
+                out["boards"].append({**b, "project": project["project"]})
         except Exception as exc:  # one broken repo must not hide the others
             warn("line: no board for %s: %s", project["project"], exc)
     return out

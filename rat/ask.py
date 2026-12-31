@@ -116,6 +116,16 @@ def strip_internal_tags(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
+LIST_LINE_MAX = 280
+
+
+def list_line(text: str) -> str:
+    """A chat's reply line as the Web Desk's lists and cards show it: at most LIST_LINE_MAX characters, the most any of
+    them uses (the Desk makes its own summaries 260 long and hands a parent's on cut at 280). A first line of prose can
+    run to thousands of characters and went out whole for every chat on every refresh."""
+    return text if len(text) <= LIST_LINE_MAX else text[: LIST_LINE_MAX - 1].rstrip() + "…"
+
+
 def reply_preview(text: str) -> tuple[str, bool]:
     """(one plain line for a list, whether the reply waits on you): the ask's question when it asks, else the
     reply's first line of prose. Shared by ^O's rows and the shell's "↳ last" line."""

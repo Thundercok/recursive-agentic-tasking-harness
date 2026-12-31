@@ -868,3 +868,48 @@ test('RAT\'s own files and chats already on the map are not shown as shelved cha
   });
   assert.deepEqual(allShelvedItems.map((i) => i.entryId), ['sessions/app_1/c-2.jsonl']);
 });
+
+test('a chat on the line takes its summary from the job when its board row leaves `settled` out (sent once)', () => {
+  const job = (id: string, title: string) => ({
+    id,
+    title,
+    project: 'rat',
+    agent: 'claude',
+    step: 'you' as const,
+    state: 'finished' as const,
+    note: '3 min',
+    summary: 'Fixed the parser and added a test.',
+    minutes: 3,
+  });
+  const session = (id: string, title: string) => ({
+    id,
+    title,
+    agent: 'claude',
+    status: 'done' as const,
+    loopPath: ['do' as const],
+    touchedFiles: [],
+    importedFiles: [],
+    updatedAtMinutesAgo: 3,
+  });
+  const build = (withSettled: boolean) =>
+    buildWorkGraphWorkspace({
+      sampleRepos: SAMPLE_WORK_GRAPH_REPOS,
+      lineData: {
+        available: true,
+        projects: [{ project: 'rat', counts: emptyCounts(), jobs: [job('a', 'Plain'), job('b', '[Pasted text #1]')] }],
+      },
+      boardPayloads: [
+        {
+          available: true,
+          project: 'rat',
+          sessions: [session('a', 'Plain'), session('b', '[Pasted text #1]')].map((s) =>
+            withSettled ? { ...s, settled: 'Fixed the parser and added a test.' } : s
+          ),
+          couplings: [],
+        },
+      ],
+      liveAvailable: true,
+    }).repos[0].nodes.map((n) => [n.id, n.title, n.summary]);
+  assert.deepEqual(build(false), build(true));
+  assert.equal(build(false)[0][2], 'Fixed the parser and added a test.');
+});
