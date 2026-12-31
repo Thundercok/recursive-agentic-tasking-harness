@@ -20,13 +20,24 @@ _BROAD = {"Exception", "BaseException"}
 _REPORTS = {"warn", "warning", "error", "exception", "critical", "info", "debug", "log", "print"}
 
 
+_PARSED: dict[Path, tuple[tuple, dict[str, tuple[ast.Module, bool]]]] = {}
+
+
 def _modules(root: Path) -> dict[str, tuple[ast.Module, bool]]:
-    """Module name -> (its tree, whether it is a package)."""
+    """Module name -> (its tree, whether it is a package). Kept while no file under rat/ changes (name, size, mtime):
+    code_numbers and the structure tests ask for it several times, and parsing rat/ takes over a second. Callers
+    read the trees and never change them."""
+    files = sorted((root / "rat").rglob("*.py"))
+    key = tuple((str(p), st.st_size, st.st_mtime_ns) for p in files for st in (p.stat(),))
+    hit = _PARSED.get(root.resolve())
+    if hit is not None and hit[0] == key:
+        return hit[1]
     out = {}
-    for p in sorted((root / "rat").rglob("*.py")):
+    for p in files:
         parts = p.relative_to(root).with_suffix("").parts
         pkg = parts[-1] == "__init__"
         out[".".join(parts[:-1] if pkg else parts)] = (ast.parse(p.read_text(encoding="utf-8")), pkg)
+    _PARSED[root.resolve()] = (key, out)
     return out
 
 
