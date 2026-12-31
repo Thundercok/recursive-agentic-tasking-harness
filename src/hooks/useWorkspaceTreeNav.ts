@@ -82,6 +82,8 @@ export interface UseWorkspaceTreeNavOptions {
   hardDeleteNode: (node: WorkNode) => void;
   /** Bin a chat and move its transcript to the Trash, with no question and no toast. */
   moveNodeToTrash: (node: WorkNode) => Promise<{ moved: boolean; reason?: string }>;
+  /** A change Cmd+Z cannot undo was made: nothing older can be undone past it. */
+  markUndoBarrier: () => void;
   handleRunSlashCommand: (rawCmd: string) => void | Promise<void>;
   handleSmartHandoff: (node: WorkNode) => void | Promise<void>;
   showToast: (text: string) => void;
@@ -123,6 +125,7 @@ export function useWorkspaceTreeNav({
   handleBinNode,
   hardDeleteNode,
   moveNodeToTrash,
+  markUndoBarrier,
   handleRunSlashCommand,
   handleSmartHandoff,
   showToast,
@@ -323,6 +326,7 @@ export function useWorkspaceTreeNav({
       setPinnedPlates(plan.pinnedPlates);
       persistDeskMeta({ hiddenPlates: plan.hiddenRepos, pinnedPlates: plan.pinnedPlates });
       if (plan.nextActiveRepoId) handleSelectRepo(plan.nextActiveRepoId);
+      markUndoBarrier(); // Remove project is not undone by Cmd+Z, so Cmd+Z must not reach past it
       void Promise.all(plan.nodes.map((n) => moveNodeToTrash(n))).then((results) => {
         const moved = results.filter((r) => r.moved).length;
         showToast(removeProjectToast(displayName, moved, results.length - moved));
@@ -332,6 +336,7 @@ export function useWorkspaceTreeNav({
       activeRepoId,
       handleSelectRepo,
       hiddenRepos,
+      markUndoBarrier,
       moveNodeToTrash,
       persistDeskMeta,
       pinnedPlates,

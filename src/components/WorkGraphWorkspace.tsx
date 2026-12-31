@@ -29,7 +29,19 @@ import {
   transcriptTrashKey,
   unbinToast,
 } from '../engine/projectRemoval';
-import { emptyUndoHistory, lastUndoTarget, recordUndo, redoStep, undoStep, type UndoHistory } from '../engine/undoHistory';
+import {
+  deskRedoStep,
+  deskUndoStep,
+  emptyDeskUndo,
+  newestDeskStep,
+  recordAction,
+  recordOverlayChange,
+  undoBarrier,
+  withoutDeskStep,
+  type DeskUndoAction,
+  type DeskUndoEntry,
+  type DeskUndoHistory,
+} from '../engine/deskUndo';
 import { buildHarnessDiagnosis, type LineData, type LineJob, type Step } from '../engine/line';
 import { applyTheme, readTheme } from '../engine/look';
 import { describeDockButton } from '../engine/nextAction';
@@ -373,7 +385,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       setOverlay(savedOverlay);
     }
   }, [savedOverlay]);
-  const undoHistoryRef = useRef<UndoHistory<WorkGraphOverlay>>(emptyUndoHistory());
+  // One stack for every change Cmd+Z can undo: overlay changes, and Bin, Shelve and Delete (deskUndo.ts)
+  const undoHistoryRef = useRef<DeskUndoHistory<WorkGraphOverlay>>(emptyDeskUndo());
 
   // --- UI & Navigation State ---
   const [previewSample, setPreviewSample] = useState(false);
@@ -515,7 +528,10 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       const prev = overlayRef.current;
       const next = updater(prev);
       if (next === prev) return;
-      if (undoable) undoHistoryRef.current = recordUndo(undoHistoryRef.current, prev);
+      // A change that cannot be undone is a barrier: Cmd+Z never reaches past it to undo an older change
+      undoHistoryRef.current = undoable
+        ? recordOverlayChange(undoHistoryRef.current, prev)
+        : undoBarrier(undoHistoryRef.current);
       applyOverlay(next);
       if (toastText) showToast(toastText, undoable ? { undoOverlay: prev } : undefined);
     },
@@ -525,24 +541,64 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   /** Cmd/Ctrl+Z, /rewind and the toast's Undo. False when there was nothing to undo. */
   const undoLastChange = useCallback(
     (toastText = 'Undid last change.') => {
-      const step = undoStep(undoHistoryRef.current, overlayRef.current);
+      const step = deskUndoStep(undoHistoryRef.current, overlayRef.current);
       if (!step) return false;
       undoHistoryRef.current = step.history;
-      applyOverlay(step.value);
-      showToast(toastText);
+      if (step.effect.kind === 'overlay') {
+        applyOverlay(step.effect.overlay);
+        showToast(toastText);
+      } else {
+        showToast(step.effect.label || toastText);
+        step.effect.run();
+      }
       return true;
     },
     [applyOverlay, showToast]
   );
 
   const redoLastChange = useCallback(() => {
-    const step = redoStep(undoHistoryRef.current, overlayRef.current);
+    const step = deskRedoStep(undoHistoryRef.current, overlayRef.current);
     if (!step) return false;
     undoHistoryRef.current = step.history;
-    applyOverlay(step.value);
+    if (step.effect.kind === 'overlay') applyOverlay(step.effect.overlay);
     showToast('Redid change.');
+    if (step.effect.kind === 'action') step.effect.run();
     return true;
   }, [applyOverlay, showToast]);
+
+  /** A toast's Undo: the step on the stack when it is still the newest (so Shift+Cmd+Z can redo it), else just it. */
+  const undoDeskEntry = useCallback(
+    (entry: DeskUndoEntry<WorkGraphOverlay>) => {
+      if (newestDeskStep(undoHistoryRef.current) === entry) {
+        undoLastChange();
+        return;
+      }
+      if (!undoHistoryRef.current.past.includes(entry)) return; // undone already
+      undoHistoryRef.current = withoutDeskStep(undoHistoryRef.current, entry);
+      if (entry.kind === 'overlay') {
+        applyOverlay(entry.overlay);
+        showToast('Undid last change.');
+      } else {
+        showToast(entry.label);
+        entry.undo();
+      }
+    },
+    [applyOverlay, showToast, undoLastChange]
+  );
+
+  /** Bin, Shelve and Delete go on the same stack as overlay changes; this records one and gives the toast's Undo. */
+  const recordDeskAction = useCallback(
+    (action: Omit<DeskUndoAction, 'kind'>) => {
+      undoHistoryRef.current = recordAction(undoHistoryRef.current, action);
+      const entry = newestDeskStep(undoHistoryRef.current)!;
+      return () => undoDeskEntry(entry);
+    },
+    [undoDeskEntry]
+  );
+
+  const markUndoBarrier = useCallback(() => {
+    undoHistoryRef.current = undoBarrier(undoHistoryRef.current);
+  }, []);
 
   const appendCliLog = useCallback((command: string, summary: string, output: string, ok = true) => {
     const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -899,23 +955,46 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   }, [workspace.totalCounts]);
 
   // --- Archive / Shelve / Bin ---
-  const mutateArchive = useCallback(
-    (mutation: ArchiveStateMutation) => {
-      if (onMutateArchiveState) {
-        void onMutateArchiveState(mutation);
-      } else {
-        commitOverlay((prev) => applyArchiveMutationToOverlay(prev, mutation), undefined, false);
-      }
+  /** Sends a change of the archive (to the server, or into the overlay offline); the undo stack is not touched. */
+  const sendArchive = useCallback(
+    (mutation: ArchiveStateMutation): Promise<void | { transcript?: string }> => {
+      if (onMutateArchiveState) return Promise.resolve(onMutateArchiveState(mutation));
+      applyOverlay(applyArchiveMutationToOverlay(overlayRef.current, mutation));
+      return Promise.resolve();
     },
-    [commitOverlay, onMutateArchiveState]
+    [applyOverlay, onMutateArchiveState]
+  );
+
+  /**
+   * Changes the archive. With `undo` (what puts it back, and what the toast then says) the change goes on the undo
+   * stack and the returned function is its toast's Undo; without it the change is a barrier for Cmd+Z.
+   */
+  const mutateArchive = useCallback(
+    (mutation: ArchiveStateMutation, undo?: { inverse: ArchiveStateMutation; label: string }) => {
+      void sendArchive(mutation);
+      if (!undo) {
+        markUndoBarrier();
+        return undefined;
+      }
+      return recordDeskAction({
+        label: undo.label,
+        undo: () => void sendArchive(undo.inverse),
+        redo: () => void sendArchive(mutation),
+      });
+    },
+    [markUndoBarrier, recordDeskAction, sendArchive]
   );
 
   const handleShelveNode = useCallback(
     (node: WorkNode) => {
       // A chat restored from the archive is known by its archive key ("claude:…"), not by a worknode key
-      mutateArchive({ key: node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id), visibility: 'shelved', title: node.title });
+      const key = node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id);
+      const onUndo = mutateArchive(
+        { key, visibility: 'shelved', title: node.title },
+        { inverse: { key, visibility: 'active' }, label: `Put "${node.title}" back on the canvas.` }
+      );
       if (inspectedNodeId === node.id) setInspectedNodeId(null);
-      showToast(`Shelved "${node.title}".`);
+      showToast(`Shelved "${node.title}".`, { onUndo });
     },
     [inspectedNodeId, mutateArchive, showToast]
   );
@@ -933,18 +1012,22 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const handleBinNode = useCallback(
     (node: WorkNode) => {
-      mutateArchive({ action: 'bin', key: node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id) });
+      const key = node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id);
+      const onUndo = mutateArchive(
+        { action: 'bin', key },
+        { inverse: { action: 'unbin', key }, label: `Unbinned "${node.title}".` }
+      );
       if (inspectedNodeId === node.id) setInspectedNodeId(null);
-      showToast(`Binned "${node.title}".`);
+      showToast(`Binned "${node.title}".`, { onUndo });
     },
     [inspectedNodeId, mutateArchive, showToast]
   );
 
-  /** Bin the chat and move its transcript to the Trash; no question, no toast. */
+  /** Bin the chat and move its transcript to the Trash; no question, no toast, no undo step (the caller's). */
   const moveNodeToTrash = useCallback(
     async (node: WorkNode): Promise<{ moved: boolean; reason?: string }> => {
       const binKey = node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id);
-      mutateArchive({ action: 'bin', key: binKey });
+      void sendArchive({ action: 'bin', key: binKey });
       setInspectedNodeId((cur) => (cur === node.id ? null : cur));
       // The server trashes a transcript by its archive key; a "worknode:" key names none, and it refused every one.
       const key = transcriptTrashKey(node);
@@ -968,15 +1051,38 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         return { moved: false, reason: 'unreachable' };
       }
     },
-    [mutateArchive]
+    [sendArchive]
+  );
+
+  /** Unbin a key; a chat Delete moved to the Trash comes back from it, and the toast says whether its transcript did. */
+  const unbinWithToast = useCallback(
+    (key: string, title: string) => {
+      void sendArchive({ action: 'unbin', key }).then((answer) => {
+        const transcript = answer ? answer.transcript : undefined;
+        showToast(unbinToast(title, transcript));
+        if (transcript === 'restored') onRefresh();
+      });
+    },
+    [onRefresh, sendArchive, showToast]
   );
 
   const hardDeleteNode = useCallback(
     (node: WorkNode) => {
       if (!window.confirm(deleteConfirmText(node))) return;
-      void moveNodeToTrash(node).then((outcome) => showToast(deleteToast(node, outcome)));
+      const binKey = node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id);
+      // Cmd+Z (or the toast's Undo) unbins it, which brings its transcript back from the Trash; once the move is done,
+      // so that an Undo pressed at once is not overtaken by it
+      let moving: Promise<unknown> = Promise.resolve();
+      const trash = () =>
+        (moving = moveNodeToTrash(node).then((outcome) => showToast(deleteToast(node, outcome), { onUndo })));
+      const onUndo = recordDeskAction({
+        label: `Bringing "${node.title}" back from the Trash…`,
+        undo: () => void moving.then(() => unbinWithToast(binKey, node.title)),
+        redo: () => void trash(),
+      });
+      void trash();
     },
-    [moveNodeToTrash, showToast]
+    [moveNodeToTrash, recordDeskAction, showToast, unbinWithToast]
   );
 
   const handleRestoreShelvedKey = useCallback(
@@ -990,20 +1096,10 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const handleUnbinItem = useCallback(
     (item: WorkspaceBinnedItem) => {
-      const mutation: ArchiveStateMutation = { action: 'unbin', key: item.key };
-      if (!onMutateArchiveState) {
-        mutateArchive(mutation);
-        showToast(unbinToast(item.title));
-        return;
-      }
-      // A chat Delete moved to the Trash comes back from it: the toast says whether its transcript did
-      void Promise.resolve(onMutateArchiveState(mutation)).then((answer) => {
-        const transcript = answer ? answer.transcript : undefined;
-        showToast(unbinToast(item.title, transcript));
-        if (transcript === 'restored') onRefresh();
-      });
+      markUndoBarrier(); // a transcript put back from the Trash cannot be undone here
+      unbinWithToast(item.key, item.title);
     },
-    [mutateArchive, onMutateArchiveState, onRefresh, showToast]
+    [markUndoBarrier, unbinWithToast]
   );
 
   const inspectedShelvedItem = useMemo(
@@ -1313,6 +1409,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     handleBinNode,
     hardDeleteNode,
     moveNodeToTrash,
+    markUndoBarrier,
     handleRunSlashCommand,
     handleSmartHandoff,
     showToast,
@@ -2709,10 +2806,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                   onClick={() => {
                     const target = toast.undoOverlay!;
                     // The toast's change is still the latest: undo it on the stack, so Shift+Cmd+Z can redo it
-                    if (lastUndoTarget(undoHistoryRef.current) === target) {
+                    const newest = newestDeskStep(undoHistoryRef.current);
+                    if (newest?.kind === 'overlay' && newest.overlay === target) {
                       undoLastChange();
                       return;
                     }
+                    // A newer change came after it: put the overlay back, and nothing older can be undone past this
+                    markUndoBarrier();
                     applyOverlay(target);
                     setToast({ text: 'Undid last change.' });
                   }}
@@ -2934,9 +3034,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                   type="button"
                   data-testid="past-chat-bin"
                   onClick={() => {
-                    mutateArchive({ action: 'bin', key: inspectedShelvedItem.key });
+                    const { key, title } = inspectedShelvedItem;
+                    const onUndo = mutateArchive(
+                      { action: 'bin', key },
+                      { inverse: { action: 'unbin', key }, label: `Unbinned "${title}".` }
+                    );
                     setInspectedShelvedKey(null);
-                    showToast(`Binned "${inspectedShelvedItem.title}".`);
+                    showToast(`Binned "${title}".`, { onUndo });
                   }}
                   className="hover:text-[var(--danger)] cursor-pointer"
                 >

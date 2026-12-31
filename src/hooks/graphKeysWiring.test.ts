@@ -34,5 +34,5 @@ test('commitOverlay records undo and saves outside a React state updater (Strict
   assert.ok(end !== -1);
   const body = workspace.slice(start, end);
   assert.doesNotMatch(body, /setOverlay\(\s*\(prev\)/, 'no updater function');
-  assert.match(body, /recordUndo\(/);
+  assert.match(body, /recordOverlayChange\(/);
 });
