@@ -18,7 +18,7 @@ from rat import across, children, desk_children, jobs
 from rat.application import RatApplication
 from rat.ask import parse_ask
 from rat.automode import resolve_mode
-from rat.board import extra_session_dirs_for_repo, find_project, repo_member_dirs
+from rat.board import NO_PROJECT, extra_session_dirs_for_repo, find_project, repo_member_dirs
 from rat.config import load_config
 from rat.engine import WakeupEngine
 from rat.execution_contracts import ExecutionEvent, ExecutionRequest
@@ -41,6 +41,8 @@ def _folder_of_chat(store: WorkspaceStore, folders: Iterable[Path], chat_id: str
 
 def place(store: WorkspaceStore, state: WakeupState, project: str, chat_id: str, beside: Iterable[str] = ()) -> Path:
     """Where a turn of `chat_id` runs. A new chat goes where the chats it follows (`beside`) work, else to the repo."""
+    if not project.strip():  # find_project would take the last project used, or the server's own folder
+        raise ValueError(NO_PROJECT)
     found = find_project(state, project, Path("."), allow_archived_slugs=True, store=store)
     if found is not None and found.name == "_inbox":  # board.INBOX_DIR: its first chat makes it
         found.mkdir(parents=True, exist_ok=True)

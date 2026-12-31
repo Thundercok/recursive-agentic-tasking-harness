@@ -23,12 +23,15 @@ def get_rat_board(payload: dict) -> None:
     """GET /api/rat/board."""
     import json
     from pathlib import Path
-    from rat.board import board, find_project
+    from rat.board import NO_PROJECT, board, find_project
     from rat.config import load_config
     from rat.store import WorkspaceStore
     inp = payload
-    wanted = str(inp.get("project") or "")
+    wanted = str(inp.get("project") or "").strip()
     inc_arch = bool(inp.get("archived"))
+    if not wanted:
+        print(json.dumps({"available": False, "reason": NO_PROJECT, "project": "", "sessions": [], "couplings": []}))
+        return
     store = WorkspaceStore(load_config())
     state = store.load_state()
     found = find_project(state, wanted, Path("."), allow_archived_slugs=inc_arch, store=store if inc_arch else None)
@@ -69,12 +72,15 @@ def get_rat_project_map(payload: dict) -> None:
     """GET /api/rat/project-map."""
     import json
     from pathlib import Path
-    from rat.board import find_project
+    from rat.board import NO_PROJECT, find_project
     from rat.config import load_config
     from rat.project_map import build_project_map
     from rat.store import WorkspaceStore
     inp = payload
-    wanted = str(inp.get("project") or "")
+    wanted = str(inp.get("project") or "").strip()
+    if not wanted:
+        print(json.dumps({"available": False, "reason": NO_PROJECT, "subsystems": []}))
+        return
     cfg = load_config()
     store = WorkspaceStore(cfg)
     state = store.load_state()
@@ -89,12 +95,15 @@ def get_rat_capability_graph(payload: dict) -> None:
     """GET /api/rat/capability-graph."""
     import json
     from pathlib import Path
-    from rat.board import find_project
+    from rat.board import NO_PROJECT, find_project
     from rat.config import load_config
     from rat.project_map import build_capability_graph
     from rat.store import WorkspaceStore
     inp = payload
-    wanted = str(inp.get("project") or "")
+    wanted = str(inp.get("project") or "").strip()
+    if not wanted:
+        print(json.dumps({"available": False, "reason": NO_PROJECT, "nodes": [], "edges": []}))
+        return
     cfg = load_config()
     store = WorkspaceStore(cfg)
     state = store.load_state()

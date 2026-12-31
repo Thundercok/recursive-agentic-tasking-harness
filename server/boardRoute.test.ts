@@ -46,7 +46,13 @@ test('/api/rat/board serves a project\'s chats as BoardSession and SessionCoupli
   ].join('\n'), {}, 15000);
   assert.equal(seeded.ok, true);
 
-  const data = await get(t, true);
+  // No project named: a clear "no project" answer, never the last project used.
+  const none = await get(t, true);
+  assert.equal(none.available, false);
+  assert.match(none.reason ?? '', /No project given/);
+  assert.deepEqual(none.sessions, []);
+
+  const data = await get(t, true, `?project=${encodeURIComponent(path.basename(ROOT_DIR))}`);
   assert.equal(data.available, true);
   assert.deepEqual(data.sessions.map((s) => s.id).sort(), ['c-one', 'c-two']);
   assert.equal(data.sessions[0].title, 'xin chào');

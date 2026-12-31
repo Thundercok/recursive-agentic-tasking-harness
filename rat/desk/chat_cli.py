@@ -87,6 +87,10 @@ def get_rat_chat(payload: dict) -> None:
         from rat.chat_index import messages
         print(json.dumps({"available": True, "messages": messages(cid), "latestDiff": ""}, ensure_ascii=False))
         return
+    if not wanted.strip():
+        from rat.board import NO_PROJECT
+        print(json.dumps({"available": False, "reason": NO_PROJECT, "messages": []}))
+        return
     cfg = load_config()
     store = WorkspaceStore(cfg)
     state = store.load_state()

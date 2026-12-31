@@ -441,6 +441,11 @@ def find_project(
     return next((main_repo_root(p) if main_repo_root(p).is_dir() else p for p in known if p.is_dir()), None)
 
 
+# What a Desk route answers when its request names no project: `find_project` without a name means the last
+# project used (or the server's own folder, the RAT checkout), which is never what a Desk request meant.
+NO_PROJECT = "No project given: name the project (its folder name or path)."
+
+
 def desk_chat(store: WorkspaceStore, state: WakeupState, project: str, chat_id: str = "") -> tuple[Path | None, str]:
     """The folder and chat the Web Desk has open: `project` as the Desk names it and `chat_id`, or that folder's active
     chat when no chat is given. (None, "") without a project RAT knows: the server's own folder (`Path(".")`, the RAT
