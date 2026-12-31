@@ -4,6 +4,7 @@ A graph that shows only RAT's own chats is a part of the work. The apps' transcr
 each is kept in the state folder and read again only when the transcript changed. Read-only on the apps' files."""
 from __future__ import annotations
 
+import glob
 import json
 import os
 import time
@@ -219,3 +220,53 @@ def messages(card_id: str) -> list[dict]:
                             "agent": app_chats.APPS[source]})
         return out
     return []
+
+
+PAGE = 40  # turns the Desk reads of a chat at a time, as rat.desk_chat.PAGE
+
+
+def _transcripts_of(source: str, full_id: str) -> list[Path]:
+    """The transcripts `messages` would find for this chat, without listing every transcript there is."""
+    if not full_id or full_id in (".", "..") or "/" in full_id or "\\" in full_id:
+        return []
+    if source == "claude":
+        projects = claude_log.claude_home() / "projects"
+        return list(projects.glob(f"*/{glob.escape(full_id)}.jsonl")) if projects.is_dir() else []
+    if source == "antigravity":
+        fp = app_chats.antigravity_home() / "brain" / full_id / ".system_generated" / "logs" / "transcript.jsonl"
+        return [fp] if fp.is_file() else []
+    return []
+
+
+def messages_page(card_id: str, before: int | None = None, size: int = PAGE) -> dict:
+    """One page of a chat's exchanges, as `messages` gives them all: the `size` turns before place `before` (the last
+    ones when None), with the whole chat's turn count and the place of the page's first turn, as the Desk pages a RAT
+    chat. Ids are each turn's place in the whole chat. A Claude Code transcript is read only as far as the page needs
+    (app_chats.claude_turn_page); an Antigravity one is read whole."""
+    source, _, full_id = card_id.partition(":")
+    found = []
+    for fp in _transcripts_of(source, full_id):
+        try:
+            found.append((fp.stat().st_mtime, fp))
+        except OSError:
+            continue
+    for _, fp in sorted(found, key=lambda t: t[0], reverse=True):
+        try:
+            if source == "claude":
+                got = app_chats.claude_turn_page(fp, before, size)
+            else:
+                chat = app_chats.read_antigravity(fp, "", [])
+                every = list(enumerate(chat.turns)) if chat is not None else []
+                end = len(every) if before is None else max(0, min(before, len(every)))
+                got = (len(every), max(0, end - size), every[max(0, end - size):end]) if every else None
+        except OSError:
+            got = None
+        total, first, turns = got if got is not None else (0, 0, [])
+        out: list[dict] = []
+        for n, t in turns:
+            out.append({"id": f"{card_id}-u-{n}", "role": "user", "content": _safe_redact(t.prompt[:12000])})
+            if t.said:
+                out.append({"id": f"{card_id}-a-{n}", "role": "assistant", "content": _safe_redact(t.said[:16000]),
+                            "agent": app_chats.APPS[source]})
+        return {"messages": out, "turnCount": total, "firstTurn": first}
+    return {"messages": [], "turnCount": 0, "firstTurn": 0}

@@ -83,19 +83,21 @@ def get_rat_chat(payload: dict) -> None:
     inp = payload
     wanted = str(inp.get("project") or "")
     cid = str(inp.get("chatId") or "")
-    if cid.startswith(("claude:", "antigravity:")):  # held in another app: its own transcript is the chat
-        from rat.chat_index import messages
-        print(json.dumps({"available": True, "messages": messages(cid), "latestDiff": ""}, ensure_ascii=False))
-        return
-    if not wanted.strip():
-        from rat.board import NO_PROJECT
-        print(json.dumps({"available": False, "reason": NO_PROJECT, "messages": []}))
-        return
     # An older page: the PAGE turns before this place in the chat (the Desk's "older turns"); None = the last ones.
     try:
         before = int(inp["before"]) if inp.get("before") not in (None, "") else None
     except (TypeError, ValueError):
         before = None
+    if cid.startswith(("claude:", "antigravity:")):  # held in another app: its own transcript is the chat
+        from rat.chat_index import messages_page
+        got = messages_page(cid, before, PAGE)
+        print(json.dumps({"available": True, "messages": got["messages"], **({} if before is not None else {"latestDiff": ""}),
+                          "turnCount": got["turnCount"], "firstTurn": got["firstTurn"]}, ensure_ascii=False))
+        return
+    if not wanted.strip():
+        from rat.board import NO_PROJECT
+        print(json.dumps({"available": False, "reason": NO_PROJECT, "messages": []}))
+        return
     cfg = load_config()
     store = WorkspaceStore(cfg)
     state = store.load_state()

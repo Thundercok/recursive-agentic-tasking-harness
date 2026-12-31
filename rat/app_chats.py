@@ -5,6 +5,8 @@ Read-only. Runs that RAT started are left out: those are RAT's own chats."""
 from __future__ import annotations
 
 import json
+import mmap
+import os
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -123,6 +125,119 @@ def read_claude(transcript: Path) -> AppChat | None:
         return None
     return AppChat("claude", transcript.stem[:8], title or " ".join(turns[0].prompt.split())[:60], transcript.stat().st_mtime, tuple(turns),
                    folder, tuple(files), tuple(files.items()), str(transcript))
+
+
+_HUMAN = b'"turnOrigin":"human"'
+_SDK = b'"turnOrigin":"sdk"'
+
+
+def _claude_prompt(row: object) -> str | None:
+    """The prompt this transcript row starts a turn with, as read_claude reads it; None for any other row."""
+    if not isinstance(row, dict) or row.get("isSidechain") or row.get("type") != "user":
+        return None
+    text = _NOISE.sub("", claude_log.typed_text(row) or "").strip()
+    return text if text and not text.startswith(_SUMMARY) else None
+
+
+@dataclass
+class _Scan:
+    """Where the turns of one transcript start, as found by the last read of it: (device, inode) and size say whether
+    the file is still the one scanned, and its last bytes then whether it only grew (Claude Code appends)."""
+    ident: tuple[int, int, int]
+    size: int
+    tail: bytes
+    starts: list[int]
+    by_program: bool
+
+
+_SCANS: dict[str, _Scan] = {}  # kept between the Desk worker's requests; checked against the file on every read
+_SCANS_KEPT = 32
+_TAIL = 256
+
+
+def _scan_turns(mm: mmap.mmap, starts: list[int], pos: int) -> bool:
+    """Add to `starts` where each turn from `pos` on begins; False when the chat turns out to be a program's."""
+    while (i := mm.find(_HUMAN, pos)) >= 0:
+        lo = mm.rfind(b"\n", 0, i) + 1
+        hi = mm.find(b"\n", i)
+        hi = len(mm) if hi < 0 else hi + 1
+        pos = hi
+        try:
+            row = json.loads(mm[lo:hi])
+        except ValueError:
+            continue
+        if _claude_prompt(row) is None:
+            continue
+        if not starts and mm.find(_SDK, 0, hi) >= 0:
+            return False  # started by a program, such as RAT
+        starts.append(lo)
+    return True
+
+
+def claude_turn_page(transcript: Path, before: int | None = None, size: int = 40) -> tuple[int, int, list[tuple[int, Exchange]]] | None:
+    """(turns in the whole chat, the place of the first one returned, the `size` turns before place `before` with their
+    places; the last ones when None), the turns as read_claude reads them, without parsing the whole transcript: a
+    turn starts on a row a person typed (`"turnOrigin":"human"`, which typed_text requires), so a search of the file
+    for that marker finds every turn, and only the page's own bytes are parsed. Where the turns start is kept per
+    transcript, and a transcript that only grew is searched from where the last read ended. A 21.6 MB, 1,500-turn
+    transcript took 0.78 s to open whole. None, as read_claude, for a chat with no turns or one a program started."""
+    with open(transcript, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        if st.st_size == 0:
+            return None
+        mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+    with mm:
+        key, ident = str(transcript), (st.st_dev, st.st_ino, st.st_mtime_ns)
+        kept = _SCANS.pop(key, None)
+        if kept is not None and kept.ident == ident and kept.size == len(mm):
+            starts, by_program = kept.starts, kept.by_program
+        elif (kept is not None and not kept.by_program and kept.ident[:2] == ident[:2] and kept.size < len(mm)
+              and mm[kept.size - len(kept.tail):kept.size] == kept.tail):
+            resume = mm.rfind(b"\n", 0, kept.size) + 1  # the last line then may have been half written
+            starts = [s for s in kept.starts if s < resume]
+            by_program = not _scan_turns(mm, starts, resume)
+        else:
+            starts = []
+            by_program = not _scan_turns(mm, starts, 0)
+        _SCANS[key] = _Scan(ident, len(mm), mm[max(0, len(mm) - _TAIL):len(mm)], starts, by_program)
+        while len(_SCANS) > _SCANS_KEPT:
+            del _SCANS[next(iter(_SCANS))]
+        if by_program:
+            return None
+        total = len(starts)
+        if not total:
+            return None
+        end = total if before is None else max(0, min(before, total))
+        first = max(0, end - size)
+        chunk = mm[starts[first]:starts[end] if end < total else len(mm)] if end > first else b""
+    turns: list[tuple[int, Exchange]] = []
+    asked, said, n = "", [], first - 1
+
+    def close() -> None:
+        if asked:
+            turns.append((n, Exchange(asked, said[-1] if said else "", "\n".join(said))))
+
+    for line in chunk.split(b"\n"):  # the same rows, read the same way, as read_claude reads
+        wrote = b'"type":"tool_use"' in line and (b"git add " in line or _WRITES.search(line) is not None)
+        if not (wrote or _HUMAN in line or (asked and b'"type":"assistant"' in line and b'"type":"text"' in line)
+                or b'"customTitle":' in line[:300]):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("isSidechain"):
+            continue
+        if row.get("type") == "user":
+            prompt = _claude_prompt(row) if _HUMAN in line else None  # the rows the search above counted
+            if prompt is not None:
+                close()
+                asked, said, n = prompt, [], n + 1
+        elif row.get("type") == "assistant" and isinstance(row.get("message"), dict):
+            blocks = [b for b in row["message"].get("content") or [] if isinstance(b, dict)]
+            said += [str(b.get("text")) for b in blocks if b.get("type") == "text" and b.get("text")]
+    close()
+    return total, first, turns
 
 
 def _claude_chats(project: Path) -> list[AppChat]:
