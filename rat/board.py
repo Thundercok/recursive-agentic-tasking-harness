@@ -446,6 +446,17 @@ def find_project(
 NO_PROJECT = "No project given: name the project (its folder name or path)."
 
 
+def desk_folder(store: WorkspaceStore, state: WakeupState, project: str) -> Path:
+    """The folder of the project a Desk or API request names. ValueError when it names none, or one RAT does not know:
+    never the last project used or the server's own folder (the RAT checkout)."""
+    if not project.strip():
+        raise ValueError(NO_PROJECT)
+    found = find_project(state, project.strip(), None, allow_archived_slugs=True, store=store)
+    if found is None or not found.is_dir():
+        raise ValueError(f"RAT does not know a folder for {project.strip()!r}.")
+    return found
+
+
 def desk_chat(store: WorkspaceStore, state: WakeupState, project: str, chat_id: str = "") -> tuple[Path | None, str]:
     """The folder and chat the Web Desk has open: `project` as the Desk names it and `chat_id`, or that folder's active
     chat when no chat is given. (None, "") without a project RAT knows: the server's own folder (`Path(".")`, the RAT

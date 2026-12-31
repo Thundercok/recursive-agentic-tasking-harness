@@ -44,7 +44,7 @@ const post = (url: string, body: unknown, signal?: AbortSignal) =>
 test('a long Gemini fallback answer comes back whole', async (t) => {
   const answer = `${'line of the answer\n'.repeat(1000)}THE END`;
   const base = await serve(t, async () => ({ text: answer, usageMetadata: { totalTokenCount: 5000 } }));
-  const data = (await (await post(`${base}/api/rat-core/run`, { prompt: 'explain', mode: 'ask' })).json()) as {
+  const data = (await (await post(`${base}/api/rat-core/run`, { prompt: 'explain', mode: 'ask', project: 'p' })).json()) as {
     winner: { response: string };
     case_report: { answer: string };
   };
@@ -56,10 +56,10 @@ test('when Gemini fails too, the reason says why local rat failed as well', asyn
   const base = await serve(t, async () => {
     throw new Error('{"error":{"message":"The model is overloaded.","status":"UNAVAILABLE"}}');
   });
-  const data = (await (await post(`${base}/api/rat-core/run`, { prompt: 'explain', mode: 'ask' })).json()) as { reason: string };
+  const data = (await (await post(`${base}/api/rat-core/run`, { prompt: 'explain', mode: 'ask', project: 'p' })).json()) as { reason: string };
   assert.match(data.reason, /overloaded/);
   assert.match(data.reason, /No agent CLI found on PATH/);
-  const streamed = await (await post(`${base}/api/rat-core/run/stream`, { prompt: 'explain', mode: 'ask' })).text();
+  const streamed = await (await post(`${base}/api/rat-core/run/stream`, { prompt: 'explain', mode: 'ask', project: 'p' })).text();
   assert.match(streamed, /No agent CLI found on PATH/);
 });
 
@@ -77,7 +77,7 @@ test('closing the request stops the Gemini fallback call', async (t) => {
     });
   });
   const ac = new AbortController();
-  const pending = post(`${base}/api/rat-core/run`, { prompt: 'explain', mode: 'ask' }, ac.signal).catch(() => null);
+  const pending = post(`${base}/api/rat-core/run`, { prompt: 'explain', mode: 'ask', project: 'p' }, ac.signal).catch(() => null);
   await Promise.race([callStarted, new Promise((r) => setTimeout(r, 5000))]);
   ac.abort();
   await pending;

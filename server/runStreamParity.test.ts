@@ -30,7 +30,7 @@ test('the run stream reports a failure rat reported the same way /api/rat-core/r
   });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/rat-core`;
   const post = (p: string) =>
-    fetch(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'x', mode: 'ask' }) });
+    fetch(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'x', mode: 'ask', project: 'p' }) });
   const json = (await (await post('/run')).json()) as { available: boolean; reason: string };
   const text = await (await post('/run/stream')).text();
   const streamed = JSON.parse(/event: result\ndata: (.*)/.exec(text)?.[1] ?? '{}') as { available: boolean; reason: string };

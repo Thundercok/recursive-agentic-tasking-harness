@@ -69,17 +69,23 @@ def post_rat_core_trim(payload: dict) -> None:
 def post_rat_core_undo(payload: dict) -> None:
     """POST /api/rat-core/undo."""
     import json
-    from pathlib import Path
+    from rat import worktree
+    from rat.board import desk_folder
     from rat.config import load_config
-    from rat.worktree import find_recorded_diff, undo_patch
-    workdir = Path(payload.get("workdir") or ".").resolve()
+    from rat.store import WorkspaceStore
     patch = str(payload.get("patch") or "")
     apply_flag = bool(payload.get("apply", False))
-    full = find_recorded_diff(load_config().raw_dir, patch, str(payload.get("taskId") or "") or None)
+    full = worktree.find_recorded_diff(load_config().raw_dir, patch, str(payload.get("taskId") or "") or None)
     if full is None:
         print(json.dumps({"ok": False, "applied": False, "message": "This diff does not match any recorded RAT run, so it was not applied."}))
         return
-    ok, msg = undo_patch(workdir, full, apply=apply_flag)
+    store = WorkspaceStore(load_config())
+    try:  # the project the request names; "." was the server's own folder, the RAT checkout
+        workdir = desk_folder(store, store.load_state(), str(payload.get("project") or "")).resolve()
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "applied": False, "message": str(exc)}))
+        return
+    ok, msg = worktree.undo_patch(workdir, full, apply=apply_flag)
     print(json.dumps({
         "ok": bool(ok),
         "applied": bool(ok and apply_flag),

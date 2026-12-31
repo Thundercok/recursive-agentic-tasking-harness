@@ -227,6 +227,21 @@ def chat_output(winner) -> tuple[dict, int]:
     return output, 0
 
 
+def _workdir(payload: dict) -> Path:
+    """Where the run works: the project the server names (resolved as the Desk's routes resolve it), or an explicit
+    folder. Neither is a ValueError: "." was the server's own folder, the RAT checkout."""
+    project = payload.get("project")
+    if isinstance(project, str) and project.strip():
+        from rat.board import desk_folder
+        from rat.store import WorkspaceStore
+        store = WorkspaceStore(load_config())
+        return desk_folder(store, store.load_state(), project)
+    if payload.get("workdir"):
+        return Path(str(payload["workdir"]))
+    from rat.board import NO_PROJECT
+    raise ValueError(NO_PROJECT)
+
+
 def main() -> int:
     """Process adapter for the existing Express bridge; stdout is a versioned event stream plus final JSON."""
     try:
@@ -235,7 +250,7 @@ def main() -> int:
         operation = "race" if len(race_agents) >= 2 else "single"
         request = ExecutionRequest(
             operation=operation, prompt=str(payload.get("prompt") or ""),
-            workdir=Path(payload.get("workdir") or "."), pinned_agent=payload.get("agent"),
+            workdir=_workdir(payload), pinned_agent=payload.get("agent"),
             race_agents=race_agents, model=payload.get("model"),
             effort=(str(payload.get("effort")) if payload.get("effort") else (None if payload.get("format") == "chat" else "medium")),
             mode=str(payload.get("mode") or "build"),

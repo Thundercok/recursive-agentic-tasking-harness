@@ -9,6 +9,8 @@ import {
   parseRatCoreRunBody,
   sanitizeArgv,
   deskRoute,
+  NAME_THE_PROJECT,
+  projectOf,
   type PythonRunnerConfig,
   type createRatCoreExecutors,
 } from './ratCoreExecutors.ts';
@@ -135,6 +137,12 @@ export function registerRatCoreExecutionRoutes(
       res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: parsed.error });
       return;
     }
+    // Stub mode runs nothing; a real run works in the project it names, never in the server's own folder.
+    const project = projectOf(req.body);
+    if (!project && !isStubModeEnabled()) {
+      res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: NAME_THE_PROJECT });
+      return;
+    }
     invalidateAround(cache, res);
 
     const { prompt, pinnedAgent, raceAgents, model, effort, mode, bypassDiet } = parsed;
@@ -153,7 +161,7 @@ export function registerRatCoreExecutionRoutes(
     });
     const result = await runRatCorePython(
       script,
-      { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, workdir: ROOT_DIR },
+      { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, project },
       AGENT_RUN_TIMEOUT_MS,
       controller.signal
     );
@@ -198,6 +206,11 @@ export function registerRatCoreExecutionRoutes(
     const parsed = parseRatCoreRunBody(req.body);
     if (!parsed.ok) {
       res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: parsed.error });
+      return;
+    }
+    const project = projectOf(req.body);
+    if (!project && !isStubModeEnabled()) {
+      res.status(400).json({ ok: false, available: true, mode: 'unavailable', reason: NAME_THE_PROJECT });
       return;
     }
     invalidateAround(cache, res);
@@ -249,7 +262,7 @@ export function registerRatCoreExecutionRoutes(
 
     const result = await runRatCorePythonStream(
       script,
-      { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, workdir: ROOT_DIR },
+      { prompt, agent: pinnedAgent, raceAgents, model, effort, mode, bypassDiet, project },
       (evt) => {
         const data = evt && typeof evt.data === 'object' && evt.data !== null
           ? evt.data
@@ -370,7 +383,6 @@ export function registerRatCoreExecutionRoutes(
 
   // 3. Safe non-destructive reverse-patch check & apply
   app.post('/api/rat-core/undo', async (req, res) => {
-    invalidateAround(cache, res);
     const body = (req.body ?? {}) as { patch?: unknown; apply?: unknown; taskId?: unknown };
     const patch = typeof body.patch === 'string' ? body.patch : '';
     const apply = body.apply === true;
@@ -384,12 +396,19 @@ export function registerRatCoreExecutionRoutes(
       res.status(413).json({ ok: false, applied: false, message: 'Patch exceeds 512KB safety limit.' });
       return;
     }
+    // The patch is applied in the project the request names, never in the server's own folder (the RAT checkout).
+    const project = projectOf(req.body);
+    if (!project) {
+      res.status(400).json({ ok: false, applied: false, message: NAME_THE_PROJECT });
+      return;
+    }
+    invalidateAround(cache, res);
 
     const script = deskRoute('execution.post_rat_core_undo');
 
     const result = await runRatCorePython<{ ok: boolean; applied: boolean; message: string }>(
       script,
-      { workdir: ROOT_DIR, patch, apply, taskId },
+      { project, patch, apply, taskId },
       15000
     );
     if (!result.ok) {

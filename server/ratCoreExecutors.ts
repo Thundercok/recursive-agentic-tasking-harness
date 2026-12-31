@@ -495,6 +495,15 @@ export function createRatCoreExecutors(
   return { runRatCorePython, runRatCorePythonStream };
 }
 
+export const NAME_THE_PROJECT =
+  'Name the project: "project" (its folder name or path, as the Web Desk names it). A run never works in the server\'s own folder.';
+
+/** The project a run, /undo or the chat fallback works in, as the caller names it; '' when none. rat resolves it. */
+export function projectOf(body: unknown): string {
+  const project = body && typeof body === 'object' ? (body as { project?: unknown }).project : undefined;
+  return typeof project === 'string' ? project.trim().slice(0, 1024) : '';
+}
+
 export function buildRatCoreRunScript(emitEvents: boolean): string {
   return [
     'import os',

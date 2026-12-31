@@ -33,7 +33,7 @@ async function serve(t: { after: (fn: () => Promise<void> | void) => void }) {
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/chat/stream`;
   const post = async (body: unknown) => {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'p', ...(body as object) }) });
     return { status: res.status, text: await res.text() };
   };
   return { seen, post };

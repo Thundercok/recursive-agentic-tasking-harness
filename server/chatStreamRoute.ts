@@ -1,10 +1,10 @@
 import type { Express } from 'express';
-import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_MODES, FREE_FALLBACK_MODEL, MODEL, ROOT_DIR } from './env.ts';
+import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_MODES, FREE_FALLBACK_MODEL, MODEL } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey, isRateLimitError } from './gemini.ts';
 import { optimizeChatTurnForCacheAndDiet } from '../src/engine/tokenDiet.ts';
 import { isStubModeEnabled, streamStubChatResponse } from './stubMode.ts';
 import type { AiRoutesDeps } from './aiRoutes.ts';
-import { AGENT_RUN_TIMEOUT_MS, MAX_RUN_PROMPT_CHARS, buildRatCoreRunScript } from './ratCoreExecutors.ts';
+import { AGENT_RUN_TIMEOUT_MS, MAX_RUN_PROMPT_CHARS, NAME_THE_PROJECT, buildRatCoreRunScript, projectOf } from './ratCoreExecutors.ts';
 import { normalizeChatBody } from './chatBody.ts';
 import { secretRefusal } from './secretGuard.ts';
 
@@ -218,6 +218,16 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
         return;
       }
       const latestUserMsg = cleanedMessages[cleanedMessages.length - 1]?.content || '';
+      // The local agent works in the project the caller names (never the server's own folder, the RAT checkout), and
+      // read-only: build mode with no worktree edited that folder in place. Plan, architect and ask stay as asked.
+      const project = projectOf(req.body);
+      if (deps.hasRatCore && latestUserMsg && !project) {
+        res.status(400).json({
+          code: 'PROJECT_REQUIRED',
+          error: `Without GEMINI_API_KEY, chat runs a local agent, which needs a project. ${NAME_THE_PROJECT}`,
+        });
+        return;
+      }
       if (deps.hasRatCore && latestUserMsg) {
         const coreChatScript = buildRatCoreRunScript(false);
         // Stop the rat run if the client goes away before we answer, as /api/rat-core/run does.
@@ -231,8 +241,8 @@ export function registerChatStreamRoute(app: Express, deps: AiRoutesDeps): void 
           {
             prompt: buildLocalChatPrompt(cleanedMessages),
             agent: activeLaneHint,
-            mode: chatMode,
-            workdir: ROOT_DIR,
+            mode: chatMode === 'build' ? 'ask' : chatMode,
+            project,
             format: 'chat',
             useWorktree: false,
             expandAttachments: false,

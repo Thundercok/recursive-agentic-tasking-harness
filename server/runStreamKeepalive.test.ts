@@ -35,7 +35,7 @@ test('/api/rat-core/run/stream keeps a quiet run alive and asks proxies not to b
   const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/rat-core/run/stream`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ prompt: 'think for a while', agent: 'claude' }),
+    body: JSON.stringify({ prompt: 'think for a while', agent: 'claude', project: 'p' }),
   });
   assert.equal(res.headers.get('x-accel-buffering'), 'no');
   const text = await res.text();

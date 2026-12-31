@@ -36,7 +36,7 @@ test('undo refuses a patch that no recorded run produced', async (t) => {
     const r = await fetch(`http://127.0.0.1:${port}/api/rat-core/undo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ patch, apply: false }),
+      body: JSON.stringify({ patch, apply: false, project: 'some-project' }),
       signal: AbortSignal.timeout(20_000),
     });
     return (await r.json()) as { ok: boolean; message: string };

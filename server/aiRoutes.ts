@@ -26,15 +26,6 @@ export interface AiRoutesDeps {
 const MAX_TRANSLATE_CHARS = 12000;
 const MAX_ASK_QUERY_CHARS = 2000;
 
-/** Neither engine is there: say how to get one, and why the local one failed. */
-function noEngineMessage(feature: string, localReason: string): string {
-  return (
-    `${feature} needs a model and none is available. Add GEMINI_API_KEY to the server's .env and restart, ` +
-    `or point RAT_AGENTP_PYTHON_BIN (and RAT_AGENTP_HOME) at an Agent-P install for local models. ` +
-    `Local engine: ${localReason}.`
-  );
-}
-
 export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
   // 3. Streaming Multimodal Conversational Chat
   registerChatStreamRoute(app, deps);

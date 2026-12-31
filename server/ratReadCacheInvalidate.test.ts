@@ -75,7 +75,7 @@ test('/trim and /undo drop the cached status, so the next read sees the write', 
   await (await post('/api/rat-core/trim', { project: 'p', chatId: 'c1' })).json();
   await fetch(`${base}/api/rat-core/status?project=p&chatId=c1`);
   assert.equal(statusReads, 2);
-  await (await post('/api/rat-core/undo', { patch: 'diff --git a/x b/x\n', apply: true })).json();
+  await (await post('/api/rat-core/undo', { patch: 'diff --git a/x b/x\n', apply: true, project: 'p' })).json();
   await fetch(`${base}/api/rat-core/status?project=p&chatId=c1`);
   assert.equal(statusReads, 3);
   assert.equal(getRatReadCache(fake).size, 1);

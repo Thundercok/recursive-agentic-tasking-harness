@@ -48,7 +48,7 @@ test('chat stream rat-core fallback (no Gemini key) is cancelled when the client
   const pending = fetch(`http://127.0.0.1:${port}/api/chat/stream`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: 'hello' }),
+    body: JSON.stringify({ message: 'hello', project: 'p' }),
     signal: ac.signal,
   }).catch(() => undefined);
   await runStarted;
