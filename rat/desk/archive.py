@@ -142,6 +142,7 @@ def get_rat_archive_entries(payload: dict) -> None:
             work_status=str(p.get("workStatus") or "") or None,
             include_deep_background=bool(p.get("includeDeep", True)),
             now=as_of,
+            with_repo=bool(p.get("withRepo")),
         )
         rows = [asdict(e) for e in page]
         nxt = offset + len(rows)

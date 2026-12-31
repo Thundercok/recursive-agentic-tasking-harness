@@ -142,6 +142,8 @@ export function registerRatDiagnosticsArchiveRoutes(
     const visibility = typeof req.query.visibility === 'string' ? req.query.visibility.slice(0, 24) : '';
     const workStatus = typeof req.query.workStatus === 'string' ? req.query.workStatus.slice(0, 24) : '';
     const includeDeep = req.query.includeDeep !== '0' && req.query.includeDeep !== 'false';
+    // The Desk asks for the entries it can show: those that belong to a repository (withRepo=1)
+    const withRepo = req.query.withRepo === '1' || req.query.withRepo === 'true';
     const files = parseQueryFiles(req.query.files);
     // A page: `limit` entries (100 unless asked, at most 500) from `offset`, in the archive's own order; the answer
     // says the `total` and the `nextOffset` to ask for next (null at the end). `asOf` keeps that order across pages.
@@ -150,7 +152,7 @@ export function registerRatDiagnosticsArchiveRoutes(
     const rawAsOf = Number(req.query.asOf);
     const asOf = Number.isFinite(rawAsOf) && rawAsOf > 0 ? rawAsOf : undefined;
     const script = deskRoute('archive.get_rat_archive_entries');
-    const cacheKey = `archive:entries:${JSON.stringify([source, query, context, repo, nodeId, files, visibility, workStatus, includeDeep, limit, offset, asOf ?? null])}`;
+    const cacheKey = `archive:entries:${JSON.stringify([source, query, context, repo, nodeId, files, visibility, workStatus, includeDeep, withRepo, limit, offset, asOf ?? null])}`;
     const payload = await cache.getOrLoad(
       cacheKey,
       ARCHIVE_TTL_MS,
@@ -167,6 +169,7 @@ export function registerRatDiagnosticsArchiveRoutes(
             visibility,
             workStatus,
             includeDeep,
+            ...(withRepo ? { withRepo } : {}),
             limit,
             offset,
             ...(asOf !== undefined ? { asOf } : {}),

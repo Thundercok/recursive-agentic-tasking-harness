@@ -179,11 +179,14 @@ def _entry_id(path: Path, root: Path) -> str:
 
 
 def _parse_sources(source: str | None) -> tuple[ArchiveSource, ...]:
+    """"all" (or nothing), one source, or several with commas ("claude,antigravity,rat_state": the Desk's chats)."""
     if not source or source == "all":
         return ALL_SOURCES
-    if source not in ALL_SOURCES:
-        raise ValueError(f"Unknown archive source: {source}")
-    return (source,)  # type: ignore[return-value]
+    names = tuple(dict.fromkeys(s.strip() for s in source.split(",") if s.strip()))
+    for name in names or (source,):
+        if name not in ALL_SOURCES:
+            raise ValueError(f"Unknown archive source: {name}")
+    return names  # type: ignore[return-value]
 
 
 def _resolve_entry_path(source: ArchiveSource, entry_id: str, roots: ArchiveRoots) -> Path:
@@ -350,8 +353,7 @@ def _infer_repo_from_entry(source: ArchiveSource, entry_id: str, path: Path | No
         marker = "-Github-"
         if marker in proj_slug:
             return proj_slug.split(marker, 1)[1]
-        return proj_slug
-    return None
+    return None  # the folder's encoded name is no repository's name: no repo is better than a wrong one
 
 
 def _state_for_roots(roots: ArchiveRoots, state: ArchiveState | None = None) -> ArchiveState:
@@ -433,9 +435,11 @@ def list_entries_page(
     include_deep_background: bool = True,
     state: ArchiveState | None = None,
     now: float | None = None,
+    with_repo: bool = False,
 ) -> tuple[list[ArchiveEntry], int]:
     """One page of the entries in the order `list_entries` gives them (best first), and how many there are in all.
-    The same `now` on every page keeps the order from shifting between them."""
+    The same `now` on every page keeps the order from shifting between them. `with_repo` leaves out the entries that
+    belong to no repository (the Desk shows an entry under its repository, so it could not show those)."""
     r = roots or default_roots()
     st = _state_for_roots(r, state)
     cap = max(1, min(int(limit), _MAX_PAGE))
@@ -463,6 +467,8 @@ def list_entries_page(
                 continue
             title = meta.title or _extract_light_title(src, eid, p)
             inferred_repo = meta.repo or _infer_repo_from_entry(src, eid, p)
+            if with_repo and not inferred_repo:
+                continue
             if needle and needle not in eid.lower() and needle not in title.lower() and needle not in (inferred_repo or "").lower():
                 continue
             eff_meta = meta if meta.repo else type(meta)(

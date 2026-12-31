@@ -24,8 +24,20 @@ export interface ArchivePaging {
   asOf: number | null;
 }
 
+/**
+ * The sources the Desk shows chats from. Not "all": that holds the server checkout's own docs, which belong to no
+ * project, so they took page slots and "Load more" counted them without ever showing them.
+ */
+export const DESK_ARCHIVE_SOURCES = 'claude,antigravity,rat_state';
+
 export function archivePageUrl(offset: number, limit: number = ARCHIVE_PAGE_SIZE, asOf?: number | null): string {
-  const params = new URLSearchParams({ includeDeep: '1', limit: String(Math.min(Math.max(1, limit), ARCHIVE_PAGE_MAX)) });
+  // withRepo: the Desk shows an entry under its project, so the page (and its total) leaves out those with none
+  const params = new URLSearchParams({
+    includeDeep: '1',
+    source: DESK_ARCHIVE_SOURCES,
+    withRepo: '1',
+    limit: String(Math.min(Math.max(1, limit), ARCHIVE_PAGE_MAX)),
+  });
   if (offset > 0) params.set('offset', String(offset));
   if (asOf) params.set('asOf', String(asOf));
   return `/api/rat/archive/entries?${params.toString()}`;

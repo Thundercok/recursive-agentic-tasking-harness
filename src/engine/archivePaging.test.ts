@@ -26,9 +26,16 @@ function server(n: number, asked: string[]) {
 }
 
 test('the Desk asks for the first page of 100 and keeps the asOf for the next', () => {
-  assert.equal(archivePageUrl(0), '/api/rat/archive/entries?includeDeep=1&limit=100');
-  assert.equal(archivePageUrl(100, 100, 1767139200), '/api/rat/archive/entries?includeDeep=1&limit=100&offset=100&asOf=1767139200');
-  assert.equal(archivePageUrl(0, 9999), '/api/rat/archive/entries?includeDeep=1&limit=500');
+  const ask = '/api/rat/archive/entries?includeDeep=1&source=claude%2Cantigravity%2Crat_state&withRepo=1';
+  assert.equal(archivePageUrl(0), `${ask}&limit=100`);
+  assert.equal(archivePageUrl(100, 100, 1767139200), `${ask}&limit=100&offset=100&asOf=1767139200`);
+  assert.equal(archivePageUrl(0, 9999), `${ask}&limit=500`);
+});
+
+test("the Desk asks only for the chats it can show: no checkout docs, none without a repository", () => {
+  const q = new URL(archivePageUrl(0), 'http://x').searchParams;
+  assert.deepEqual(q.get('source')?.split(','), ['claude', 'antigravity', 'rat_state']);
+  assert.equal(q.get('withRepo'), '1');
 });
 
 test('a page says what is left; an older server without a total is one page', () => {
