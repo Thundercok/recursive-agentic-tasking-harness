@@ -754,7 +754,7 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", action=_VersionAction)
     p.add_argument("-p", "--project", dest="top_project", default=None, metavar="PROJECT",
                    help="open the shell in this project, or run a task there (a folder, or a project name rat knows)")
-    sub = p.add_subparsers(dest="cmd", metavar="{shell,status,vitals,efficiency,router,history,quota,evolve,run,job}")
+    sub = p.add_subparsers(dest="cmd")  # the usage line lists the parsers added below, so it cannot fall behind
 
     p_shell = sub.add_parser("shell", help="Open the interactive shell (the default with no command)")
     p_shell.add_argument("-p", "--project", default=None, help="Jump straight into a git project")
