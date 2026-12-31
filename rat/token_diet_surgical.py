@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import ast
+import ntpath
+import os
+import posixpath
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from rat.config import env_first
+from rat.config import default_state_dir, env_first
 from rat.log_compressor import compress_tool_output, estimate_tokens, looks_like_log_or_tool_output
 from rat.multilang_slicer import (
     MULTILANG_EXTS,
@@ -16,6 +19,51 @@ from rat.multilang_slicer import (
 
 _AT_FILE_RE = re.compile(r"(?:^|[\s(\[{<\"'`])@((?:\\ |\S)+)")  # "\ " is a space in a name
 _ABS_PATH_RE = re.compile(r"(?:^|\s)(/(?:Users|tmp|var|opt|private)(?:\\ |[^\s'\"])+)")
+# An absolute path on any OS: POSIX "/…" or "~/…", a Windows drive "C:\…" or "C:/…", or a UNC "\\server\share\…".
+_ABS_LINE_RE = re.compile(r"^(?:/|~[/\\]|[A-Za-z]:[/\\]|\\\\[^\\/\s]+[\\/])")
+_ANY_ABS_RE = re.compile(r"(?:^|[\s(<\"'`])((?:/|~/|[A-Za-z]:[/\\])(?:\\ |[^\s'\"`<>])+)")
+_ATTACHMENT_DIRS = ("attachments", "images")  # where the Desk and the CLI keep attached files, in rat's state folder
+
+
+def _is_absolute_path_text(line: str) -> bool:
+    """Whether a line reads as one absolute path, on any OS (it need not exist here)."""
+    return bool(_ABS_LINE_RE.match(line))
+
+
+def _norm(path: str, windows: bool) -> str:
+    if windows:
+        return ntpath.normcase(ntpath.normpath(path))
+    return posixpath.normpath(path)
+
+
+def _under_any(path: str, roots: list[str], *, windows: bool = False) -> bool:
+    """`path` sits inside one of `roots`, compared as text after normalising (`..` folded, case and slashes on Windows)."""
+    p = _norm(path, windows)
+    sep = "\\" if windows else "/"
+    return any(p.startswith(r.rstrip(sep) + sep) for r in (_norm(r, windows) for r in roots))
+
+
+def _attachment_line_paths(prompt: str) -> list[str]:
+    """Whole lines that name a file in rat's attachments/ or images/ folder. The Desk sends each attached file this
+    way; a line keeps a name with spaces or any letters whole, which the inline path match below can't."""
+    texts = [line.strip().strip("'\"`") for line in prompt.splitlines()]
+    # Also a path inside a sentence ("see /home/me/.local/state/rat/attachments/x.md please"), with "\ " for a space.
+    texts += [m.group(1).replace("\\ ", " ").rstrip(".,;:!?)]}>'\"`") for m in _ANY_ABS_RE.finditer(prompt)]
+    texts = [t for t in texts if t and _is_absolute_path_text(t)]
+    if not texts:
+        return []
+    state = default_state_dir()
+    roots = [str(base / d) for base in dict.fromkeys((state, state.resolve())) for d in _ATTACHMENT_DIRS]
+    windows = os.name == "nt"
+    out: list[str] = []
+    for text in texts:
+        p = Path(text).expanduser()
+        if p.is_absolute() and str(p) not in out and _under_any(str(p), roots, windows=windows) \
+                and _under_any(str(p.resolve()), roots, windows=windows) and p.is_file():
+            out.append(str(p))
+    return out
+
+
 _SLICE_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
 _SYM_RE = re.compile(r"^(.+?)#([A-Za-z_][A-Za-z0-9_.]*)$")
 _IDENT_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]{2,}(?![A-Za-z0-9_])")
@@ -216,7 +264,8 @@ def expand_surgical_attachments(
     bypass_diet: bool = False,
 ) -> SurgicalAttachmentResult:
     """Resolve `@path[:start-end][#symbol]` or `/abs/path` with multi-language AST/outline and log compression."""
-    candidates: list[str] = []
+    candidates: list[str] = _attachment_line_paths(prompt)
+    exact = set(candidates)  # a whole attachment path: never read as `name:12` or `name#symbol`
     for m in _AT_FILE_RE.finditer(prompt):
         candidates.append(m.group(1))
     for m in _ABS_PATH_RE.finditer(prompt):
@@ -257,24 +306,27 @@ def expand_surgical_attachments(
     for raw in candidates:
         if len(attached) >= max_files:
             break
-        cleaned = raw.strip().strip("'\"`,;:").replace("\\ ", " ")
-        # Sentence punctuation after the name ("look at @m.py.", "(see @m.py)") made it a file that doesn't
-        # exist, so nothing was attached and nothing said so. Trim it unless the name with it is a real file.
-        while cleaned and cleaned[-1] in ".!?)]}>" and not (workdir / cleaned).expanduser().exists():
-            cleaned = cleaned[:-1].rstrip("'\"`,;:")
         slice_spec: tuple[int, int] | None = None
         sym_spec: str | None = None
-
-        m_sym = _SYM_RE.match(cleaned)
-        if m_sym:
-            cleaned, sym_spec = m_sym.group(1), m_sym.group(2)
+        if raw in exact:  # a whole attached file, taken as is (a name may hold "#", ":12", spaces or a final ".")
+            cleaned = raw
         else:
-            m_sl = _SLICE_RE.match(cleaned)
-            if m_sl:
-                cleaned = m_sl.group(1)
-                s_i = max(1, int(m_sl.group(2)))
-                e_i = max(s_i, int(m_sl.group(3) or s_i))
-                slice_spec = (s_i, e_i)
+            cleaned = raw.strip().strip("'\"`,;:").replace("\\ ", " ")
+            # Sentence punctuation after the name ("look at @m.py.", "(see @m.py)") made it a file that doesn't
+            # exist, so nothing was attached and nothing said so. Trim it unless the name with it is a real file.
+            while cleaned and cleaned[-1] in ".!?)]}>" and not (workdir / cleaned).expanduser().exists():
+                cleaned = cleaned[:-1].rstrip("'\"`,;:")
+
+            m_sym = _SYM_RE.match(cleaned)
+            if m_sym:
+                cleaned, sym_spec = m_sym.group(1), m_sym.group(2)
+            else:
+                m_sl = _SLICE_RE.match(cleaned)
+                if m_sl:
+                    cleaned = m_sl.group(1)
+                    s_i = max(1, int(m_sl.group(2)))
+                    e_i = max(s_i, int(m_sl.group(3) or s_i))
+                    slice_spec = (s_i, e_i)
 
         p = Path(cleaned).expanduser()
         p = (workdir / p).resolve() if not p.is_absolute() else p.resolve()
