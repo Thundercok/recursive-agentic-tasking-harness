@@ -1,17 +1,57 @@
-import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
+import {
+  execFile,
+  execFileSync,
+  spawn,
+  type ChildProcessWithoutNullStreams,
+  type SpawnOptionsWithoutStdio,
+} from 'node:child_process';
 
 // A rat run starts agent CLIs of its own. Killing only the Python process left them running (and
-// spending) after a timeout or a cancelled request. Each child gets its own process group, and a
-// kill ends the whole group: SIGTERM first, SIGKILL if it is still there after a grace period.
+// spending) after a timeout or a cancelled request. On POSIX each child gets its own process group,
+// and a kill ends the whole group: SIGTERM first, SIGKILL if it is still there after a grace period.
+// Windows has no process groups to signal: there the whole tree is ended with `taskkill /PID <pid> /T /F`
+// (run directly, no shell), before the leader, since /T finds the children through it.
 
-const GROUPS = process.platform !== 'win32';
+type ExecFileLike = (file: string, args: string[], opts: { windowsHide: boolean }, cb: (err: Error | null) => void) => unknown;
+type ExecFileSyncLike = (file: string, args: string[], opts: { windowsHide: boolean; timeout: number; stdio: 'ignore' }) => unknown;
+
+/** The platform and the exec functions used to end a process tree; tests replace them (no Windows here). */
+const host: { platform: NodeJS.Platform; execFile: ExecFileLike; execFileSync: ExecFileSyncLike } = {
+  platform: process.platform,
+  execFile: execFile as unknown as ExecFileLike,
+  execFileSync: execFileSync as unknown as ExecFileSyncLike,
+};
+
+/** Tests only: act as `platform`, running taskkill through the given functions. Returns a function that undoes it. */
+export function setTreeKillHostForTests(over: Partial<typeof host>): () => void {
+  const saved = { ...host };
+  Object.assign(host, over);
+  return () => Object.assign(host, saved);
+}
+
+const isWindows = () => host.platform === 'win32';
 const live = new Set<ChildProcessWithoutNullStreams>();
 let exitHookInstalled = false;
 
+export const taskkillArgs = (pid: number): string[] => ['/PID', String(pid), '/T', '/F'];
+
 function signalGroup(child: ChildProcessWithoutNullStreams, sig: NodeJS.Signals): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
+  if (isWindows() && child.pid) {
+    // Ends the agent CLIs the child started too; child.kill() alone ended only the child.
+    host.execFile('taskkill', taskkillArgs(child.pid), { windowsHide: true }, (err) => {
+      if (err && child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill(sig); // taskkill missing or refused: at least the child itself ends
+        } catch {
+          // already gone
+        }
+      }
+    });
+    return;
+  }
   try {
-    if (GROUPS && child.pid) process.kill(-child.pid, sig);
+    if (child.pid) process.kill(-child.pid, sig);
     else child.kill(sig);
   } catch {
     // already gone
@@ -23,7 +63,16 @@ function installExitHook(): void {
   exitHookInstalled = true;
   // Detached groups no longer get the terminal's Ctrl-C, so end them when the server exits.
   process.on('exit', () => {
-    for (const child of live) signalGroup(child, 'SIGKILL');
+    for (const child of live) {
+      if (isWindows() && child.pid && child.exitCode === null && child.signalCode === null) {
+        try {
+          // 'exit' runs no more callbacks: taskkill has to finish here.
+          host.execFileSync('taskkill', taskkillArgs(child.pid), { windowsHide: true, timeout: 2000, stdio: 'ignore' });
+        } catch {
+          child.kill('SIGKILL');
+        }
+      } else signalGroup(child, 'SIGKILL');
+    }
   });
 }
 
@@ -33,7 +82,7 @@ export function spawnGroup(
   opts: SpawnOptionsWithoutStdio
 ): ChildProcessWithoutNullStreams {
   installExitHook();
-  const child = spawn(cmd, args, { ...opts, stdio: ['pipe', 'pipe', 'pipe'], detached: GROUPS });
+  const child = spawn(cmd, args, { ...opts, stdio: ['pipe', 'pipe', 'pipe'], detached: !isWindows() });
   live.add(child);
   child.on('exit', () => live.delete(child));
   child.on('error', () => live.delete(child));
@@ -47,14 +96,14 @@ export function killGroup(child: ChildProcessWithoutNullStreams, graceMs = 2000)
   signalGroup(child, 'SIGTERM');
   // The group may outlive its leader (a grandchild that ignores SIGTERM), so always follow up.
   const t = setTimeout(() => {
-    if (GROUPS && child.pid) {
+    if (!isWindows() && child.pid) {
       try {
         process.kill(-child.pid, 'SIGKILL');
       } catch {
         // group gone
       }
     } else {
-      signalGroup(child, 'SIGKILL');
+      signalGroup(child, 'SIGKILL'); // Windows: taskkill /T /F again, for a tree the first one could not end
     }
   }, graceMs);
   t.unref();
