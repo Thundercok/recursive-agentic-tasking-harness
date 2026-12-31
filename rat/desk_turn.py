@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import sys
 import threading
 from collections.abc import Callable, Iterable
@@ -80,9 +81,11 @@ def spell_out(store: WorkspaceStore, folder: Path, chat_id: str, prompt: str) ->
     return ask.options[n - 1] if ask is not None and n <= len(ask.options) else prompt
 
 
-def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: Emit) -> dict[str, Any]:
+def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: Emit,
+             cancel: threading.Event | None = None) -> dict[str, Any]:
     """Run the turn and return its outcome. `request`: project, prompt, chatId, title, agent, model, effort, mode,
-    beside (chat ids), worktree (run in a copy; its diff waits for /apply)."""
+    beside (chat ids), worktree (run in a copy; its diff waits for /apply). `cancel` stops the turn the way the
+    terminal's ^C does: the turn ends "cancelled" and is stored with the files it changed, so /undo can revert them."""
     state = store.load_state()
     text = {k: str(request.get(k) or "").strip() for k in ("project", "chatId", "title", "agent", "model", "effort", "mode")}
     chat_id, beside = text["chatId"], [str(c) for c in request.get("beside") or []]
@@ -103,9 +106,12 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
         operation="chat_turn", prompt=prompt, workdir=folder, chat_id=chat_id, state=state,
         pinned_agent=eff_agent, model=eff_model,
         effort=text["effort"] or chosen.effort, mode=resolve_mode(prompt, text["mode"] or chosen.mode), use_worktree=copy,
+        cancel_event=cancel,
     )
 
     def go() -> dict[str, Any]:
+        if cancel is not None and cancel.is_set():  # stopped while it waited for the folder: nothing ran
+            return {"ok": True, "chatId": chat_id, "workdir": str(folder), "refused": False, "cancelled": True}
         # Read again: the turn this one waited for has stored its thread, and this one goes on in it.
         now = replace(turn, state=store.load_state())
         sessions = SessionManager(store, now.state)
@@ -158,9 +164,15 @@ def main() -> None:
             print("__RAT_EVENT__" + json.dumps(ExecutionEvent(kind, data).to_dict(), ensure_ascii=False), flush=True)
 
     jobs.OWNER_PID = os.getpid()  # tells the agent that smaller chats it opens will be run (rat.children)
+    # The server stops a turn with SIGTERM to its process group (server/childGroups.ts killGroup), SIGKILL 2 s later.
+    # Without a handler Python died at once: the agent's edits stayed, but no turn was stored, so /undo had nothing.
+    # As in rat/turn_host.py, the signal cancels the turn instead, and the turn is stored with what it changed.
+    cancel = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: cancel.set())
     try:
         cfg = load_config()
-        out = run_turn(WorkspaceStore(cfg), WakeupEngine(cfg), json.loads(sys.stdin.read() or "{}"), emit)
+        out = run_turn(WorkspaceStore(cfg), WakeupEngine(cfg), json.loads(sys.stdin.read() or "{}"), emit, cancel)
     except Exception as exc:
         out = {"ok": False, "error": str(exc) or type(exc).__name__}
     print(json.dumps(out, ensure_ascii=False), flush=True)
