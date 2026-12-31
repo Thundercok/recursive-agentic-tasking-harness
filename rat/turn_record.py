@@ -5,7 +5,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from rat import subchat
+from rat import repo_memory, subchat
 from rat.ledger import extract_diff_events, extract_ollama_events
 from rat.model_ladder import parse_escalate
 from rat.outcomes import TurnOutcome, denied_dicts
@@ -111,6 +111,11 @@ def record_turn(
         store.append_ledger_events(workdir, diff_evs, chat_id=chat_id)
 
     gave_back = parse_escalate(outcome.response_text) is not None  # the task went on to a stronger model, undone
+    if not gave_back and outcome.result.exit_code == 0 and outcome.verdict.status in ("verified", "low") and is_correction(request):
+        repo_memory.maybe_record_lesson(
+            workdir, store.cfg.state_dir, request,
+            outcome.turn_diff if outcome.turn_diff is not None else (outcome.result.diff or ""),
+        )
     if outcome.verdict.status == "verified" and not gave_back and not is_correction(request):
         # rat's own untracked-file audit rides in tool_trace too; it is not one of the agent's tool calls and
         # must not hide the stream trace a Claude turn's skill is learned from.

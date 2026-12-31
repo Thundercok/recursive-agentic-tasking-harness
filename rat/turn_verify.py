@@ -6,7 +6,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from rat.check_finder import runnable_check
+from rat.check_finder import runnable_check, scoped_check_cmd
+from rat.docx_check import changed_docx_files, check_docx_files
 from rat.hooks import run_hooks
 from rat.outcomes import OLD_RED, TurnOutcome
 from rat.proof import check_old_code
@@ -49,33 +50,48 @@ def _cannot_run(check: CheckResult) -> bool:
 
 def _project_check(store: WorkspaceStore, workdir: Path, run_dir: Path, timeout: float,
                    cancel_event: threading.Event | None, on_node: Callable[[str], None] | None,
-                   start: str = "", now: str = "") -> tuple[CheckResult | None, str]:
+                   start: str = "", now: str = "", diff: str = "",
+                   docx_files: list[str] | None = None) -> tuple[CheckResult | None, str]:
     """The project check's result, or None and why there is none. A project that never chose a check gets the one
     RAT finds in it, from its first changed turn on (`/check off` stops that). `now` is the snapshot of the files it
     judges; with `start`, the turn's first snapshot, a failure that was there before the turn is no result."""
+    if store.check_is_off(workdir):
+        return None, "off"
+    docx_res = check_docx_files(run_dir, docx_files or ())
+    if docx_res is not None and not docx_res.passed:
+        return docx_res, ""
     cmd = store.get_check_cmd(workdir)
     found = not cmd
     if not cmd:
-        if store.check_is_off(workdir):
-            return None, "off"
         cmd = runnable_check(workdir)
         if not cmd:
-            return None, "none"
+            return (docx_res, "") if docx_res is not None else (None, "none")
+    run_cmd, is_scoped = scoped_check_cmd(cmd, run_dir, diff)
+    if is_scoped and not run_cmd:
+        return (docx_res, "") if docx_res is not None else (None, "docs only")
     last = store.load_last_check(workdir) or {}
     if last.get("cmd") != cmd:
         last = {}
     seconds, hung = float(last.get("seconds") or 0), bool(last.get("hang"))
-    if min(last.get("recent") or [seconds]) > SLOW_CHECK_SECONDS and not hung:
-        return None, f"slow {seconds:.0f}"
+    if not is_scoped and min(last.get("recent") or [seconds]) > SLOW_CHECK_SECONDS and not hung:
+        return (docx_res, "") if docx_res is not None else (None, f"slow {seconds:.0f}")
     if on_node is not None:
         on_node("check")
-    check = run_check(cmd, run_dir, timeout=timeout, cancel_event=cancel_event)
+    check = run_check(run_cmd, run_dir, timeout=timeout, cancel_event=cancel_event)
     if cancel_event is not None and cancel_event.is_set():
         return None, "cancelled"
     if (found or run_dir != workdir) and _cannot_run(check):
         return None, f"the check cannot run here: {check.last_line[:80]}"
     if found:
         store.set_check_cmd(workdir, cmd)
+    if is_scoped:
+        if start and not check.passed and not check.timed_out:
+            old = _old_failure(store, workdir, start, check, cancel_event, OLD_CODE_SECONDS)
+            if cancel_event is not None and cancel_event.is_set():
+                return None, "cancelled"
+            if old:
+                return None, f"{OLD_RED}: {old}"
+        return check, ""
     after = (snapshot_tree(workdir) or "") if now and run_dir == workdir else ""
     # A found check's first run may be a cold build: it does not count as a slow check yet.
     cold = found and check.seconds > SLOW_CHECK_SECONDS
@@ -118,6 +134,7 @@ def verify_outcome(
     cancel_event: threading.Event | None = None,
     on_node: Callable[[str], None] | None = None,
     repairs: bool = False,
+    docx_before: dict[str, tuple[int, int]] | None = None,
 ) -> TurnOutcome:
     """Replace the diff with what this attempt changed, judge the rules, run the project check, then the hooks; returns the updated outcome.
 
@@ -136,11 +153,13 @@ def verify_outcome(
             outcome = replace(outcome, turn_diff=whole, verdict=count_whole_turn(outcome.verdict, whole))
 
     # Project check: rat runs it itself, so "done" rests on evidence it produced, not the agent's word.
-    changed = bool(outcome.result.diff.strip()) or outcome.worktree_path is not None
+    hook_dir = _worktree_dir(workdir, outcome.worktree_path) if outcome.worktree_path else workdir
+    whole_diff = outcome.turn_diff if outcome.turn_diff is not None else outcome.result.diff
+    docx_touched = changed_docx_files(hook_dir, whole_diff, docx_before if hook_dir == workdir else None)
+    changed = bool(outcome.result.diff.strip()) or outcome.worktree_path is not None or bool(docx_touched)
     if not changed and turn_start and snapshot_after:
         changed = turn_start != snapshot_after
     outcome = replace(outcome, changed=changed, start_tree=snapshot_before or "")
-    hook_dir = _worktree_dir(workdir, outcome.worktree_path) if outcome.worktree_path else workdir
     if not cancelled and changed and outcome.result.exit_code == 0:
         check, note = (None, "not a build turn")
         if mode == "build":
@@ -148,8 +167,11 @@ def verify_outcome(
         if outcome.rule_hits or outcome.rules_error:
             note = ""  # a broken rule comes first: the check is not worth its time yet
         elif mode == "build":
-            check, note = _project_check(store, workdir, hook_dir, timeout, cancel_event, on_node,
-                                         "" if repairs else turn_start or snapshot_before or "", snapshot_after or "")
+            check, note = _project_check(
+                store, workdir, hook_dir, timeout, cancel_event, on_node,
+                "" if repairs else turn_start or snapshot_before or "", snapshot_after or "",
+                diff=whole_diff, docx_files=docx_touched,
+            )
         outcome = replace(outcome, check=check, check_note=note)
         if check is not None:
             outcome = replace(outcome, verdict=apply_check(outcome.verdict, check))

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from rat.config import env_first
-from rat import chat_name, coupling, github_ctx, model_ladder, subchat
+from rat import chat_name, coupling, github_ctx, model_ladder, repo_memory, subchat
 from rat.adapters import adapter_class
 from rat.context_controller import (
     ContextDecision,
@@ -215,10 +215,10 @@ def prepare_turn_context(
             ws_digest = build_working_set_seed(workdir, active_files, prompt=prompt)
             if ws_digest:
                 state_block = f"{state_block.strip()}\n\n{ws_digest}" if state_block.strip() else ws_digest
-    proj_instructions = "" if lean else load_project_instructions(workdir)
-    glob_instructions = "" if lean else load_global_instructions()
-    if glob_instructions:
-        proj_instructions = f"{glob_instructions}\n\n{proj_instructions}".strip()
+    proj_instructions = "" if lean else repo_memory.augment_project_instructions(
+        "\n\n".join(filter(None, (load_global_instructions(), load_project_instructions(workdir)))),
+        workdir, store.cfg.state_dir,
+    )
     if not lean and mode == "build":
         from rat import across, jobs
         # How to hand off a long command and parts of the job; empty outside a chat turn.

@@ -59,6 +59,7 @@ from rat import turn_adapter, turn_log
 from rat.turn_flow import run_flow
 from rat.reset_log import append_reset
 from rat.turn_log import plain_stdout_fallback as _plain_stdout_fallback
+from rat.docx_check import docx_stamps
 from rat.escalation import escalate_local
 from rat.turn_record import record_turn, refresh_rolling_summary
 from rat.turn_verify import verify_outcome
@@ -415,6 +416,7 @@ class WakeupEngine:
         snap_pool = ThreadPoolExecutor(max_workers=1)
         snap_future = snap_pool.submit(snapshot_tree, workdir)
         snap_pool.shutdown(wait=False)
+        docx_before = docx_stamps(workdir)
         all_turns = self.store.load_turns(workdir, chat_id=chat_id)
         profile = subchat.profile_for(self.store, workdir, chat_id)
         recent_turns = all_turns[-profile.recent_window:]
@@ -472,6 +474,7 @@ class WakeupEngine:
             snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
             escalated_from, cancelled=cancelled, lean=lean, mode=mode, extract_state=extract_state, role=role,
             turn_start=turn_start, cancel_event=cancel_event, on_node=on_node, repairs=repairs, saved_as=saved_as,
+            docx_before=docx_before,
         )
 
     def _plan_route(self, prompt, workdir, chat_id, state, chat_key, pinned_agent, model, recent_turns,
@@ -514,12 +517,13 @@ class WakeupEngine:
                      snapshot_before, all_turns, conv_id, proj_instructions, ctx_decision, ep_label, ep_note,
                      escalated_from, *, cancelled: bool, lean: bool, mode: str, extract_state: bool,
                      role: str = "primary", turn_start: str | None = None, cancel_event=None,
-                     on_node=None, repairs: bool = False, saved_as: str = "") -> TurnOutcome:
+                     on_node=None, repairs: bool = False, saved_as: str = "",
+                     docx_before: dict[str, tuple[int, int]] | None = None) -> TurnOutcome:
         """Verify, offer a ladder climb, learn, settle the conversation and record the turn."""
         outcome = verify_outcome(
             self.store, workdir, outcome, agent, mode, snapshot_before,
             cancelled=cancelled, timeout=float(self.cfg.default_timeout), turn_start=turn_start, cancel_event=cancel_event,
-            on_node=on_node, repairs=repairs,
+            on_node=on_node, repairs=repairs, docx_before=docx_before,
         )
         cancelled = cancelled or outcome.check_note == "cancelled"
         reply, name = chat_name.take(outcome.response_text)

@@ -640,6 +640,10 @@ def build_repo_radar(
         last_t = recent_turns[-1]
         if getattr(last_t, "verdict", "") in ("rejected", "low"):
             recent_err = str(getattr(last_t, "response", "") or "")
+        if not recent_err and not _TRACEBACK_RE.search(prompt) and not _extract_query_terms(prompt)[0]:
+            # Resumed chat turn with plain prose (no explicit code symbol, file path, backtick, or traceback):
+            # skip full AST/git scouting to avoid speculative prompt noise and pre-turn latency.
+            return "", [], 0
     hits = scout_candidate_targets(prompt, workdir, max_hits=4, recent_error_text=recent_err, include_ambient=False)
     strong = [h for h in hits if h.score >= 8]
     if seen_targets and strong:

@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from rat.architect import maybe_run_architect_turn
 from rat.config import load_config
 from rat.engine import WakeupEngine
 from rat.execution_contracts import ExecutionEvent, ExecutionRequest, ExecutionResponse, EventHandler
@@ -126,6 +127,11 @@ class RatApplication:
             self._emit(on_event, "auto_continue", round=round_num, limit=limit, why=why)
         def node(name: str) -> None:
             self._emit(on_event, "node", node=name)
+        callbacks = dict(
+            on_delta=delta, on_progress=progress, on_tool=tool,
+            on_step=step, on_switch=switch, on_route=route,
+            on_continue=auto_continue, on_node=node,
+        )
         turn_fn = self.engine.execute_chat_turn
         extra_kw: dict[str, Any] = {}
         if request.steer_queue is not None:
@@ -135,13 +141,21 @@ class RatApplication:
         if request.split:
             from functools import partial
             turn_fn = partial(self.engine.execute_split, planner=request.split[0], editor=request.split[1])
+        else:
+            arch_out = maybe_run_architect_turn(
+                self.engine, request, workdir, callbacks=callbacks, extra_kw=extra_kw,
+            )
+            if arch_out is not None:
+                return ExecutionResponse(
+                    "chat_turn", True,
+                    {"outcome": serialize_outcome(arch_out), "chat_id": request.chat_id},
+                    native_result=arch_out,
+                )
         outcome = turn_fn(
             request.prompt, workdir, request.chat_id, request.state,
             pinned_agent=request.pinned_agent, model=request.model, effort=request.effort,
-            mode=request.mode, on_delta=delta, on_progress=progress, on_tool=tool,
-            on_step=step, on_switch=switch, on_route=route, on_continue=auto_continue, on_node=node,
-            use_worktree=request.use_worktree, bypass_diet=request.bypass_diet,
-            cancel_event=request.cancel_event, **extra_kw,
+            mode=request.mode, use_worktree=request.use_worktree, bypass_diet=request.bypass_diet,
+            cancel_event=request.cancel_event, **callbacks, **extra_kw,
         )
         return ExecutionResponse("chat_turn", True, {"outcome": serialize_outcome(outcome),
                                   "chat_id": request.chat_id}, native_result=outcome)

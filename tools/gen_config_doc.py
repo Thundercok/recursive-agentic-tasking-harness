@@ -92,6 +92,10 @@ WHAT = {
     "RAT_BANDIT_COST": "Learned router: how much a lane's token cost counts against its success rate. Default `0.3`.",
     "RAT_BANDIT_DECAY": "Learned router: how fast old outcomes are forgotten (0.5-1). Default `0.98`.",
     "RAT_NO_SKILLS": "`1` disables injecting matched learned verified skills into turn prompts.",
+    "RAT_SCOPED_CHECK": "`0` disables narrowing unfiltered test suites to files touched in the turn's diff (default `1`).",
+    "RAT_AUTO_ARCHITECT": "`0` disables the automatic Top-Brain Architect -> Workhorse Builder pass on complex unpinned build tasks (default `1`).",
+    "RAT_REPO_DIGEST": "`0` disables injecting the cache-stable Zone-A repository architecture digest (default `1`).",
+    "RAT_AUTO_LESSONS": "`0` disables recording and injecting concise lessons from user corrections per project (default `1`).",
     "RAT_OLLAMA_TOOLS": "`0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop.",
     "RAT_ANTIGRAVITY_BRAIN_DIRS": "Folders with Antigravity transcripts for the quota estimate (`:`-separated), "
                                   "when they are not in the usual places.",
