@@ -70,6 +70,7 @@ export function registerRatCoreTreeRoutes(
       ok: boolean;
       missing?: boolean;
       busy?: boolean;
+      noFolder?: boolean;
       error?: string;
       tree?: unknown;
       events?: unknown[];
@@ -81,6 +82,10 @@ export function registerRatCoreTreeRoutes(
     }
     if (prep.data.missing) {
       res.status(404).json({ ok: false, error: prep.data.error || 'Tree not found.' });
+      return;
+    }
+    if (prep.data.noFolder) {
+      res.status(400).json({ ok: false, error: prep.data.error || 'This tree has no folder to work in.' });
       return;
     }
     if (prep.data.busy) {

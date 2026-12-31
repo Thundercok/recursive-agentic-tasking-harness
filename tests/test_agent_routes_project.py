@@ -75,3 +75,26 @@ def test_undo_needs_a_project_and_applies_in_its_folder(known: Path, monkeypatch
     execution.post_rat_core_undo({"patch": "diff --git a/x b/x\n", "apply": True, "project": "my-app"})
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["ok"] is True and used == [known]
+
+
+def test_a_tree_with_no_folder_is_not_resumed_in_the_server_folder(tmp_path: Path, monkeypatch, capsys):
+    """/api/rat-core/trees/:id/resume ran a saved /tree with an empty workdir in "." (the RAT checkout)."""
+    from rat.jsonio import atomic_write_json
+    from rat.tree import new_tree, tree_file
+    from tests.desk_call import desk_json
+    state = tmp_path / "state"
+    t = new_tree("fix it", tmp_path)
+    t.workdir = ""
+    tf = tree_file(state, t.id)
+    tf.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(tf, t.to_dict())
+    out = desk_json("tree.post_rat_core_trees_by_id_resume_prepare", {"id": t.id}, state=state)
+    assert out["ok"] is False and out.get("noFolder") is True and "folder" in out["error"]
+    import rat.tree as tree_mod
+    ran: list = []
+    monkeypatch.setattr(tree_mod, "run_tree", lambda *a, **k: ran.append(k))
+    monkeypatch.setenv("RAT_STATE_DIR", str(state))
+    from rat.desk import tree as desk_tree
+    with pytest.raises(ValueError, match="folder"):
+        desk_tree.resume_run({"id": t.id})
+    assert ran == []

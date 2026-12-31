@@ -14,6 +14,16 @@ __all__ = [
 ]
 
 
+_NO_TREE_FOLDER = "Tree {id} has no folder to work in (saved: {folder}), so it is not resumed."
+
+
+def _tree_folder(t):
+    """The folder a saved /tree works in, or None when it names none or the folder is gone."""
+    from pathlib import Path
+    folder = str(getattr(t, "workdir", "") or "")
+    return Path(folder) if folder and Path(folder).is_dir() else None
+
+
 def post_rat_core_trees_by_id_resume_prepare(payload: dict) -> None:
     """POST /api/rat-core/trees/:id/resume."""
     import json, time
@@ -25,6 +35,9 @@ def post_rat_core_trees_by_id_resume_prepare(payload: dict) -> None:
         t = load_tree(cfg.state_dir, payload["id"])
     except FileNotFoundError as exc:
         print(json.dumps({"ok": False, "missing": True, "error": str(exc)}))
+        return
+    if not _tree_folder(t):  # never "." instead: the server's own folder, the RAT checkout
+        print(json.dumps({"ok": False, "noFolder": True, "error": _NO_TREE_FOLDER.format(id=t.id, folder=t.workdir or "none")}))
         return
     # A run in another process (rat tree in a terminal) holds this lock and saves its own copy of the tree on every
     # event: an edit made here was undone by its next save, and both handed out the same event seq.
@@ -126,6 +139,9 @@ def post_rat_core_trees_by_id_decide(payload: dict) -> None:
         t = load_tree(cfg.state_dir, payload["id"])
     except FileNotFoundError as exc:
         print(json.dumps({"ok": False, "missing": True, "error": str(exc)}))
+        return
+    if not _tree_folder(t):  # never "." instead: the server's own folder, the RAT checkout
+        print(json.dumps({"ok": False, "noFolder": True, "error": _NO_TREE_FOLDER.format(id=t.id, folder=t.workdir or "none")}))
         return
     # A run in another process (rat tree in a terminal) holds this lock and saves its own copy of the tree on every
     # event: an edit made here was undone by its next save, and both handed out the same event seq.
@@ -263,7 +279,6 @@ def patch_rat_core_trees_by_id_nodes_by_nodeid(payload: dict) -> None:
 
 def resume_run(payload: dict) -> None:
     """The background /tree run that POST /api/rat-core/trees/:id/resume starts (server/treeRunnerManager.ts)."""
-    from pathlib import Path
     from rat.config import load_config
     from rat.engine import WakeupEngine
     from rat.tree import load_tree, run_tree
@@ -271,5 +286,7 @@ def resume_run(payload: dict) -> None:
     t = load_tree(cfg.state_dir, payload["id"])
     eng = WakeupEngine(cfg)
     builder = payload.get("builder") or None
-    workdir = Path(t.workdir) if getattr(t, "workdir", None) else Path(".").resolve()
+    workdir = _tree_folder(t)
+    if workdir is None:  # the prepare step refuses first; this guards a run started some other way
+        raise ValueError(_NO_TREE_FOLDER.format(id=t.id, folder=t.workdir or "none"))
     run_tree(eng, t, workdir=workdir, builder=builder)
