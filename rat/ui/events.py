@@ -32,6 +32,7 @@ from rat.runtime import (
     TurnStartedEvent,
 )
 from rat.children import by_agent
+from rat.turn_budget import stopped_by_rat
 from rat.subchat import load_links
 from rat.ask import Ask, format_ask_box, hide_ask, parse_ask, reply_preview
 from rat.order import offers_order
@@ -519,7 +520,7 @@ class ShellEventView:
         if out is None:
             return
         body, ask = parse_ask(out.response_text or "")
-        is_cap_stop = out.result.stopped_reason == "turn_cap"
+        is_cap_stop = stopped_by_rat(out.result.stopped_reason)  # a cap or loop-guard stop: rat's kill, no crash
         if not ev.had_streamed_output:
             if body:
                 write_fn(f"\n{render_markdown_ansi(body, cwd=ev.project_dir)}")
