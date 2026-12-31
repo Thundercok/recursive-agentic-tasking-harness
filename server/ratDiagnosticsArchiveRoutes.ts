@@ -4,6 +4,17 @@ import { getRatReadCache } from './ratReadCache.ts';
 
 const ARCHIVE_TTL_MS = 5000;
 
+/**
+ * The Desk's upload routes and their limits. Base64 makes a file 4/3 bigger, so a 10 MB image is about
+ * 14 MB of JSON: these routes get their own body limit (UPLOAD_BODY_LIMIT, above the app-wide 12 MB),
+ * and a body past it gets the same words as the route's own check.
+ */
+export const UPLOAD_BODY_LIMIT = '16mb';
+export const UPLOAD_ROUTES: Record<string, { maxB64: number; tooLarge: string }> = {
+  '/api/rat/images': { maxB64: 14_000_000, tooLarge: 'Image is too large (max 10 MB).' },
+  '/api/rat/files': { maxB64: 11_500_000, tooLarge: 'File is too large (max 8 MB).' },
+};
+
 export function registerRatDiagnosticsArchiveRoutes(
   app: Express,
   executors: ReturnType<typeof createRatCoreExecutors>
@@ -22,8 +33,9 @@ export function registerRatDiagnosticsArchiveRoutes(
     }
     const rawExt = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
     const b64 = match[2].replace(/\s+/g, '');
-    if (b64.length > 14_000_000) {
-      res.status(413).json({ ok: false, error: 'Image is too large (max 10 MB).' });
+    const limits = UPLOAD_ROUTES['/api/rat/images'];
+    if (b64.length > limits.maxB64) {
+      res.status(413).json({ ok: false, error: limits.tooLarge });
       return;
     }
     cache.invalidateAll();
@@ -47,8 +59,9 @@ export function registerRatDiagnosticsArchiveRoutes(
       return;
     }
     const b64 = match[1].replace(/\s+/g, '');
-    if (b64.length > 11_500_000) {
-      res.status(413).json({ ok: false, error: 'File is too large (max 8 MB).' });
+    const limits = UPLOAD_ROUTES['/api/rat/files'];
+    if (b64.length > limits.maxB64) {
+      res.status(413).json({ ok: false, error: limits.tooLarge });
       return;
     }
     cache.invalidateAll();

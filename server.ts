@@ -23,6 +23,7 @@ import { requestGuard } from './server/requestGuard.ts';
 import { apiTokenFromEnv, apiTokenGuard, exposureNotice, openBindRefusal } from './server/apiToken.ts';
 import { killAllGroups } from './server/childGroups.ts';
 import { APP_VERSION } from './server/appVersion.ts';
+import { UPLOAD_BODY_LIMIT, UPLOAD_ROUTES } from './server/ratDiagnosticsArchiveRoutes.ts';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -72,6 +73,20 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
       return;
     }
     next();
+  });
+  // Uploads first, with their own larger limit (a 10 MB image is ~14 MB as base64 JSON); a body parsed here
+  // is skipped by the app-wide parser below.
+  const uploadJson = express.json({ limit: UPLOAD_BODY_LIMIT });
+  app.use(Object.keys(UPLOAD_ROUTES), (req: Request, res: Response, next: NextFunction) => {
+    uploadJson(req, res, (err?: unknown) => {
+      const type = err && typeof err === 'object' ? (err as { type?: unknown }).type : undefined;
+      const route = UPLOAD_ROUTES[req.baseUrl];
+      if (type === 'entity.too.large' && route) {
+        res.status(413).json({ ok: false, error: route.tooLarge });
+        return;
+      }
+      next(err);
+    });
   });
   app.use(express.json({ limit: '12mb' }));
 
