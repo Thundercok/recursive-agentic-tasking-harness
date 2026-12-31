@@ -1,11 +1,14 @@
 """Does a test fail without the change: the project check, run on the old code with only the changed tests."""
+import getpass
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -64,8 +67,12 @@ def new_test(folder, body="import app\nassert app.f() == 2\n"):
 def state(r):
     files = {str(p): (os.readlink(p) if p.is_symlink() else p.read_bytes(), p.lstat().st_mode, p.lstat().st_mtime_ns)
              for p in r.rglob("*") if ".git" not in p.relative_to(r).parts and (p.is_symlink() or p.is_file())}
-    return (files, git(r, "rev-parse", "HEAD"), git(r, "diff", "--cached"), git(r, "branch"), git(r, "stash", "list"),
-            git(r, "status", "--porcelain"))
+    # Two git calls for what HEAD, `diff --cached`, `branch`, `stash list` and `status` told: porcelain v2 gives HEAD's
+    # commit and name, the stash count, and per changed path its modes and HEAD/index object names (so the staged
+    # content); for-each-ref gives every branch, tag and the stash with their commits. Each git call is a process,
+    # and this runs twice per prove().
+    return (files, git(r, "status", "--porcelain=v2", "--branch", "--show-stash"),
+            git(r, "for-each-ref", "--format=%(refname) %(objectname)"))
 
 
 def spaces(r):
@@ -136,7 +143,7 @@ def test_a_time_out_is_unknown(repo):
     fix(repo)
     new_test(repo, "import app, time\nif app.f() != 2:\n    time.sleep(30)\n")
     t0 = time.monotonic()
-    assert prove(repo, start, timeout=2.0) == "unknown"
+    assert prove(repo, start, timeout=1.0) == "unknown"
     assert time.monotonic() - t0 < 20
 
 
@@ -174,9 +181,14 @@ def test_a_new_cargo_project_gives_no_verdict(repo, tmp_path, monkeypatch):
     assert prove(repo, start, cmd="cargo test --offline") == "unknown"
 
 
+# Go's own build cache, shared by every run of this test on this machine: a fresh one compiled the standard library's
+# `testing` and its imports each time (7 s and more). The cache is keyed by content, so it changes no result.
+_GOCACHE = Path(tempfile.gettempdir()) / f"rat-tests-gocache-{getpass.getuser()}"
+
+
 @pytest.mark.skipif(shutil.which("go") is None, reason="go is not installed")
 def test_a_new_go_module_gives_no_verdict(repo, tmp_path, monkeypatch):
-    for key, value in {"GOCACHE": str(tmp_path / "cache"), "GOPROXY": "off", "GOTOOLCHAIN": "local", "GOFLAGS": "",
+    for key, value in {"GOCACHE": str(_GOCACHE), "GOPROXY": "off", "GOTOOLCHAIN": "local", "GOFLAGS": "",
                        "GOWORK": ""}.items():
         monkeypatch.setenv(key, value)
     start = snapshot_tree(repo)
