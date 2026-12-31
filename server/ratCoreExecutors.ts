@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { killGroup, runGroup, spawnGroup } from './childGroups.ts';
 import { secretRefusal } from './secretGuard.ts';
-import { DESK_WORKER_MAX_TIMEOUT_MS, DeskWorkerPool, deskWorkerEnabled } from './deskWorker.ts';
+import { DESK_WORKER_MAX_TIMEOUT_MS, DeskWorkerPool, OVERSIZE_ANSWER, deskWorkerEnabled } from './deskWorker.ts';
 import {
   ALLOWED_RAT_COMMANDS,
   ALLOWED_RAT_CORE_AGENTS,
@@ -350,9 +350,13 @@ export function createRatCoreExecutors(
         child.stdout.setEncoding('utf8');
         child.stderr.setEncoding('utf8');
         // The result is the LAST line, so past the cap keep the tail, not the head.
+        let cut = false;
         child.stdout.on('data', (chunk: string) => {
           stdout += chunk;
-          if (stdout.length > MAX_BYTES * 2) stdout = stdout.slice(-MAX_BYTES);
+          if (stdout.length > MAX_BYTES * 2) {
+            stdout = stdout.slice(-MAX_BYTES);
+            cut = true;
+          }
         });
         child.stderr.on('data', (chunk: string) => {
           stderr += chunk;
@@ -366,7 +370,8 @@ export function createRatCoreExecutors(
         child.on('close', () => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', handleAbort);
-          done(parseRatOutput<T>(stdout, stderr));
+          // As the Desk worker does (rat/desk/serve.py): when the answer was cut, that is the reason it cannot be read.
+          done(parseRatOutput<T>(stdout, cut ? `${stderr}\n${OVERSIZE_ANSWER}` : stderr));
         });
 
         child.stdin.write(JSON.stringify(stdinPayload ?? {}));

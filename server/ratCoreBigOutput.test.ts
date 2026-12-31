@@ -31,3 +31,10 @@ test('a long traceback reports its last line, not one cut from the middle', asyn
   assert.equal(r.ok, false);
   assert.equal(!r.ok && r.reason, 'RuntimeError: the real cause');
 });
+
+test('a final line past the 4 MB cap says why it cannot be read, as the Desk worker does', async () => {
+  const script = 'import json; print(json.dumps({"blob": "x" * (5 * 1024 * 1024)}))';
+  const r = await ex.runRatCorePython(script, {}, 30_000);
+  assert.equal(r.ok, false);
+  assert.match(!r.ok ? r.reason : '', /over 4 MB/);
+});

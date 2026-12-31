@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DeskWorkerPool } from './deskWorker.ts';
 import { ROOT_DIR } from './env.ts';
-import { createRatCoreExecutors, deskRoute, venvPython } from './ratCoreExecutors.ts';
+import { createRatCoreExecutors, deskRoute, parseRatOutput, venvPython } from './ratCoreExecutors.ts';
 
 // The long-lived `python -m rat.desk --serve` workers (server/deskWorker.ts, rat/desk/serve.py). These run the real
 // worker with a few test routes added (rat.desk.testing): requests stay in order and get their own answers, a request
@@ -17,7 +17,12 @@ const skip = !PY && 'no .venv (run uv sync)';
 
 const ROUTES = `
 import json, os, sys, threading, time
-__all__ = ["echo", "sleep", "crash", "leak", "look", "stray"]
+__all__ = ["echo", "sleep", "crash", "leak", "look", "stray", "noisy", "huge"]
+def noisy(p):
+    for i in range(int(p.get("lines", 600000))): print("noise line %d" % i)
+    print(json.dumps({"ok": True, "answer": "final", "pid": os.getpid()}))
+def huge(p):
+    print(json.dumps({"ok": True, "blob": "x" * int(p.get("bytes", 50 * 1024 * 1024))}))
 def echo(p):
     print(json.dumps({"got": p, "pid": os.getpid()}))
 def sleep(p):
@@ -192,4 +197,56 @@ test('runRatCorePython: a Desk route gives the same answer through the worker, w
   assert.deepEqual(await broken.runRatCorePython(route, payload, 8000), want);
   const failing = await viaWorker.runRatCorePython(deskRoute('archive.get_rat_archive_read'), {}, 8000);
   assert.deepEqual(failing, { ok: false, reason: "KeyError: 'source'" });
+});
+
+// The worker sent a route's whole output and Node held it as one line: a 50 MB answer made a 169 MB worker and a 50 MB
+// string in Node. Now it is capped like a spawned process's stdout (its last 2-4 MB), and the worker stays in use.
+test('a route that prints a lot: the answer is capped like a spawned process, and the worker stays usable', { skip }, async (t) => {
+  const p = pool(t, 1);
+  const first = (await json(p, 'echo', { before: true })) as { pid: number };
+
+  const noisy = await p.run('testing.noisy', {}, 30_000);
+  assert.equal(noisy.kind, 'done');
+  const noisyOut = noisy.kind === 'done' ? noisy.out : '';
+  assert.ok(noisyOut.length <= 4 * 1024 * 1024 + 1024, `out was ${noisyOut.length} chars`);
+  const parsedNoisy = parseRatOutput<{ answer: string }>(noisyOut, noisy.kind === 'done' ? noisy.err : '');
+  assert.deepEqual(parsedNoisy.ok && parsedNoisy.data.answer, 'final', 'the last line still comes through');
+
+  const huge = await p.run('testing.huge', {}, 30_000);
+  assert.equal(huge.kind, 'done');
+  if (huge.kind !== 'done') return;
+  assert.ok(huge.out.length <= 4 * 1024 * 1024 + 1024, `out was ${huge.out.length} chars`);
+  const parsed = parseRatOutput(huge.out, huge.err);
+  assert.equal(parsed.ok, false);
+  assert.match(!parsed.ok ? parsed.reason : '', /over 4 MB/);
+
+  const after = (await json(p, 'echo', { after: true })) as { got: unknown; pid: number };
+  assert.deepEqual(after.got, { after: true });
+  assert.equal(after.pid, first.pid, 'the same worker answers after the big one');
+});
+
+test('a worker that sends a line past MAX_PROTOCOL_LINE is stopped, not buffered without end', async (t) => {
+  // A broken worker: answers "ready", then one endless line. The request fails with the size reason, the worker is
+  // replaced, and Node holds at most MAX_PROTOCOL_LINE of it.
+  const script = [
+    "process.stdout.write(JSON.stringify({ ready: true }) + '\\n');",
+    "process.stdin.once('data', () => { const s = 'x'.repeat(1 << 20); let n = 0;",
+    "  const go = () => { while (n < 64) { n += 1; if (!process.stdout.write(s)) return process.stdout.once('drain', go); } }; go(); });",
+  ].join('\n');
+  const { spawn } = await import('node:child_process');
+  let spawned = 0;
+  const p = new DeskWorkerPool({
+    pyBin: process.execPath,
+    size: 1,
+    spawn: (cmd, _args, opts) => {
+      spawned += 1;
+      return spawn(cmd, ['-e', script], opts) as never;
+    },
+  });
+  t.after(() => p.close());
+  const o = await p.run('testing.echo', {}, 20_000);
+  assert.equal(o.kind, 'failed');
+  assert.match(o.kind === 'failed' ? o.reason : '', /over 4 MB/);
+  assert.equal(p.alive, 0, 'the broken worker is gone');
+  assert.equal(spawned, 1);
 });

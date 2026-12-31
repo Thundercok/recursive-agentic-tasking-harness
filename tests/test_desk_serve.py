@@ -66,3 +66,20 @@ def test_handle_answers_as_a_process_would(monkeypatch):
     assert a == {"id": 7, "out": '{"partial": true}\n', "err": "bye said on stderr\n"}
     b = serve.handle({"id": 8, "route": "servetest.boom", "payload": {}})
     assert b["out"] == "" and b["err"].strip().splitlines()[-1] == "ZeroDivisionError: division by zero"
+
+
+def test_a_route_that_prints_a_lot_is_capped_like_a_spawned_process(monkeypatch):
+    """The worker sent the whole output (50 MB → a 169 MB worker, a 50 MB line in Node); a spawned route's stdout keeps
+    only its last 2-4 MB. The final line survives noise before it; a final line that is itself too big says so."""
+    import types
+    mod = types.ModuleType("rat.desk.servetest2")
+    mod.__all__ = ["noisy", "huge"]
+    mod.noisy = lambda p: (print("noise\n" * 1_000_000, end=""), print('{"ok": true}'))
+    mod.huge = lambda p: print('{"blob": "' + "x" * (10 * 1024 * 1024) + '"}')
+    monkeypatch.setitem(sys.modules, "rat.desk.servetest2", mod)
+    monkeypatch.setattr(desk, "MODULES", (*desk.MODULES, "servetest2"))
+    a = serve.handle({"id": 1, "route": "servetest2.noisy", "payload": {}})
+    assert len(a["out"]) <= 4 * 1024 * 1024 and a["out"].strip().splitlines()[-1] == '{"ok": true}'
+    b = serve.handle({"id": 2, "route": "servetest2.huge", "payload": {}})
+    assert len(b["out"]) <= 4 * 1024 * 1024
+    assert "over 4 MB" in b["err"].strip().splitlines()[-1]

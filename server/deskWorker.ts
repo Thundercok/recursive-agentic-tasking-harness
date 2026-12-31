@@ -2,6 +2,9 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { killGroup, spawnGroup } from './childGroups.ts';
 import { ROOT_DIR } from './env.ts';
 
+/** Why an answer past the 2-4 MB cap cannot be read: same words as rat/desk/serve.py's OVERSIZE. */
+export const OVERSIZE_ANSWER = "rat's answer was over 4 MB and was cut, so it cannot be read.";
+
 /**
  * Long-lived `python -m rat.desk --serve` processes for the Web Desk's short routes (rat/desk/serve.py). A spawn per
  * request paid Python's start and rat's imports every time (rat.engine ~210 ms, rat.line ~110 ms, rat.store ~80 ms).
@@ -47,6 +50,12 @@ function envKey(env: NodeJS.ProcessEnv): string {
   return JSON.stringify(Object.entries(env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
+/**
+ * The longest protocol line held. The worker caps a route's output at 4 MB (rat/desk/serve.py), which JSON escaping
+ * can grow at most 6 times; a longer line means a broken worker, which is stopped rather than buffered without end.
+ */
+export const MAX_PROTOCOL_LINE = 32 * 1024 * 1024;
+
 function lastLine(text: string): string {
   return text.trim().split(/\r?\n/).pop() || '';
 }
@@ -59,7 +68,9 @@ class DeskWorker {
   dead = false;
   served = 0;
   job: Job | null = null;
-  private buf = '';
+  private parts: string[] = [];
+  private partsLen = 0;
+  private discarding = false;
   private stderrTail = '';
   private readyWaiters: Array<(ok: boolean, why: string) => void> = [];
 
@@ -104,15 +115,37 @@ class DeskWorker {
     this.child.stdin.write(`${JSON.stringify({ id: job.id, route: job.route, payload: job.payload ?? {} })}\n`);
   }
 
+  // Only the new chunk is searched for a line end, and a partial line is kept as parts: joining and searching the
+  // whole buffer on every chunk made a 50 MB line take 11 s and ~900 MB in Node.
   private onData(chunk: string): void {
-    this.buf += chunk;
-    let nl = this.buf.indexOf('\n');
+    if (this.discarding) return;
+    let start = 0;
+    let nl = chunk.indexOf('\n');
     while (nl >= 0) {
-      const line = this.buf.slice(0, nl);
-      this.buf = this.buf.slice(nl + 1);
+      const piece = chunk.slice(start, nl);
+      const line = this.parts.length ? this.parts.join('') + piece : piece;
+      this.parts = [];
+      this.partsLen = 0;
       this.onLine(line);
-      nl = this.buf.indexOf('\n');
+      start = nl + 1;
+      nl = chunk.indexOf('\n', start);
     }
+    if (start < chunk.length) {
+      this.parts.push(chunk.slice(start));
+      this.partsLen += chunk.length - start;
+      if (this.partsLen > MAX_PROTOCOL_LINE) this.onOversize();
+    }
+  }
+
+  private onOversize(): void {
+    this.discarding = true;
+    this.parts = [];
+    this.partsLen = 0;
+    const job = this.job;
+    this.job = null;
+    this.pool.kill(this);
+    if (job) this.pool.finish(job, { kind: 'failed', reason: OVERSIZE_ANSWER });
+    this.pool.forget(this);
   }
 
   private onLine(line: string): void {

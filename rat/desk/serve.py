@@ -41,6 +41,35 @@ _DICT_CACHES = {
     "rat.log": ("_WARNED_ONCE",),
 }
 _ERR_TAIL = 32_768
+# A route's stdout is capped as a spawned route's is in the server (ratCoreExecutors.ts, runRatCorePython): past
+# 2 * _OUT_KEEP characters only the last _OUT_KEEP are kept, so the answer (the last line) survives noise before it.
+_OUT_KEEP = 2 * 1024 * 1024
+OVERSIZE = "rat's answer was over 4 MB and was cut, so it cannot be read."
+
+
+class _TailOut(io.TextIOBase):
+    """stdout for one request: what was printed, at most its last 2-4 MB (a route that prints 50 MB made a 169 MB
+    worker and a 50 MB line for Node to hold)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._parts: list[str] = []
+        self._size = 0
+        self.cut = False
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        self._parts.append(text)
+        self._size += len(text)
+        if self._size > 2 * _OUT_KEEP:
+            kept = "".join(self._parts)[-_OUT_KEEP:]
+            self._parts, self._size, self.cut = [kept], len(kept), True
+        return len(text)
+
+    def getvalue(self) -> str:
+        return "".join(self._parts)
 
 
 def fresh(cwd: str, environ: dict[str, str], argv: list[str]) -> None:
@@ -68,7 +97,7 @@ def fresh(cwd: str, environ: dict[str, str], argv: list[str]) -> None:
 
 def handle(request: dict) -> dict:
     """Run one request; what it printed comes back, as a process's stdout and stderr would."""
-    out, err = io.StringIO(), io.StringIO()
+    out, err = _TailOut(), io.StringIO()
     saved_in = sys.stdin
     sys.stdin = io.StringIO("")  # a route that reads stdin must not read the protocol
     try:
@@ -87,7 +116,10 @@ def handle(request: dict) -> dict:
                     traceback.print_exception(exc)
     finally:
         sys.stdin = saved_in
-    return {"id": request.get("id"), "out": out.getvalue(), "err": err.getvalue()[-_ERR_TAIL:]}
+    errors = err.getvalue()[-_ERR_TAIL:]
+    if out.cut:  # read only when the answer cannot be: the server takes the last stderr line as the reason
+        errors += ("" if not errors or errors.endswith("\n") else "\n") + OVERSIZE + "\n"
+    return {"id": request.get("id"), "out": out.getvalue(), "err": errors}
 
 
 def serve() -> int:
