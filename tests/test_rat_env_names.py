@@ -2,7 +2,6 @@
 unset. An empty RAT_REPLY_STYLE still means: send no reply style."""
 from __future__ import annotations
 
-import os
 
 import pytest
 

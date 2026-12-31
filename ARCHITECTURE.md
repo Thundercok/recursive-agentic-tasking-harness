@@ -80,7 +80,7 @@ Run the Python suite in one process, as CI does:
 uv sync
 uv run python -m pytest -q
 uv run python tools/gen_config_doc.py --check
-uvx ruff@0.17.7 check --select E9,F63,F7,F82,F811,F841,B006,B007,B012,B023,B904 rat tests
+uvx ruff@0.17.7 check --select E9,F63,F7,F82,F401,F811,F841,B006,B007,B012,B023,B904 rat tests
 ```
 
 Run Web Desk checks:

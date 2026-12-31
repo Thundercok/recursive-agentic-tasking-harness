@@ -20,7 +20,6 @@ def test_no_silent_excepts() -> None:
 
 
 def test_a_failing_dock_frame_warns_once(tmp_path: Path, monkeypatch) -> None:
-    from types import SimpleNamespace
     from rat import log
     from rat.config import WakeupConfig
     from rat.engine import WakeupEngine

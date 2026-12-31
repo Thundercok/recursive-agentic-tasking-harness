@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from rat import children, jobs, subchat
-from rat.board import JOB_COPIES, known_projects, main_repo_root, projects_folder, repos_in
+from rat.board import JOB_COPIES, known_projects, projects_folder, repos_in
 from rat.children import MAX_LEVELS, Links, Refused, by_agent, editing, family_of, name_of, spent
 from rat.folder_lock import try_folder
 from rat.store import WorkspaceStore

@@ -12,7 +12,7 @@ from rat.ui.theme import _pad
 from rat.commands.pickers import chat_items, pick_project
 from rat.commands.types import CommandContext, CommandResult
 from rat.lanes import lane_name
-from rat.ledger import StateEvent, replay_ledger
+from rat.ledger import StateEvent
 from rat.runlog import read_entries
 from rat.session import session_key
 from rat.ui import _invalidate_toolbar_cache, render_markdown_ansi, render_reply_ansi

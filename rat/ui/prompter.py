@@ -22,7 +22,7 @@ from rat.ui.dock import _format_toolbar, _invalidate_toolbar_cache
 from rat.ui.events import ShellEventView
 from rat.ui.text import _cycle_mode
 from rat.ui.blocks import _fit_plain
-from rat.ui.theme import C_ACCENT, C_MUTED, C_OK, MODE_STYLES, _vis_len, chat_colour
+from rat.ui.theme import C_MUTED, C_OK, MODE_STYLES, _vis_len, chat_colour
 from rat.style import BOLD, C_FAINT, RESET
 
 PROMPT_NAME_COLS = 28  # the chat title; the typed line keeps the rest

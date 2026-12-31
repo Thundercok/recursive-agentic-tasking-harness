@@ -7,7 +7,6 @@ import subprocess
 import time
 from pathlib import Path
 
-from rich.markdown import Markdown
 
 from rat.commands.types import CommandContext, CommandResult
 from rat.lanes import lane_name

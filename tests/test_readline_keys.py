@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from rat.commands.cmd_changes import _cmd_steps
-from rat.commands.table import ALL_COMMANDS, HELP_KEYS, SLASH_COMMANDS
+from rat.commands.table import ALL_COMMANDS, HELP_KEYS
 from rat.ui import dock
 
 READLINE_KEYS = ("c-a", "c-e", "c-p", "c-n", "c-f", "c-g", "c-x")

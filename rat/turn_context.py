@@ -26,7 +26,6 @@ from rat.context_controller import (
 from rat.health import ChatHealth, thread_cache_known
 from rat.lanes import canonical
 from rat.ledger import render_state_block
-from rat.log import warn
 from rat.log_compressor import estimate_tokens
 from rat.outcomes import RouteDecision, TurnOutcome
 from rat.prompt_cache import (

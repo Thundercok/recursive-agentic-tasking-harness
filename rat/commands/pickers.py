@@ -13,7 +13,7 @@ from rat.ledger import StateEvent
 from rat.picker import inline_agent_palette_async, inline_multiselect_async, inline_select_async
 from rat.session import SessionConfig, session_key
 from rat.token_diet import scout_candidate_targets
-from rat.ui import _invalidate_toolbar_cache, _short_model_name, render_markdown_ansi
+from rat.ui import _invalidate_toolbar_cache, render_markdown_ansi
 from rat.ui.text import trim_note
 from rat.ui.theme import _pad
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_WARN, RESET

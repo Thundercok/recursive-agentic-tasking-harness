@@ -68,7 +68,7 @@ from rat.turn_context import prepare_turn_context, record_diet_events, settle_co
 from rat.turn_budget import (  # noqa: E402  (re-exported: tests and shells import these from here)
     FailStreaks,
     claude_default_effort,  # noqa: F401  (re-exported: rat.engine.claude_default_effort)
-    claude_default_model,
+    claude_default_model,  # noqa: F401  (re-exported: rat.engine.claude_default_model)
     stopped_by_rat,
 )
 

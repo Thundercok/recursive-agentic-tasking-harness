@@ -8,7 +8,7 @@ from pathlib import Path
 from rat.commands.open_file import run_open
 from rat.commands.registry import command
 from rat.commands.types import CommandContext, CommandResult
-from rat.project_files import MAX_FILES, SKIP_DIRS, project_files
+from rat.project_files import project_files
 from rat.style import C_ACCENT, C_MUTED, RESET
 
 

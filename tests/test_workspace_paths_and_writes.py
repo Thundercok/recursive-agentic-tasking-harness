@@ -1,9 +1,7 @@
 """Workspace containment of the tool loop's file tools, and state files written by more than one writer."""
 from __future__ import annotations
 
-import os
 import threading
-from pathlib import Path
 
 import pytest
 
