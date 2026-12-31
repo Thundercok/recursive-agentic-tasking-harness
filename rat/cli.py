@@ -533,18 +533,23 @@ def _percent(raw: str) -> int:
 
 
 def _version() -> str:
+    """The checkout's pyproject.toml first: rat runs from a checkout that is never installed as a package
+    (tools/install_rat.sh, `[tool.uv] package = false`), where importlib.metadata (~20 ms) always misses. An installed
+    copy without rat's own pyproject next to it falls back to the package metadata."""
+    import tomllib
+
+    try:
+        data = tomllib.loads((Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+        if data["project"]["name"] == "rat":
+            return str(data["project"]["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     from importlib.metadata import PackageNotFoundError, version
 
     try:
         return version("rat")
-    except PackageNotFoundError:  # run from a checkout that was never installed, as tools/install_rat.sh does
-        import tomllib
-
-        try:
-            data = tomllib.loads((Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
-            return str(data["project"]["version"])
-        except (OSError, ValueError, KeyError):
-            return "unknown"
+    except PackageNotFoundError:
+        return "unknown"
 
 
 _EPILOG = """\
@@ -679,8 +684,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 class _StatusEngine:
-    """What `rat status` asks of the engine: the config, the probe of each lane and the route, by the same functions
-    WakeupEngine.probe_runtimes and choose_agent call, without importing rat.engine and its adapters."""
+    """What `rat status` and `rat router` ask of the engine: the config, the probe of each lane, the route and the
+    learned router, by the same functions WakeupEngine.probe_runtimes, choose_agent and router use, without importing
+    rat.engine and its adapters."""
 
     def __init__(self, cfg) -> None:
         from rat.store import WorkspaceStore
@@ -708,13 +714,13 @@ class _StatusEngine:
 
 def _engine_for(cmd: str | None, cfg) -> WakeupEngine:
     """The engine a command needs. history, quota, vitals, efficiency and clean read only the config and the store, so
-    they get just those, and status a probe and the route: rat.engine imports every adapter (~0.15 s) before anything
-    is printed."""
+    they get just those, status a probe and the route, and router only the learned router: rat.engine imports every
+    adapter (~0.15 s) before anything is printed."""
     if cmd in ("history", "quota", "vitals", "efficiency", "clean"):
         from rat.store import WorkspaceStore
 
         return SimpleNamespace(cfg=cfg, store=WorkspaceStore(cfg))  # type: ignore[return-value]
-    if cmd == "status":
+    if cmd in ("status", "router"):
         return _StatusEngine(cfg)  # type: ignore[return-value]
     from rat.engine import WakeupEngine
 
