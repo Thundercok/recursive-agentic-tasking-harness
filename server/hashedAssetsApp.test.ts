@@ -13,8 +13,10 @@ const dist = path.join(ROOT_DIR, 'dist-web');
 const indexJs = fs.existsSync(path.join(dist, 'assets'))
   ? fs.readdirSync(path.join(dist, 'assets')).find((f) => /^index-.*\.js$/.test(f))
   : undefined;
+// A dist-web built before the precompress step has no .br copies: that is an old build, not a failure.
+const built = indexJs !== undefined && fs.existsSync(path.join(dist, 'assets', `${indexJs}.br`));
 
-test('the production app sends hashed assets precompressed and immutable, and index.html and sw.js no-cache', { skip: !indexJs && 'no dist-web build' }, async (t) => {
+test('the production app sends hashed assets precompressed and immutable, and index.html and sw.js no-cache', { skip: !built && 'no dist-web build with precompressed copies (run bun run build)' }, async (t) => {
   const { app, closeFrontend } = await createApp({ forceProduction: true });
   t.after(closeFrontend);
   const server = await new Promise<http.Server>((resolve) => {

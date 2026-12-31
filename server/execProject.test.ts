@@ -87,5 +87,5 @@ test('`rat status` from the Desk names the project, not the RAT checkout', { ski
   const header = out.split('\n')[0].replace(/\x1b\[[0-9;]*m/g, '');
   assert.match(header, /^RAT · /, out.slice(0, 300) || JSON.stringify(body).slice(0, 400));
   assert.ok(header.includes(path.basename(repo)), header);
-  assert.ok(!header.includes(path.basename(ROOT_DIR)) || path.basename(ROOT_DIR) === path.basename(repo), header);
+  assert.ok(!header.includes(ROOT_DIR), header); // the checkout's path, not its bare name: a temp folder may contain "rat"
 });
