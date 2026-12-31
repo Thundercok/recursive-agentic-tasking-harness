@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  deleteConfirmText,
+  deleteToast,
   planProjectRemoval,
   removeProjectConfirmText,
   removeProjectToast,
+  transcriptAlsoTrashKeys,
   transcriptTrashKey,
   unbinToast,
 } from './projectRemoval';
@@ -87,6 +90,10 @@ test('the question says the chats go to the Trash and the repo files stay', () =
   assert.match(text, /2 chats move to the Trash/);
   assert.match(text, /repo's own files stay untouched/);
   assert.match(removeProjectConfirmText('x', 1), /Its 1 chat moves to the Trash/);
+  assert.match(
+    removeProjectConfirmText('x', 3, [undefined, 'claude', 'antigravity']),
+    /Its 3 chats move to the Trash, with the Claude Code transcripts and Antigravity conversations' folders\. The repo/
+  );
   assert.equal(removeProjectToast('rat', 2, 1), 'Removed "rat" from the Desk; 2 chats moved to the Trash; 1 chat binned, transcript not moved.');
   assert.equal(removeProjectToast('rat', 0, 0), 'Removed "rat" from the Desk.');
 });
@@ -95,4 +102,42 @@ test('the project menu offers "Remove project from Desk…"', () => {
   const src = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'hooks', 'useWorkspaceTreeNav.ts'), 'utf8');
   assert.match(src, /label: 'Remove project from Desk…'/);
   assert.match(src, /removeProjectFromDesk\(item\.repoId, item\.label\)/);
+});
+
+test("a Claude Code or Antigravity chat is trashed by its transcript's key from the line, with its other transcripts", () => {
+  const node = mapLineJobToWorkNode(
+    {
+      id: 'claude:25482047-aaaa',
+      project: 'app',
+      title: 'Fix the view',
+      agent: 'Claude Code',
+      step: 'you',
+      state: 'finished',
+      note: '',
+      summary: '',
+      minutes: 3,
+      archived: true,
+      source: 'claude',
+      transcriptKey: 'claude:-home-u-app--claude-worktrees-x/25482047-aaaa.jsonl',
+      transcriptAlsoKeys: ['claude:-home-u-app/25482047-aaaa.jsonl'],
+    },
+    0
+  );
+  assert.equal(transcriptTrashKey(node), 'claude:-home-u-app--claude-worktrees-x/25482047-aaaa.jsonl');
+  assert.deepEqual(transcriptAlsoTrashKeys(node), ['claude:-home-u-app/25482047-aaaa.jsonl']);
+  assert.deepEqual(transcriptAlsoTrashKeys({}), []);
+});
+
+test("Delete's question names the app whose transcript moves, and its toast never says an app chat has none", () => {
+  assert.match(deleteConfirmText({ title: 'A' }), /The chat leaves the Desk and moves to the Trash/);
+  assert.match(deleteConfirmText({ title: 'A', source: 'claude' }), /This moves the Claude Code transcript to the Trash/);
+  assert.match(deleteConfirmText({ title: 'A', source: 'antigravity' }), /This moves the Antigravity conversation's folder to the Trash/);
+  assert.equal(deleteToast({ title: 'A' }, { moved: true }), 'Moved "A" to Trash.');
+  assert.equal(deleteToast({ title: 'A', source: 'claude' }, { moved: true }), 'Moved "A" to Trash, with its Claude Code transcript.');
+  assert.match(deleteToast({ title: 'A' }, { moved: false, reason: 'no_transcript' }), /has no transcript yet/);
+  const app = deleteToast({ title: 'A', source: 'claude' }, { moved: false, reason: 'no_transcript' });
+  assert.doesNotMatch(app, /has no transcript/);
+  assert.match(app, /Claude Code transcript was not found/);
+  assert.match(deleteToast({ title: 'A' }, { moved: false, reason: 'unreachable' }), /could not be reached/);
+  assert.match(deleteToast({ title: 'A' }, { moved: false, reason: 'HTTP 503' }), /transcript stays: HTTP 503/);
 });

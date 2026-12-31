@@ -33,8 +33,11 @@ export interface LineJob {
   files?: string[];
   /** The chat that opened this one for a part of its job. */
   openedBy?: string;
-  /** The archive key of a RAT chat's log ("rat_state:sessions/…/<chat>.jsonl"): Delete moves that file to the Trash. */
+  /** The archive key of the chat's log ("rat_state:sessions/…/<chat>.jsonl", "claude:<folder>/<session>.jsonl",
+   *  "antigravity:<conversation>/…"): Delete moves that file (an Antigravity conversation's folder) to the Trash. */
   transcriptKey?: string;
+  /** More transcripts of the same chat (a Claude Code chat that moved to a worktree has one in each folder). */
+  transcriptAlsoKeys?: string[];
 }
 
 export interface LineProject {

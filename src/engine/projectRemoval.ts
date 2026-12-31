@@ -9,8 +9,11 @@ export interface TrashableNode {
   repoId: string;
   archiveKey?: string;
   transcriptKey?: string;
+  transcriptAlsoKeys?: string[];
   conversationId?: string;
   isCollapsedStack?: boolean;
+  /** The app the chat was held in, when that was not RAT. */
+  source?: 'claude' | 'antigravity';
 }
 
 /**
@@ -27,9 +30,54 @@ export function transcriptTrashKey(
   return node.conversationId?.includes(':') ? node.conversationId : null;
 }
 
-export function removeProjectConfirmText(displayName: string, chatCount: number): string {
+/**
+ * The chat's other transcripts, which go to the Trash with it: a Claude Code chat that moved to a worktree has one in
+ * each folder (the line's `transcriptAlsoKeys`).
+ */
+export function transcriptAlsoTrashKeys(node: Pick<TrashableNode, 'transcriptAlsoKeys'>): string[] {
+  return (node.transcriptAlsoKeys ?? []).filter((k) => typeof k === 'string' && k.includes(':'));
+}
+
+const APP_TRANSCRIPT: Record<'claude' | 'antigravity', string> = {
+  claude: 'the Claude Code transcript',
+  antigravity: "the Antigravity conversation's folder",
+};
+
+/** Delete's question: a chat of another app says that app's own history moves to the Trash. */
+export function deleteConfirmText(node: Pick<TrashableNode, 'title' | 'source'>): string {
+  const what = node.source ? APP_TRANSCRIPT[node.source] : undefined;
+  if (!what) return `Delete "${node.title}"?\n\nThe chat leaves the Desk and moves to the Trash.`;
+  return `Delete "${node.title}"?\n\nThe chat leaves the Desk. This moves ${what} to the Trash; Unbin puts it back.`;
+}
+
+/** What Delete did: moved the transcript to the Trash, or only binned the chat (and why). */
+export function deleteToast(
+  node: Pick<TrashableNode, 'title' | 'source'>,
+  outcome: { moved: boolean; reason?: string }
+): string {
+  const t = node.title;
+  const app = node.source === 'claude' ? 'Claude Code' : node.source === 'antigravity' ? 'Antigravity' : '';
+  if (outcome.moved) return app ? `Moved "${t}" to Trash, with its ${app} transcript.` : `Moved "${t}" to Trash.`;
+  if (outcome.reason === 'no_transcript')
+    return app
+      ? `Binned "${t}"; its ${app} transcript was not found, so nothing moved to the Trash.`
+      : `Binned "${t}"; it has no transcript yet, so nothing moved to the Trash.`;
+  if (outcome.reason === 'unreachable') return `Binned "${t}"; the Trash could not be reached.`;
+  return `Binned "${t}", but its transcript stays: ${outcome.reason}`;
+}
+
+export function removeProjectConfirmText(
+  displayName: string,
+  chatCount: number,
+  apps: readonly (string | undefined)[] = []
+): string {
   const chats = chatCount === 1 ? 'Its 1 chat moves' : `Its ${chatCount} chats move`;
-  return `Remove "${displayName}" from the Desk?\n\n${chats} to the Trash. The repo's own files stay untouched.`;
+  const names = [
+    ...(apps.includes('claude') ? ['Claude Code transcripts'] : []),
+    ...(apps.includes('antigravity') ? ["Antigravity conversations' folders"] : []),
+  ];
+  const also = names.length ? `, with the ${names.join(' and ')}` : '';
+  return `Remove "${displayName}" from the Desk?\n\n${chats} to the Trash${also}. The repo's own files stay untouched.`;
 }
 
 export interface ProjectRemovalPlan<N extends TrashableNode> {

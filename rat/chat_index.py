@@ -43,6 +43,7 @@ class Card:
     folder: str = ""  # where it was opened
     working: bool = False  # its last turn has not ended
     recent: tuple[str, ...] = ()  # of its files, those written in its last hour, the latest first
+    transcripts: tuple[str, ...] = ()  # its transcript files, the newest first (a chat that moved to a worktree has two)
 
 
 @lru_cache(maxsize=4096)
@@ -175,7 +176,7 @@ def cards(state_dir: Path, seconds: float = READ_SECONDS) -> list[Card]:
         try:
             chat = new[key]["chat"] if key in new else None
             if chat:
-                out.append(replace(_card(chat), working=at_work(source, fp, st.st_mtime, time.time())))
+                out.append(replace(_card(chat), working=at_work(source, fp, st.st_mtime, time.time()), transcripts=(key,)))
         except (KeyError, TypeError):
             new.pop(key, None)  # kept by another version: read again next time
             changed = True
@@ -187,7 +188,9 @@ def cards(state_dir: Path, seconds: float = READ_SECONDS) -> list[Card]:
             pass  # read again next time
     newest: dict[str, Card] = {}  # a chat that moved to a worktree has a transcript in both folders
     for card in sorted(out, key=lambda c: c.updated, reverse=True):
-        newest.setdefault(card.id, card)
+        have = newest.setdefault(card.id, card)
+        if have is not card:
+            newest[card.id] = replace(have, transcripts=have.transcripts + card.transcripts)
     return list(newest.values())
 
 

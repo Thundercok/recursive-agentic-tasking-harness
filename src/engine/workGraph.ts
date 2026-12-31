@@ -102,6 +102,8 @@ export interface WorkNode {
   archiveKey?: string;
   /** A RAT chat's log as an archive key ("rat_state:sessions/…/<chat>.jsonl"), from the line: what Delete trashes. */
   transcriptKey?: string;
+  /** More transcripts of the same chat, which Delete moves with it. */
+  transcriptAlsoKeys?: string[];
   updatedMinutesAgo: number;
   createdOrder: number;
 }
@@ -1809,6 +1811,7 @@ export function mapLineJobToWorkNode(
     ...(job.archived ? { archived: true } : {}),
     ...(job.source ? { source: job.source } : {}),
     ...(job.transcriptKey ? { transcriptKey: job.transcriptKey } : {}),
+    ...(job.transcriptAlsoKeys?.length ? { transcriptAlsoKeys: job.transcriptAlsoKeys } : {}),
     updatedMinutesAgo: job.minutes,
     createdOrder: index,
   };

@@ -317,7 +317,7 @@ export function useWorkspaceTreeNav({
         activeRepoId,
         repoIds: workspace.repos.map((r) => r.repoId),
       });
-      if (!window.confirm(removeProjectConfirmText(displayName, plan.nodes.length))) return;
+      if (!window.confirm(removeProjectConfirmText(displayName, plan.nodes.length, plan.nodes.map((n) => n.source)))) return;
       writeLocal(HIDDEN_REPOS_KEY, JSON.stringify(plan.hiddenRepos));
       setHiddenRepos(plan.hiddenRepos);
       setPinnedPlates(plan.pinnedPlates);

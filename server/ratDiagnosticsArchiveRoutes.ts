@@ -368,7 +368,7 @@ export function registerRatDiagnosticsArchiveRoutes(
 
   // Move a conversation (Antigravity, Claude Code, or RAT state) to the Trash. Requires confirm: true.
   app.post('/api/rat/archive/delete', async (req, res) => {
-    const body = (req.body ?? {}) as { key?: unknown; confirm?: unknown; binKey?: unknown };
+    const body = (req.body ?? {}) as { key?: unknown; confirm?: unknown; binKey?: unknown; alsoKeys?: unknown };
     if (body.confirm !== true) {
       res.status(400).json({ ok: false, error: 'Deletion requires confirm: true.' });
       return;
@@ -389,9 +389,20 @@ export function registerRatDiagnosticsArchiveRoutes(
     const rawBinKey = typeof body.binKey === 'string' ? body.binKey.trim() : '';
     const binKey =
       rawBinKey && rawBinKey.includes(':') && rawBinKey.length <= 512 && !rawBinKey.includes('\0') ? rawBinKey : '';
+    // More transcripts of the same chat in that source (a Claude Code chat that moved to a worktree has one in each
+    // folder): they go to the Trash with it, and Unbin brings them all back
+    const alsoEntries = (Array.isArray(body.alsoKeys) ? body.alsoKeys : [])
+      .filter((k): k is string => typeof k === 'string' && k.length <= 512 && !k.includes('\0'))
+      .filter((k) => k.startsWith(`${source}:`) && k.length > source.length + 1)
+      .map((k) => k.slice(source.length + 1))
+      .slice(0, 16);
     cache.invalidateAll();
     const script = deskRoute('archive.post_rat_archive_delete');
-    const result = await runRatCorePython(script, { source, entryId, ...(binKey ? { binKey } : {}) }, 10000);
+    const result = await runRatCorePython(
+      script,
+      { source, entryId, ...(binKey ? { binKey } : {}), ...(alsoEntries.length ? { alsoEntries } : {}) },
+      10000
+    );
     cache.invalidateAll();
     if (!result.ok) {
       res.status(503).json({ ok: false, error: result.reason });

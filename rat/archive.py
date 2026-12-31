@@ -682,6 +682,27 @@ def _to_recycle_bin(target: Path) -> None:
         raise OSError(f"the Recycle Bin did not take it (code {code})")
 
 
+def _trash_one(source: str, entry_id: str, r: ArchiveRoots, bin_dir: Path | None, kind: str) -> dict[str, str]:
+    """Move one transcript (an Antigravity conversation's folder) to the trash: what Unbin needs to put it back
+    (from, to, rel). Raises ValueError (not one that can go), FileNotFoundError or OSError."""
+    target = _resolve_entry_path(source, entry_id, r)  # type: ignore[arg-type]
+    root = _root_for(source, r).resolve()  # type: ignore[arg-type]
+    if source == "rat_state" and not _is_chat_log(target.relative_to(root)):
+        raise ValueError(f"Only a chat's log can be deleted here; {entry_id} is rat's own state.")
+    if source == "antigravity":
+        target = root / target.relative_to(root).parts[0]
+    origin = str(target.absolute())
+    if kind == "windows":
+        _to_recycle_bin(target)
+        dest = ""
+    elif kind == "freedesktop":
+        dest = str(_to_freedesktop_trash(target, bin_dir))  # type: ignore[arg-type]
+    else:
+        dest = str(_to_mac_trash(target, bin_dir))  # type: ignore[arg-type]
+    # `rel` (under the source's folder) is where Unbin puts it back, so that it follows a state folder that moved
+    return {"from": origin, "to": dest, "rel": target.relative_to(root).as_posix()}
+
+
 def trash_entry(
     source: str,
     entry_id: str,
@@ -689,44 +710,43 @@ def trash_entry(
     roots: ArchiveRoots | None = None,
     trash: Path | None = None,
     also_keys: Sequence[str] = (),
+    also_entries: Sequence[str] = (),
 ) -> dict:
     """Move one conversation to the trash, where it can still be put back: ~/.Trash on macOS, the freedesktop trash on
     Linux, the Recycle Bin on Windows (`trash`, a plain folder, replaces them). An Antigravity one is a folder. Of
-    rat's own state only a chat's log can go. Where it went is noted under its key and `also_keys` (the key the Desk
-    binned the chat by), so that Unbin puts it back."""
+    rat's own state only a chat's log can go. `also_entries` are more transcripts of the same chat in that source
+    (a Claude Code chat that moved to a worktree has one in each folder): they go too. Where they went is noted under
+    their keys and `also_keys` (the key the Desk binned the chat by), so that Unbin puts them all back."""
     if source not in ("claude", "antigravity", "rat_state"):
         return {"ok": False, "error": f"Refusing to delete source {source!r}."}
     r = roots or default_roots()
+    bin_dir, kind = (trash, "mac") if trash is not None else _default_trash()
     try:
-        target = _resolve_entry_path(source, entry_id, r)
+        first = _trash_one(source, entry_id, r, bin_dir, kind)
     except (ValueError, FileNotFoundError) as exc:
         return {"ok": False, "error": str(exc)}
-    root = _root_for(source, r).resolve()
-    if source == "rat_state" and not _is_chat_log(target.relative_to(root)):
-        return {"ok": False, "error": f"Only a chat's log can be deleted here; {entry_id} is rat's own state."}
-    if source == "antigravity":
-        target = root / target.relative_to(root).parts[0]
-    bin_dir, kind = (trash, "mac") if trash is not None else _default_trash()
-    origin = str(target.absolute())
-    try:
-        if kind == "windows":
-            _to_recycle_bin(target)
-            dest = "Recycle Bin"
-        elif kind == "freedesktop":
-            dest = str(_to_freedesktop_trash(target, bin_dir))
-        else:
-            dest = str(_to_mac_trash(target, bin_dir))
     except OSError as exc:
         return {"ok": False, "error": f"Could not move it to the trash: {exc}"}
     key = canonical_archive_key(source, entry_id)
-    # `rel` (under the source's folder) is where Unbin puts it back, so that it follows a state folder that moved
-    record_trashed(r.rat_state, [key, *also_keys], {
-        "kind": kind, "from": origin, "to": "" if kind == "windows" else dest,
-        "source": source, "rel": target.relative_to(root).as_posix(),
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    })
-    bin_entry(key, roots=r)
-    return {"ok": True, "trashed": dest}
+    keys, more, left = [key], [], []
+    for other in dict.fromkeys(e for e in also_entries if e and e != entry_id):
+        try:
+            more.append(_trash_one(source, other, r, bin_dir, kind))
+            keys.append(canonical_archive_key(source, other))
+        except (ValueError, OSError) as exc:  # FileNotFoundError too: already gone
+            left.append(f"{other}: {exc}")
+    record = {"kind": kind, **first, "source": source, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if more:
+        record["more"] = json.dumps(more, ensure_ascii=False)
+    record_trashed(r.rat_state, [*keys, *also_keys], record)
+    for k in keys:
+        bin_entry(k, roots=r)
+    out: dict = {"ok": True, "trashed": first["to"] or "Recycle Bin"}
+    if more:
+        out["alsoTrashed"] = len(more)
+    if left:
+        out["notMoved"] = left
+    return out
 
 
 def _move_back(src: Path, dst: Path) -> bool:
@@ -844,6 +864,26 @@ def _place_now(record: dict[str, str], roots: ArchiveRoots) -> Path | None:
 def restore_trashed(
     record: dict[str, str], *, roots: ArchiveRoots | None = None, recycle_bins: Sequence[Path] | None = None
 ) -> str:
+    """Put what Delete moved to the trash back: the transcript, and the chat's other transcripts (`more`) with it.
+    One word for all of them, as `_restore_one` gives it; the worst of them when they differ."""
+    r = roots or default_roots()
+    outcomes = [_restore_one(record, r, recycle_bins)]
+    try:
+        more = json.loads(record.get("more") or "[]")
+    except ValueError:
+        more = []
+    for m in more if isinstance(more, list) else []:
+        if isinstance(m, dict):
+            sub = {k: str(v) for k, v in m.items() if k in ("from", "to", "rel")}
+            outcomes.append(_restore_one({"kind": record.get("kind") or "", "source": record.get("source") or "", **sub},
+                                         r, recycle_bins))
+    for worst in ("kept", "nowhere", "gone"):
+        if worst in outcomes:
+            return worst
+    return "restored" if "restored" in outcomes else "back"
+
+
+def _restore_one(record: dict[str, str], roots: ArchiveRoots, recycle_bins: Sequence[Path] | None) -> str:
     """Put a file Delete moved to the trash back where it belongs now: "restored"; "back" when it is there already;
     "kept" when another file now has its place (nothing is overwritten, the trash copy stays); "gone" when the trash
     no longer has it; "nowhere" when the folder it came from is no longer there (the trash copy stays, no folder is
@@ -863,7 +903,7 @@ def restore_trashed(
             src = None
         if src is not None and kind == "freedesktop":
             info = src.parent.parent / "info" / f"{src.name}.trashinfo"
-    origin = _place_now(record, roots or default_roots())
+    origin = _place_now(record, roots)
     if src is None:
         return "back" if origin is not None and origin.exists() else "gone"
     if origin is None:

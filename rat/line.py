@@ -14,6 +14,7 @@ from dataclasses import replace
 from functools import cache, partial
 from pathlib import Path
 
+from rat import app_chats, claude_log
 from rat.app_chats import APPS
 from rat.ask import list_line, parse_ask
 from rat.board import (
@@ -241,17 +242,36 @@ def _transcript_key(store: WorkspaceStore, chat_dir: Path, raw_sdir: Path | None
         return ""
 
 
+def _app_transcript_keys(c: Card) -> list[str]:
+    """The archive keys of an app chat's transcripts ("claude:<folder>/<session>.jsonl",
+    "antigravity:<conversation>/.system_generated/logs/transcript.jsonl"), the newest first: what Delete moves to the
+    Trash."""
+    root = claude_log.claude_home() / "projects" if c.source == "claude" else app_chats.antigravity_home() / "brain"
+    keys = []
+    for t in c.transcripts:
+        try:
+            keys.append(f"{c.source}:{Path(t).relative_to(root).as_posix()}")
+        except ValueError:
+            continue
+    return list(dict.fromkeys(keys))
+
+
 def _app_jobs(cards: list[Card], project: str, now: float) -> list[dict]:
     """The chats of the other apps. They can be read here, not answered, like RAT's archived chats; one may be at work."""
     out = []
     for c in cards:
         minutes = max(0, round((now - c.updated) / 60))
-        out.append({
+        job = {
             "id": c.id, "title": c.title, "project": project, "agent": APPS[c.source],
             "step": "do" if c.working else "you", "state": "running" if c.working else "finished",
             "note": _format_elapsed(minutes), "summary": list_line(c.last or c.title), "minutes": minutes, "archived": True,
             "source": c.source, "files": list(c.recent or c.files if c.working else c.files[:12]),
-        })
+        }
+        if keys := _app_transcript_keys(c):
+            job["transcriptKey"] = keys[0]
+            if keys[1:]:
+                job["transcriptAlsoKeys"] = keys[1:]
+        out.append(job)
     return out
 
 

@@ -22,7 +22,13 @@ import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ROOT as MAP_ROOT, type HexNode } from '../engine/hexMap';
 import { resolveGlobalShortcut } from '../engine/keyboardShortcuts';
 import { resolveGraphKey } from '../engine/graphKeys';
-import { transcriptTrashKey, unbinToast } from '../engine/projectRemoval';
+import {
+  deleteConfirmText,
+  deleteToast,
+  transcriptAlsoTrashKeys,
+  transcriptTrashKey,
+  unbinToast,
+} from '../engine/projectRemoval';
 import { emptyUndoHistory, lastUndoTarget, recordUndo, redoStep, undoStep, type UndoHistory } from '../engine/undoHistory';
 import { buildHarnessDiagnosis, type LineData, type LineJob, type Step } from '../engine/line';
 import { applyTheme, readTheme } from '../engine/look';
@@ -944,11 +950,17 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       const key = transcriptTrashKey(node);
       if (!key) return { moved: false, reason: 'no_transcript' };
       try {
+        const alsoKeys = transcriptAlsoTrashKeys(node);
         const res = await apiFetch('/api/rat/archive/delete', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           // binKey: Unbin goes by the key the chat was binned under, and brings the transcript back by it
-          body: JSON.stringify({ key, confirm: true, ...(binKey !== key ? { binKey } : {}) }),
+          body: JSON.stringify({
+            key,
+            confirm: true,
+            ...(binKey !== key ? { binKey } : {}),
+            ...(alsoKeys.length ? { alsoKeys } : {}),
+          }),
         });
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         return res.ok && data.ok !== false ? { moved: true } : { moved: false, reason: data.error || `HTTP ${res.status}` };
@@ -961,18 +973,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const hardDeleteNode = useCallback(
     (node: WorkNode) => {
-      if (!window.confirm(`Delete "${node.title}"?\n\nThe chat leaves the Desk and moves to the Trash.`)) return;
-      void moveNodeToTrash(node).then(({ moved, reason }) =>
-        showToast(
-          moved
-            ? `Moved "${node.title}" to Trash.`
-            : reason === 'no_transcript'
-              ? `Binned "${node.title}"; it has no transcript to move to the Trash.`
-              : reason === 'unreachable'
-                ? `Binned "${node.title}"; the Trash could not be reached.`
-                : `Binned "${node.title}", but its transcript stays: ${reason}`
-        )
-      );
+      if (!window.confirm(deleteConfirmText(node))) return;
+      void moveNodeToTrash(node).then((outcome) => showToast(deleteToast(node, outcome)));
     },
     [moveNodeToTrash, showToast]
   );
