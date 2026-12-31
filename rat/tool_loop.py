@@ -1,9 +1,11 @@
 """Provider-agnostic tool-calling loop for local/API lanes (Ollama now, Codex later)."""
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import shlex
+import socket
 import subprocess
 import threading
 import time
@@ -448,7 +450,8 @@ def _call_model_interruptibly(call_model: ModelCaller, messages, tools, cancel_e
     """Run one model call, but stop waiting on cancel or at the turn's remaining wall time.
 
     The HTTP call itself blocks (urlopen) for its full timeout, so a cancel or the wall cap used to wait for a
-    whole slow local-model reply. The abandoned call finishes in a daemon thread and its answer is dropped."""
+    whole slow local-model reply. The abandoned call finishes in a daemon thread and its answer is dropped. A caller
+    with an `abort()` (ollama_chat_caller) has its connection closed first, so the server stops working on it."""
     if cancel_event is None and remaining == float("inf"):
         return call_model(messages, tools)
     box: dict[str, Any] = {}
@@ -462,11 +465,16 @@ def _call_model_interruptibly(call_model: ModelCaller, messages, tools, cancel_e
     t = threading.Thread(target=_run, name="rat-ollama-call", daemon=True)
     t.start()
     deadline = time.perf_counter() + max(0.0, remaining)
+    abort = getattr(call_model, "abort", None)  # closes the call's connection: Ollama stops only on a disconnect
     while t.is_alive():
         if cancel_event is not None and cancel_event.is_set():
+            if abort is not None:
+                abort()
             raise _CallStopped("cancelled")
         left = deadline - time.perf_counter()
         if left <= 0:
+            if abort is not None:
+                abort()
             raise _CallStopped("timeout")
         t.join(min(0.1, left))
     if "error" in box:
@@ -480,7 +488,47 @@ def ollama_chat_caller(
     endpoint: str = "http://127.0.0.1:11434/api/chat",
     timeout: float = 120.0,
 ) -> ModelCaller:
-    """Create a `ModelCaller` backed by Ollama's native `/api/chat` JSON tool-calling API."""
+    """Create a `ModelCaller` backed by Ollama's native `/api/chat` JSON tool-calling API.
+
+    Its `abort()` closes the connection of the call in flight (from another thread): Ollama stops generating only
+    when the client disconnects, and the call waits for headers that come when the whole reply is done."""
+    live: dict[int, http.client.HTTPConnection] = {}  # thread id -> connection of the call it runs
+    lock = threading.Lock()
+
+    def _track(cls: Any) -> Callable[..., http.client.HTTPConnection]:
+        def make(host: str, **kw: Any) -> http.client.HTTPConnection:
+            conn = cls(host, **kw)
+            with lock:
+                live[threading.get_ident()] = conn
+            return conn
+        return make
+
+    class _HTTP(urllib.request.HTTPHandler):
+        def do_open(self, http_class, req, **kw):  # type: ignore[override]
+            return super().do_open(_track(http_class), req, **kw)
+
+    class _HTTPS(urllib.request.HTTPSHandler):
+        def do_open(self, http_class, req, **kw):  # type: ignore[override]
+            return super().do_open(_track(http_class), req, **kw)
+
+    opener = urllib.request.build_opener(_HTTP(), _HTTPS())
+
+    def _abort() -> None:
+        with lock:
+            conns = list(live.values())
+            live.clear()
+        for conn in conns:
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)  # wakes the read blocked in the call's thread and sends FIN
+                except OSError:
+                    pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+
     def _call(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ModelReply:
         payload = json.dumps({
             "model": model,
@@ -494,8 +542,12 @@ def ollama_chat_caller(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        finally:
+            with lock:
+                live.pop(threading.get_ident(), None)
         msg = data.get("message") or {}
         text = str(msg.get("content") or "")
         calls = _parse_tool_calls(msg.get("tool_calls"))
@@ -504,6 +556,7 @@ def ollama_chat_caller(
         tokens = (int(p_tok or 0) + int(e_tok or 0)) if (p_tok is not None or e_tok is not None) else None
         return ModelReply(text=text, tool_calls=calls, tokens=tokens, raw=data)
 
+    _call.abort = _abort  # type: ignore[attr-defined]
     return _call
 
 
