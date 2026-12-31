@@ -37,6 +37,7 @@ test('runner uses `-m rat` (the real entry point) and prefers the checkout venv'
 test('/api/rat/exec runs `rat status` through the bridge', { skip: !venvPython(ROOT_DIR) && 'no .venv (run uv sync)' }, async (t) => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-state-'));
   process.env.RAT_STATE_DIR = state;
+  process.env.RAT_PROJECTS_DIR = os.tmpdir(); // the console runs rat in the open chat's project: here the state folder
   const { app } = await createApp({ apiOnly: true });
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -50,8 +51,9 @@ test('/api/rat/exec runs `rat status` through the bridge', { skip: !venvPython(R
   const res = await fetch(`http://127.0.0.1:${port}/api/rat/exec`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ argv: ['status'] }),
+    body: JSON.stringify({ argv: ['status'], project: path.basename(state) }),
   });
   const body = (await res.json()) as { bridgeAvailable: boolean; envelope?: unknown; reason?: string };
   assert.equal(body.bridgeAvailable, true, JSON.stringify(body).slice(0, 400));
+  assert.equal((body.envelope as { ok?: boolean } | undefined)?.ok, true, JSON.stringify(body).slice(0, 400));
 });

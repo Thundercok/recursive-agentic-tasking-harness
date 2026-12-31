@@ -30,6 +30,8 @@ test('/api/rat/exec: a command that hangs says it timed out and leaves no proces
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  // The console runs rat in the open chat's project: the test's folder stands in for it.
+  process.env.RAT_PROJECTS_DIR = os.tmpdir();
   const runner = { bin: slow, baseArgs: ['-m', 'rat'], label: 'slow' };
   const app = express();
   app.use(express.json());
@@ -45,7 +47,7 @@ test('/api/rat/exec: a command that hangs says it timed out and leaves no proces
   const res = await fetch(`http://127.0.0.1:${port}/api/rat/exec`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ argv: ['status'] }),
+    body: JSON.stringify({ argv: ['status'], project: path.basename(dir) }),
     signal: AbortSignal.timeout(20_000),
   });
   const body = await res.json();

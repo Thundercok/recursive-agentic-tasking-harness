@@ -1,8 +1,10 @@
+import path from 'node:path';
 import type { Express } from 'express';
 import { CHAT_VIEW_KEYS, getRatReadCache, invalidateAround } from './ratReadCache.ts';
 import { MODEL, ROOT_DIR } from './env.ts';
 import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
 import { runGroup } from './childGroups.ts';
+import { projectDir } from './artifactRoutes.ts';
 import {
   AGENT_RUN_TIMEOUT_MS,
   buildRatCoreRunScript,
@@ -457,15 +459,49 @@ export function registerRatCoreExecutionRoutes(
       return;
     }
 
+    // The console runs the command in the open chat's project (`rat status` heads its output with that folder); it
+    // ran in this checkout, so the header named RAT's own folder.
+    const project = projectOf(req.body);
+    const cwd = project ? projectDir(project) : undefined;
+    if (!cwd) {
+      const text = project
+        ? `RAT can't find the project "${project}", so rat ${parsed.command} has no folder to run in.`
+        : `No project is open, so rat ${parsed.command} has no folder to run in. Open a chat in a project first.`;
+      res.status(project ? 404 : 400).json({
+        bridgeAvailable: true,
+        envelope: {
+          schema: 'rat.cli/1',
+          command: parsed.command,
+          argv: parsed.argv,
+          ok: false,
+          exit_code: 2,
+          data: { error: text },
+          view: {
+            schema_version: 1,
+            artifact_id: `cli:${parsed.command}`,
+            revision: 1,
+            title: project ? 'Project not found' : 'No project open',
+            blocks: [{ type: 'summary', data: { title: project ? 'Project not found' : 'No project open', text, badge: 'exit 2' } }],
+          },
+          latency_ms: Date.now() - startedAt,
+          transport: 'python-cli',
+        },
+      });
+      return;
+    }
+
     const cliArgs = [...pythonRunner.baseArgs, ...parsed.argv];
 
     try {
       // Its own process group: a timeout also ends the agent CLIs `rat status` probes.
+      // Run from the project: the checkout goes on PYTHONPATH so `-m rat` imports this rat, and PYTHONSAFEPATH keeps
+      // the project's own folder off sys.path (a project with a `rat` folder must not replace it).
+      const pyPath = [ROOT_DIR, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
       const run = await runGroup(pythonRunner.bin, cliArgs, {
-        cwd: ROOT_DIR,
+        cwd,
         timeoutMs: execTimeoutMs,
         maxBuffer: 2 * 1024 * 1024,
-        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONPATH: pyPath, PYTHONSAFEPATH: '1' },
       });
       if (run.spawnError || run.timedOut || run.code !== 0) {
         throw Object.assign(new Error(run.spawnError?.message ?? `Command failed: rat ${parsed.argv.join(' ')}`), {

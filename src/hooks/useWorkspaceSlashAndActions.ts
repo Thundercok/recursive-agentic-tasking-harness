@@ -701,7 +701,11 @@ export function useWorkspaceSlashAndActions({
           const res = await apiFetch('/api/rat/exec', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ argv: command === 'history' ? ['history', '--limit', '8'] : [command] }),
+            // Run in the open chat's project: without it the server ran rat in its own checkout ("RAT · <checkout>").
+            body: JSON.stringify({
+              argv: command === 'history' ? ['history', '--limit', '8'] : [command],
+              project: openChatFor(focusedNode, activeRepo.repoId).project,
+            }),
           });
           const data = (await res.json().catch(() => ({}))) as {
             reason?: string;

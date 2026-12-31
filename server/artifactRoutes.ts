@@ -111,6 +111,28 @@ export function projectFolder(name: string, env: NodeJS.ProcessEnv = process.env
 }
 
 /**
+ * The folder a Desk command runs in for the project the page names: by folder name (projectFolder), or by the path
+ * RAT knows it by (state.last_project, state.recent_projects). undefined when there is no such folder on disk.
+ */
+export function projectDir(project: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const wanted = project.trim();
+  if (!wanted) return undefined;
+  const isDir = (p: string | undefined) => {
+    try {
+      return !!p && fs.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  if (path.isAbsolute(wanted)) {
+    const target = path.resolve(wanted);
+    return knownProjectPaths(env).some((p) => path.resolve(p) === target) && isDir(target) ? target : undefined;
+  }
+  const byName = projectFolder(wanted, env);
+  return isDir(byName) ? byName : undefined;
+}
+
+/**
  * The folders preview, download and reveal may read: the project of the chat first (relative paths belong to it), then
  * the files and images the user attached, the Inbox and this app's own folder.
  */

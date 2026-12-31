@@ -14,6 +14,8 @@ async function serveWith(t: test.TestContext, script: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rat-exec-err-'));
   const bin = path.join(dir, 'fake-python');
   fs.writeFileSync(bin, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  // The console runs rat in the open chat's project: the test's folder stands in for it.
+  process.env.RAT_PROJECTS_DIR = os.tmpdir();
   const runner = { bin, baseArgs: ['-m', 'rat'], label: 'fake' };
   const app = express();
   app.use(express.json());
@@ -28,7 +30,7 @@ async function serveWith(t: test.TestContext, script: string) {
   const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/rat/exec`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ argv: ['status'] }),
+    body: JSON.stringify({ argv: ['status'], project: path.basename(dir) }),
   });
   return (await res.json()) as Record<string, any>;
 }
