@@ -55,7 +55,9 @@ def test_the_worker_survives_and_answers_every_entry(tmp_path: Path):
     first = json.loads(answers[0]["out"].strip().splitlines()[-1])
     assert first["available"] is True, first
     assert _names(first) == ["bad\udcff-name.jsonl", "good.jsonl"]
-    assert answers[0]["out"] == answers[1]["out"]
+    second = json.loads(answers[1]["out"].strip().splitlines()[-1])
+    first.pop("asOf", None), second.pop("asOf", None)  # the page's own time stamp, not the entries
+    assert first == second
 
 
 def test_the_route_as_a_process_answers_the_same(tmp_path: Path):
