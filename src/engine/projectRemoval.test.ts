@@ -7,13 +7,49 @@ import {
   removeProjectConfirmText,
   removeProjectToast,
   transcriptTrashKey,
+  unbinToast,
 } from './projectRemoval';
+import { mapLineJobToWorkNode } from './workGraph';
 
-test('a chat is trashed by its archive key, else by its conversation, never by a worknode key', () => {
+test('a chat is trashed by its archive key, else by its log key from the line, never by a worknode key', () => {
   assert.equal(transcriptTrashKey({ archiveKey: 'claude:abc', conversationId: 'x' }), 'claude:abc');
   assert.equal(transcriptTrashKey({ conversationId: 'gemini:42' }), 'gemini:42');
-  assert.equal(transcriptTrashKey({ conversationId: 'chat-7' }), 'rat_state:chat-7');
+  // A RAT chat's log is sessions/<folder>_<hash>/<chat>.jsonl: the Desk's own "conv-…" id names no file
+  assert.equal(transcriptTrashKey({ conversationId: 'conv-mjx1a2-abcde' }), null);
+  assert.equal(
+    transcriptTrashKey({
+      conversationId: 'conv-mjx1a2-abcde',
+      transcriptKey: 'rat_state:sessions/proj_ff6d1255/c-1a2b3c.jsonl',
+    }),
+    'rat_state:sessions/proj_ff6d1255/c-1a2b3c.jsonl'
+  );
   assert.equal(transcriptTrashKey({}), null);
+});
+
+test("the line's transcriptKey reaches the chat's node, so Delete sends it", () => {
+  const node = mapLineJobToWorkNode(
+    {
+      id: 'c-1a2b3c',
+      project: 'proj',
+      title: 'Fix the flaky test',
+      agent: 'rat',
+      step: 'you',
+      state: 'finished',
+      note: '',
+      summary: '',
+      minutes: 3,
+      transcriptKey: 'rat_state:sessions/proj_ff6d1255/c-1a2b3c.jsonl',
+    },
+    0
+  );
+  assert.equal(transcriptTrashKey(node), 'rat_state:sessions/proj_ff6d1255/c-1a2b3c.jsonl');
+});
+
+test('unbin says what became of a transcript Delete had moved to the Trash', () => {
+  assert.equal(unbinToast('A'), 'Unbinned "A".');
+  assert.match(unbinToast('A', 'restored'), /back from the Trash/);
+  assert.match(unbinToast('A', 'gone'), /no longer in the Trash/);
+  assert.match(unbinToast('A', 'kept'), /copy in the Trash stays/);
 });
 
 test('removing a project hides and unpins it, trashes its chats and opens another project', () => {

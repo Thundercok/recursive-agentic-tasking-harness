@@ -100,6 +100,8 @@ export interface WorkNode {
   queueNote?: string;
   /** Optional canonical archive key when materialized from an external archive entry. */
   archiveKey?: string;
+  /** A RAT chat's log as an archive key ("rat_state:sessions/…/<chat>.jsonl"), from the line: what Delete trashes. */
+  transcriptKey?: string;
   updatedMinutesAgo: number;
   createdOrder: number;
 }
@@ -1746,7 +1748,7 @@ function extractSharedFileFromRelation(relation?: string): string | undefined {
   return touched?.[1];
 }
 
-function mapLineJobToWorkNode(
+export function mapLineJobToWorkNode(
   job: LineJob,
   index: number,
   boardFiles?: readonly string[],
@@ -1806,6 +1808,7 @@ function mapLineJobToWorkNode(
     })),
     ...(job.archived ? { archived: true } : {}),
     ...(job.source ? { source: job.source } : {}),
+    ...(job.transcriptKey ? { transcriptKey: job.transcriptKey } : {}),
     updatedMinutesAgo: job.minutes,
     createdOrder: index,
   };

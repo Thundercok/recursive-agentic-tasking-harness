@@ -330,7 +330,7 @@ export function registerRatDiagnosticsArchiveRoutes(
 
   // Move a conversation (Antigravity, Claude Code, or RAT state) to the Trash. Requires confirm: true.
   app.post('/api/rat/archive/delete', async (req, res) => {
-    const body = (req.body ?? {}) as { key?: unknown; confirm?: unknown };
+    const body = (req.body ?? {}) as { key?: unknown; confirm?: unknown; binKey?: unknown };
     if (body.confirm !== true) {
       res.status(400).json({ ok: false, error: 'Deletion requires confirm: true.' });
       return;
@@ -347,9 +347,13 @@ export function registerRatDiagnosticsArchiveRoutes(
       res.status(400).json({ ok: false, error: `Refusing to delete source "${source}".` });
       return;
     }
+    // The key the Desk binned the chat by (a "worknode:" key), so that Unbin of it brings the transcript back
+    const rawBinKey = typeof body.binKey === 'string' ? body.binKey.trim() : '';
+    const binKey =
+      rawBinKey && rawBinKey.includes(':') && rawBinKey.length <= 512 && !rawBinKey.includes('\0') ? rawBinKey : '';
     cache.invalidateAll();
     const script = deskRoute('archive.post_rat_archive_delete');
-    const result = await runRatCorePython(script, { source, entryId }, 10000);
+    const result = await runRatCorePython(script, { source, entryId, ...(binKey ? { binKey } : {}) }, 10000);
     cache.invalidateAll();
     if (!result.ok) {
       res.status(503).json({ ok: false, error: result.reason });

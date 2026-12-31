@@ -22,7 +22,7 @@ import { patchGraphSnapshot, readGraphSnapshot } from '../engine/graphCache';
 import { ROOT as MAP_ROOT, type HexNode } from '../engine/hexMap';
 import { resolveGlobalShortcut } from '../engine/keyboardShortcuts';
 import { resolveGraphKey } from '../engine/graphKeys';
-import { transcriptTrashKey } from '../engine/projectRemoval';
+import { transcriptTrashKey, unbinToast } from '../engine/projectRemoval';
 import { emptyUndoHistory, lastUndoTarget, recordUndo, redoStep, undoStep, type UndoHistory } from '../engine/undoHistory';
 import { buildHarnessDiagnosis, type LineData, type LineJob, type Step } from '../engine/line';
 import { applyTheme, readTheme } from '../engine/look';
@@ -163,7 +163,8 @@ export interface WorkGraphWorkspaceProps {
   boardPayloads?: readonly BoardProjectPayload[];
   archiveState?: ArchiveStateData;
   archiveEntries?: readonly ArchiveEntryRecord[];
-  onMutateArchiveState?: (mutation: ArchiveStateMutation) => void | Promise<void>;
+  /** Answers with what the server did, when it answered: `transcript` says how an Unbin brought a trashed file back. */
+  onMutateArchiveState?: (mutation: ArchiveStateMutation) => void | Promise<void | { transcript?: string }>;
   conversations: readonly WorkspaceConversation[];
   projects: readonly WorkspaceProject[];
   usage?: readonly UsagePool[] | null;
@@ -924,7 +925,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   /** Bin the chat and move its transcript to the Trash; no question, no toast. */
   const moveNodeToTrash = useCallback(
     async (node: WorkNode): Promise<{ moved: boolean; reason?: string }> => {
-      mutateArchive({ action: 'bin', key: node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id) });
+      const binKey = node.archiveKey ?? workNodeArchiveKey(node.repoId, node.id);
+      mutateArchive({ action: 'bin', key: binKey });
       setInspectedNodeId((cur) => (cur === node.id ? null : cur));
       // The server trashes a transcript by its archive key; a "worknode:" key names none, and it refused every one.
       const key = transcriptTrashKey(node);
@@ -933,7 +935,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         const res = await apiFetch('/api/rat/archive/delete', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ key, confirm: true }),
+          // binKey: Unbin goes by the key the chat was binned under, and brings the transcript back by it
+          body: JSON.stringify({ key, confirm: true, ...(binKey !== key ? { binKey } : {}) }),
         });
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         return res.ok && data.ok !== false ? { moved: true } : { moved: false, reason: data.error || `HTTP ${res.status}` };
@@ -973,10 +976,20 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const handleUnbinItem = useCallback(
     (item: WorkspaceBinnedItem) => {
-      mutateArchive({ action: 'unbin', key: item.key });
-      showToast(`Unbinned "${item.title}".`);
+      const mutation: ArchiveStateMutation = { action: 'unbin', key: item.key };
+      if (!onMutateArchiveState) {
+        mutateArchive(mutation);
+        showToast(unbinToast(item.title));
+        return;
+      }
+      // A chat Delete moved to the Trash comes back from it: the toast says whether its transcript did
+      void Promise.resolve(onMutateArchiveState(mutation)).then((answer) => {
+        const transcript = answer ? answer.transcript : undefined;
+        showToast(unbinToast(item.title, transcript));
+        if (transcript === 'restored') onRefresh();
+      });
     },
-    [mutateArchive, showToast]
+    [mutateArchive, onMutateArchiveState, onRefresh, showToast]
   );
 
   const inspectedShelvedItem = useMemo(

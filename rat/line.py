@@ -7,6 +7,7 @@ the last 24 hours stay visible so quick archiving does not leave the line empty.
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import replace
@@ -226,6 +227,20 @@ def _merge_chats(
     return by_id
 
 
+def _transcript_key(store: WorkspaceStore, chat_dir: Path, raw_sdir: Path | None, cid: str) -> str:
+    """The archive key of the chat's log ("rat_state:sessions/<folder>_<hash>/<chat>.jsonl"), by which the Desk's
+    Delete moves it to the trash; "" when it has none yet."""
+    own = "default" if cid.startswith("default@") else cid  # an older folder's own "default" chat
+    try:
+        sdir = raw_sdir if raw_sdir is not None else store._project_dir(chat_dir)
+        fp = sdir / f"{re.sub(r'[^A-Za-z0-9._-]+', '_', own) or 'default'}.jsonl"
+        if not fp.is_file():
+            return ""
+        return f"rat_state:{fp.relative_to(store.cfg.state_dir).as_posix()}"
+    except (OSError, ValueError):
+        return ""
+
+
 def _app_jobs(cards: list[Card], project: str, now: float) -> list[dict]:
     """The chats of the other apps. They can be read here, not answered, like RAT's archived chats; one may be at work."""
     out = []
@@ -321,6 +336,8 @@ def _project_line(
         }
         if question:
             job["question"] = question
+        if key := _transcript_key(store, chat_dir, raw_sdir, cid):
+            job["transcriptKey"] = key
         if raw_sdir is None:
             _add_family(job, links_of(chat_dir), links_of)
         if is_arch:

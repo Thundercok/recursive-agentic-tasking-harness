@@ -82,6 +82,8 @@ class ArchiveState:
     version: int = 1
     items: dict[str, ArchiveItemMeta] = field(default_factory=dict)
     binned_ids: set[str] = field(default_factory=set)
+    # key -> where its file went when Delete moved it to the trash, so that Unbin can put it back
+    trashed: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def is_binned(self, key: str) -> bool:
         return key in self.binned_ids
@@ -99,11 +101,14 @@ class ArchiveState:
         return ArchiveItemMeta(visibility=default_visibility, work_status=default_work_status)
 
     def to_dict(self) -> dict:
-        return {
+        out: dict = {
             "version": 1,
             "items": {k: asdict(v) for k, v in sorted(self.items.items())},
             "binned_ids": sorted(self.binned_ids),
         }
+        if self.trashed:
+            out["trashed"] = {k: dict(v) for k, v in sorted(self.trashed.items())}
+        return out
 
 
 @dataclass(frozen=True)
@@ -152,7 +157,13 @@ def load_archive_state(state_dir: Path) -> ArchiveState:
         for x in raw_binned:
             if isinstance(x, str) and x.strip():
                 binned.add(x.strip())
-    return ArchiveState(version=1, items=items, binned_ids=binned)
+    raw_trashed = raw.get("trashed")
+    trashed: dict[str, dict[str, str]] = {}
+    if isinstance(raw_trashed, dict):
+        for k, v in raw_trashed.items():
+            if isinstance(k, str) and k.strip() and isinstance(v, dict):
+                trashed[k.strip()] = {str(a): str(b) for a, b in v.items() if isinstance(b, (str, int, float))}
+    return ArchiveState(version=1, items=items, binned_ids=binned, trashed=trashed)
 
 
 def save_archive_state(state_dir: Path, state: ArchiveState) -> None:
@@ -376,3 +387,34 @@ def build_context(
         node_id=node_id.strip(),
         files=clean_files,
     )
+
+
+def record_trashed(state_dir: Path, keys: Sequence[str], record: dict[str, str]) -> None:
+    """Note under each of `keys` where Delete put the file (`record`: kind, from, to, at), for Unbin to find it."""
+    clean = [k.strip() for k in keys if isinstance(k, str) and ":" in k and k.strip()]
+    if not clean:
+        return
+    fp = archive_state_file(state_dir)
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(fp):
+        st = load_archive_state(state_dir)
+        for k in clean:
+            st.trashed[k] = {**record, "keys": "\n".join(dict.fromkeys(clean))}
+        save_archive_state(state_dir, st)
+
+
+def take_trashed(state_dir: Path, key: str) -> dict[str, str] | None:
+    """The trash note of `key`, taken off it and off every key it was noted under; None when there is none."""
+    clean_key = (key or "").strip()
+    fp = archive_state_file(state_dir)
+    if not clean_key or not fp.is_file():
+        return None
+    with file_lock(fp):
+        st = load_archive_state(state_dir)
+        rec = st.trashed.get(clean_key)
+        if rec is None:
+            return None
+        for k in [clean_key, *rec.get("keys", "").split("\n")]:
+            st.trashed.pop(k, None)
+        save_archive_state(state_dir, st)
+        return rec

@@ -33,6 +33,8 @@ export interface LineJob {
   files?: string[];
   /** The chat that opened this one for a part of its job. */
   openedBy?: string;
+  /** The archive key of a RAT chat's log ("rat_state:sessions/…/<chat>.jsonl"): Delete moves that file to the Trash. */
+  transcriptKey?: string;
 }
 
 export interface LineProject {

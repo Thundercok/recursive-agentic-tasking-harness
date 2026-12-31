@@ -467,7 +467,7 @@ function RatApp() {
   );
 
   const handleMutateArchiveState = useCallback(
-    async (mutation: ArchiveStateMutation) => {
+    async (mutation: ArchiveStateMutation): Promise<{ transcript?: string } | undefined> => {
       // Optimistically update local archive state
       setArchiveState((prev) => applyArchiveMutationToState(prev, mutation));
       // Mirror into local overlay when backend archive API isn't live so offline/sample persists
@@ -493,6 +493,7 @@ function RatApp() {
             ok?: boolean;
             items?: ArchiveStateData['items'];
             binnedIds?: string[];
+            transcript?: string;
           };
           if (data.ok && data.items && Array.isArray(data.binnedIds)) {
             setArchiveState({
@@ -501,10 +502,12 @@ function RatApp() {
               binnedIds: data.binnedIds,
             });
           }
+          return typeof data.transcript === 'string' ? { transcript: data.transcript } : {};
         }
       } catch {
         // Optimistic state stays applied; next refresh reconciles.
       }
+      return undefined;
     },
     [archiveState.available, setWorkspace]
   );

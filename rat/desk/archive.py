@@ -176,4 +176,5 @@ def post_rat_archive_delete(payload: dict) -> None:
     """POST /api/rat/archive/delete."""
     import json
     from rat.archive import trash_entry
-    print(json.dumps(trash_entry(str(payload.get("source") or ""), str(payload.get("entryId") or ""))))
+    also = [str(payload["binKey"])] if payload.get("binKey") else []
+    print(json.dumps(trash_entry(str(payload.get("source") or ""), str(payload.get("entryId") or ""), also_keys=also)))

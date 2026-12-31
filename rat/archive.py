@@ -39,7 +39,9 @@ from rat.archive_state import (
     build_context,
     canonical_archive_key,
     load_archive_state,
+    record_trashed,
     score_and_classify_archive_item,
+    take_trashed,
     unbin_archive_item,
     update_archive_item,
 )
@@ -662,10 +664,18 @@ def _to_recycle_bin(target: Path) -> None:
         raise OSError(f"the Recycle Bin did not take it (code {code})")
 
 
-def trash_entry(source: str, entry_id: str, *, roots: ArchiveRoots | None = None, trash: Path | None = None) -> dict:
+def trash_entry(
+    source: str,
+    entry_id: str,
+    *,
+    roots: ArchiveRoots | None = None,
+    trash: Path | None = None,
+    also_keys: Sequence[str] = (),
+) -> dict:
     """Move one conversation to the trash, where it can still be put back: ~/.Trash on macOS, the freedesktop trash on
     Linux, the Recycle Bin on Windows (`trash`, a plain folder, replaces them). An Antigravity one is a folder. Of
-    rat's own state only a chat's log can go."""
+    rat's own state only a chat's log can go. Where it went is noted under its key and `also_keys` (the key the Desk
+    binned the chat by), so that Unbin puts it back."""
     if source not in ("claude", "antigravity", "rat_state"):
         return {"ok": False, "error": f"Refusing to delete source {source!r}."}
     r = roots or default_roots()
@@ -679,6 +689,7 @@ def trash_entry(source: str, entry_id: str, *, roots: ArchiveRoots | None = None
     if source == "antigravity":
         target = root / target.relative_to(root).parts[0]
     bin_dir, kind = (trash, "mac") if trash is not None else _default_trash()
+    origin = str(target.absolute())
     try:
         if kind == "windows":
             _to_recycle_bin(target)
@@ -689,8 +700,122 @@ def trash_entry(source: str, entry_id: str, *, roots: ArchiveRoots | None = None
             dest = str(_to_mac_trash(target, bin_dir))
     except OSError as exc:
         return {"ok": False, "error": f"Could not move it to the trash: {exc}"}
-    bin_entry(f"{source}:{entry_id}", roots=r)
+    key = canonical_archive_key(source, entry_id)
+    record_trashed(r.rat_state, [key, *also_keys], {
+        "kind": kind, "from": origin, "to": "" if kind == "windows" else dest,
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    })
+    bin_entry(key, roots=r)
     return {"ok": True, "trashed": dest}
+
+
+def _move_back(src: Path, dst: Path) -> bool:
+    """Move `src` to `dst` unless something is at `dst` already (never overwrites); False when it is taken."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if src.is_dir():
+        if dst.exists() or dst.is_symlink():
+            return False
+        shutil.move(str(src), str(dst))  # a rename on one disk, a copy and delete across two
+        return True
+    try:
+        os.link(src, dst)  # fails when dst exists, so a file put there meanwhile is never replaced
+    except FileExistsError:
+        return False
+    except OSError:
+        try:
+            out = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        except FileExistsError:
+            return False
+        try:
+            with os.fdopen(out, "wb") as fh, src.open("rb") as fin:
+                shutil.copyfileobj(fin, fh)
+            shutil.copystat(src, dst)
+        except BaseException:
+            dst.unlink(missing_ok=True)
+            raise
+    src.unlink()
+    return True
+
+
+def _recycle_bin_roots(origin: Path) -> list[Path]:
+    """Windows: the Recycle Bin folders of the drive `origin` was on, one per user ($Recycle.Bin\\<SID>)."""
+    drive = origin.drive or ""
+    base = Path(f"{drive}\\$Recycle.Bin") if drive else Path("/$Recycle.Bin")
+    try:
+        return [p for p in base.iterdir() if p.is_dir()]
+    except OSError:
+        return []
+
+
+def _read_recycle_info(info: Path) -> tuple[str, int] | None:
+    """A Recycle Bin $I file: (the path it came from, when it was deleted as a FILETIME), or None."""
+    try:
+        raw = info.read_bytes()
+    except OSError:
+        return None
+    if len(raw) < 24:
+        return None
+    version = int.from_bytes(raw[0:8], "little")
+    when = int.from_bytes(raw[16:24], "little")
+    if version == 1:
+        text = raw[24:24 + 520]
+    elif version == 2 and len(raw) >= 28:
+        n = int.from_bytes(raw[24:28], "little")
+        text = raw[28:28 + 2 * n]
+    else:
+        return None
+    return text.decode("utf-16-le", errors="ignore").split("\0", 1)[0], when
+
+
+def _find_in_recycle_bin(origin: Path, bins: Sequence[Path]) -> tuple[Path, Path] | None:
+    """The newest ($R content, $I info) pair in the Recycle Bin that came from `origin`."""
+    want = str(origin).lower()
+    best: tuple[int, Path, Path] | None = None
+    for b in bins:
+        try:
+            infos = [p for p in b.iterdir() if p.name.startswith("$I")]
+        except OSError:
+            continue
+        for info in infos:
+            got = _read_recycle_info(info)
+            if got is None or got[0].lower() != want:
+                continue
+            content = info.with_name("$R" + info.name[2:])
+            if content.exists() and (best is None or got[1] > best[0]):
+                best = (got[1], content, info)
+    return (best[1], best[2]) if best else None
+
+
+def restore_trashed(record: dict[str, str], *, recycle_bins: Sequence[Path] | None = None) -> str:
+    """Put a file Delete moved to the trash back where it was: "restored"; "back" when it is there already; "kept" when
+    another file now has its place (nothing is overwritten, the trash copy stays); "gone" when the trash no longer
+    has it."""
+    origin = Path(record.get("from") or "")
+    if not record.get("from"):
+        return "gone"
+    kind = record.get("kind") or ""
+    info: Path | None = None
+    if kind == "windows":
+        found = _find_in_recycle_bin(origin, _recycle_bin_roots(origin) if recycle_bins is None else recycle_bins)
+        if found is None:
+            return "back" if origin.exists() else "gone"
+        src, info = found
+    else:
+        src = Path(record.get("to") or "")
+        if not record.get("to") or not (src.exists() or src.is_symlink()):
+            return "back" if origin.exists() else "gone"
+        if kind == "freedesktop":
+            info = src.parent.parent / "info" / f"{src.name}.trashinfo"
+    if origin.exists() or origin.is_symlink():
+        return "kept"
+    try:
+        if not _move_back(src, origin):
+            return "kept"
+    except OSError:
+        return "kept"
+    if info is not None:
+        info.unlink(missing_ok=True)
+    return "restored"
 
 
 def bin_entry(key: str, *, roots: ArchiveRoots | None = None) -> dict:
@@ -699,8 +824,17 @@ def bin_entry(key: str, *, roots: ArchiveRoots | None = None) -> dict:
     return {"key": key, "binned": True, "binnedCount": len(st.binned_ids)}
 
 
-def unbin_entry(key: str, *, roots: ArchiveRoots | None = None) -> dict:
+def unbin_entry(key: str, *, roots: ArchiveRoots | None = None, recycle_bins: Sequence[Path] | None = None) -> dict:
+    """Take `key` out of the bin. When Delete moved its file to the trash, put the file back too (`transcript` says how
+    that went, see `restore_trashed`) and take every key it was binned by out of the bin."""
     r = roots or default_roots()
+    record = take_trashed(r.rat_state, key)
+    out: dict = {}
+    if record is not None:
+        out["transcript"] = restore_trashed(record, recycle_bins=recycle_bins)
+        for other in record.get("keys", "").split("\n"):
+            if other and other != key:
+                unbin_archive_item(r.rat_state, other)
     st = unbin_archive_item(r.rat_state, key)
     meta = st.get_meta(key)
     return {
@@ -709,6 +843,7 @@ def unbin_entry(key: str, *, roots: ArchiveRoots | None = None) -> dict:
         "visibility": meta.visibility,
         "work_status": meta.work_status,
         "binnedCount": len(st.binned_ids),
+        **out,
     }
 
 
