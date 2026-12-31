@@ -112,7 +112,7 @@ export function projectFolder(name: string, env: NodeJS.ProcessEnv = process.env
 
 /**
  * The folders preview, download and reveal may read: the project of the chat first (relative paths belong to it), then
- * the files the user attached, the Inbox and this app's own folder.
+ * the files and images the user attached, the Inbox and this app's own folder.
  */
 export function defaultAllowedArtifactRoots(project = ''): string[] {
   const roots = new Set<string>();
@@ -130,7 +130,9 @@ export function defaultAllowedArtifactRoots(project = ''): string[] {
   };
   add(projectFolder(project));
   add(ROOT_DIR);
+  // Attached files and images (rat.images.keep stores to state/images): these routes only read, show and download.
   add(path.join(ratStateDir(), 'attachments'));
+  add(path.join(ratStateDir(), 'images'));
   add(projectFolder('_inbox'));
   add(path.join(os.tmpdir(), 'rat-uploads'));
   if (process.env.RAT_PROJECTS_ROOT) add(process.env.RAT_PROJECTS_ROOT);
