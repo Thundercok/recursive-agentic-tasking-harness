@@ -37,3 +37,35 @@ test('a turn has ended when its copy is gone', () => {
   assert.deepEqual(endedCopies(new Map([['a', turn], ['b', turn]]), new Map([['b', turn]])), [['a', turn]]);
   assert.deepEqual(endedCopies(new Map(), new Map([['b', turn]])), []);
 });
+
+const turnMsgs = (chat: string, from: number, to: number): RawLogEntry[] =>
+  Array.from({ length: to - from }, (_, k) => [say(`${chat}-u-${from + k}`, 'user'), say(`${chat}-a-${from + k}`, 'assistant')]).flat();
+
+test('a saved message names its place in the whole chat', async () => {
+  const { turnOf } = await import('./chatLog');
+  assert.equal(turnOf('c-long01-u-560'), 560);
+  assert.equal(turnOf('c-long01-a-0'), 0);
+  assert.equal(turnOf('Starting…'), null);
+});
+
+test('older turns the user opened stay in front when the last page is read again', async () => {
+  const { withOlderPages, prependOlderPage } = await import('./chatLog');
+  const last = { messages: turnMsgs('c', 60, 100), firstTurn: 60, turnCount: 100 };
+  const opened = { messages: prependOlderPage(last.messages, 60, turnMsgs('c', 20, 60)), firstTurn: 20, turnCount: 100 };
+  assert.equal(opened.messages[0].id, 'c-u-20');
+  assert.equal(opened.messages.length, 160);
+  // the chat grew by one turn: the last page now starts at 61
+  const grown = withOlderPages(opened, { messages: turnMsgs('c', 61, 101), firstTurn: 61, turnCount: 101 });
+  assert.equal(grown.firstTurn, 20);
+  assert.deepEqual(ids(grown.messages).slice(0, 2), ['c-u-20', 'c-a-20']);
+  assert.deepEqual(ids(grown.messages).slice(-2), ['c-u-100', 'c-a-100']);
+  assert.equal(new Set(ids(grown.messages)).size, grown.messages.length);
+  assert.equal(grown.messages.length, 162);
+  // nothing older was opened: the page as it is
+  assert.deepEqual(withOlderPages(last, last), { messages: last.messages, firstTurn: 60 });
+  // the chat got shorter (trimmed): only the new page
+  const trimmed = withOlderPages(opened, { messages: turnMsgs('c', 0, 10), firstTurn: 0, turnCount: 10 });
+  assert.equal(trimmed.messages.length, 20);
+  // an older page never repeats a turn already shown
+  assert.equal(prependOlderPage(last.messages, 60, turnMsgs('c', 50, 70)).length, 80 + 20);
+});

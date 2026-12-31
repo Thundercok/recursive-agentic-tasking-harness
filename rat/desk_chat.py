@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote
@@ -13,7 +14,7 @@ from rat.children import WAKE_HEAD, name_of
 from rat.coupling import epoch
 from rat.model_ladder import CONTINUE_PROMPT, ESCALATED_MARK, parse_escalate
 from rat.prompting import CHECK_FIX_HEAD, RULE_FIX_HEAD, add_test_prompt
-from rat.store import SessionTurn
+from rat.store import SessionTurn, _parse_turns
 from rat.subchat import SUBCHAT_HEAD
 
 _OWN_PROMPTS = (
@@ -47,6 +48,54 @@ def own_note(prompt: str) -> tuple[str, str] | None:
 def only_asks_for_more(turn: SessionTurn) -> bool:
     """The reply is nothing but the cheap model's request for a stronger one."""
     return bool(parse_escalate(turn.response)) and turn.response.strip().startswith("ESCALATE:") and not turn.diff
+
+
+PAGE = 40  # turns the Desk reads of a chat at a time: the last ones first, older ones on request
+# A turn's own "tokens" key. Inside a JSON string a quote is always escaped, so this matches no text in a prompt,
+# answer or diff; json.dumps(asdict(turn)) writes it before the nested breakdown, so the first one is the turn's own.
+_TOKENS = re.compile(rb'"tokens"\s*:\s*(\d+|null)')
+
+
+@dataclass(frozen=True)
+class ChatPage:
+    """Some turns of a chat file, each with its place in the whole chat (0 = the first turn ever)."""
+    turns: list[tuple[int, SessionTurn]]
+    total: int  # turns in the whole chat (non-empty lines, as WorkspaceStore.turn_count counts them)
+    tokens: int | None  # tokens of every run of the whole chat; None when none reported any
+    first: int  # the place of the page's first line (where the next older page ends)
+
+
+def chat_page(fp: Path, before: int | None = None, size: int = PAGE) -> ChatPage | None:
+    """The `size` turns before place `before` (the last ones when None), and the whole chat's turn count and tokens,
+    without parsing every turn: one read of the file, a search for each line's tokens, and JSON only for the page.
+    None when the file can't be read."""
+    try:
+        data = fp.read_bytes()
+    except OSError:
+        return None
+    spans: list[tuple[int, int]] = []
+    tokens = 0
+    start = 0
+    n = len(data)
+    while start < n:
+        end = data.find(b"\n", start)
+        end = n if end < 0 else end
+        if data[start:end].strip():
+            spans.append((start, end))
+            m = _TOKENS.search(data, start, end)
+            if m and m.group(1) != b"null":
+                tokens += int(m.group(1))
+        start = end + 1
+    total = len(spans)
+    stop = total if before is None else max(0, min(int(before), total))
+    first = max(0, stop - max(1, size))
+    turns: list[tuple[int, SessionTurn]] = []
+    for idx in range(first, stop):
+        a, b = spans[idx]
+        parsed = _parse_turns([data[a:b].decode("utf-8", errors="ignore")])
+        if parsed:
+            turns.append((idx, parsed[0]))
+    return ChatPage(turns=turns, total=total, tokens=tokens or None, first=first)
 
 
 def tokens_used(turns: Sequence[SessionTurn]) -> int | None:

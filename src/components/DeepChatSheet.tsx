@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -96,6 +97,8 @@ export interface DeepChatSheetProps {
   onToggleExpanded: () => void;
   onClose: () => void;
   onFreshChat: () => void;
+  /** Reads the turns before the first one shown, when a long chat has older ones. */
+  onLoadOlder?: () => void;
   onForkFromTurn: (node: WorkNode, entry: RawLogEntry) => void;
   onStopTurn?: (chatId: string) => void;
   onApplyGraphActions: (actions: GraphChatAction[]) => void;
@@ -212,6 +215,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
   onToggleExpanded,
   onClose,
   onFreshChat,
+  onLoadOlder,
   onForkFromTurn,
   onStopTurn,
   onApplyGraphActions,
@@ -475,10 +479,49 @@ export const DeepChatSheet = memo(function DeepChatSheet({
     return `${messages.length}:${last?.id ?? ''}:${last?.content.length ?? 0}:${node.status}`;
   }, [messages, node.status]);
 
+  // "Older turns": the page goes in front; keep the turn the user was looking at where it was.
+  const olderRestoreRef = useRef<{ nodeId: string; firstId: string | undefined; fromBottom: number } | null>(null);
+  const skipAutoScrollRef = useRef(false);
+  const olderTurns = cachedLog?.firstTurn ?? 0;
+  const loadingOlder = Boolean(cachedLog?.loadingOlder);
+  const handleLoadOlder = useCallback(() => {
+    const el = internalScrollRef.current;
+    if (!onLoadOlder || loadingOlder) return;
+    olderRestoreRef.current = {
+      nodeId: node.id,
+      firstId: messagesRef.current[0]?.id,
+      fromBottom: el ? el.scrollHeight - el.scrollTop : 0,
+    };
+    onLoadOlder();
+  }, [loadingOlder, node.id, onLoadOlder]);
+  useLayoutEffect(() => {
+    const pending = olderRestoreRef.current;
+    if (!pending) return;
+    if (pending.nodeId !== node.id) {
+      olderRestoreRef.current = null;
+      return;
+    }
+    const el = internalScrollRef.current;
+    if (messages[0]?.id !== pending.firstId) {
+      olderRestoreRef.current = null;
+      if (el) {
+        el.scrollTop = el.scrollHeight - pending.fromBottom;
+        skipAutoScrollRef.current = true;
+      }
+    } else if (!loadingOlder) {
+      olderRestoreRef.current = null; // nothing came
+    }
+  }, [loadingOlder, messages, node.id]);
+
   // Smart auto-scroll: snap to bottom on chat change; follow stream only when already near bottom.
   useEffect(() => {
     const el = internalScrollRef.current;
     if (!el) return;
+    if (skipAutoScrollRef.current && lastNodeIdRef.current === node.id) {
+      skipAutoScrollRef.current = false; // older turns went in front: nothing new at the bottom
+      return;
+    }
+    skipAutoScrollRef.current = false;
     if (lastNodeIdRef.current !== node.id) {
       lastNodeIdRef.current = node.id;
       isNearBottomRef.current = true;
@@ -810,6 +853,21 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                 </p>
               ) : (
                 <>
+                  {olderTurns > 0 && onLoadOlder && (
+                    <div className="flex justify-center py-1">
+                      <button
+                        type="button"
+                        data-testid="older-turns"
+                        onClick={handleLoadOlder}
+                        disabled={loadingOlder}
+                        className="rounded-full border border-[var(--border)] px-3 py-1 text-[12px] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-60"
+                      >
+                        {loadingOlder
+                          ? 'Loading older turns…'
+                          : `${olderTurns.toLocaleString()} older ${olderTurns === 1 ? 'turn' : 'turns'} · show ${Math.min(40, olderTurns)} more`}
+                      </button>
+                    </div>
+                  )}
                   {messages.length > 0 ? (
                     messages.map((entry) => {
                       const isActiveMatch = activeMatchId === entry.id || jumpedTurnId === entry.id;

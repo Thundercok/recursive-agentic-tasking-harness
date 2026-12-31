@@ -31,3 +31,43 @@ export function endedCopies(
 ): Array<[string, readonly RawLogEntry[]]> {
   return [...before].filter(([id]) => !now.has(id));
 }
+
+/** A saved message's place in its whole chat: "<chat>-u-12" and "<chat>-a-12" are turn 12. null for other ids. */
+export function turnOf(id: string): number | null {
+  const m = /-[ua]-(\d+)$/.exec(id);
+  return m ? Number(m[1]) : null;
+}
+
+/** The older turns already shown that a page starting at turn `first` does not hold, oldest first. */
+function olderThan(messages: readonly RawLogEntry[], first: number): RawLogEntry[] {
+  return messages.filter((m) => {
+    const n = turnOf(m.id);
+    return n !== null && n < first;
+  });
+}
+
+/**
+ * The last page of a chat read again, with the older pages the user opened kept in front of it. `prevCount` and
+ * `count` are the whole chat's turns: when the chat got shorter (an undo, a trim), what was shown is dropped.
+ */
+export function withOlderPages(
+  prev: { messages: readonly RawLogEntry[]; firstTurn?: number | null; turnCount?: number | null } | undefined,
+  page: { messages: readonly RawLogEntry[]; firstTurn?: number | null; turnCount?: number | null }
+): { messages: readonly RawLogEntry[]; firstTurn: number | null } {
+  const pageFirst = page.firstTurn ?? null;
+  const prevFirst = prev?.firstTurn ?? null;
+  const shrank = (page.turnCount ?? 0) < (prev?.turnCount ?? 0);
+  if (!prev || pageFirst === null || prevFirst === null || prevFirst >= pageFirst || shrank) {
+    return { messages: page.messages, firstTurn: pageFirst };
+  }
+  return { messages: [...olderThan(prev.messages, pageFirst), ...page.messages], firstTurn: prevFirst };
+}
+
+/** An older page put in front of what is shown (`first` is where that starts). */
+export function prependOlderPage(
+  shown: readonly RawLogEntry[],
+  first: number,
+  older: readonly RawLogEntry[]
+): readonly RawLogEntry[] {
+  return [...olderThan(older, first), ...shown];
+}

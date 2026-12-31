@@ -78,12 +78,15 @@ export function registerRatDiagnosticsChatCliRoutes(
       res.status(400).json({ available: false, reason: 'chatId is required.', messages: [] });
       return;
     }
+    // An older page of a long chat: the turns before this place in it ("N older turns" in the Desk).
+    const beforeRaw = typeof req.query.before === 'string' ? Number(req.query.before) : NaN;
+    const before = Number.isInteger(beforeRaw) && beforeRaw >= 0 ? beforeRaw : null;
     const script = deskRoute('chat_cli.get_rat_chat');
     const payload = await cache.getOrLoad(
-      `chat:${project}:${chatId}`,
+      `chat:${project}:${chatId}${before === null ? '' : `:before=${before}`}`,
       CHAT_TTL_MS,
       async () => {
-        const result = await runRatCorePython(script, { project, chatId }, 8000);
+        const result = await runRatCorePython(script, before === null ? { project, chatId } : { project, chatId, before }, 8000);
         if (!result.ok) {
           return { available: false, reason: result.reason, messages: [], latestDiff: '' };
         }

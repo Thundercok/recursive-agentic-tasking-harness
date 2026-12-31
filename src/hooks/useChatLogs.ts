@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { apiFetch } from '../engine/apiToken';
-import { endedCopies } from '../engine/chatLog';
+import { endedCopies, prependOlderPage, withOlderPages } from '../engine/chatLog';
 import type { TurnSetup } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
 import type { RawLogEntry, WorkNode } from '../engine/workGraph';
@@ -16,8 +16,14 @@ export interface ChatLog {
   latestDiff?: string;
   health?: ChatHealth | null;
   setup?: TurnSetup | null;
-  /** Every run of the chat, as the agents reported it. */
+  /** Every run of the chat, as the agents reported it (the whole chat, not only the turns shown). */
   tokens?: number | null;
+  /** Turns in the whole chat. */
+  turnCount?: number | null;
+  /** The place in the chat of the first turn shown: that many older turns are not read yet. */
+  firstTurn?: number | null;
+  /** An older page is on its way. */
+  loadingOlder?: boolean;
   /** Files the agent made that no diff shows. */
   made?: MadeFile[];
   /** The first read is on its way. A later read keeps what is there. */
@@ -65,6 +71,8 @@ export function useChatLogs(live: boolean, nodes: readonly WorkNode[]) {
             setup: data.setup ?? null,
             tokens: data.tokens ?? null,
             made: data.made ?? [],
+            turnCount: data.turnCount ?? null,
+            firstTurn: data.firstTurn ?? null,
           };
           const sig = chatLogSignature(nextLog);
           setLogs((prev) => {
@@ -73,7 +81,9 @@ export function useChatLogs(live: boolean, nodes: readonly WorkNode[]) {
               return prev;
             }
             logSigRef.current[id] = sig;
-            return { ...prev, [id]: nextLog };
+            // Older turns the user opened stay in front of the last page.
+            const merged = withOlderPages(cur, nextLog);
+            return { ...prev, [id]: { ...nextLog, messages: [...merged.messages], firstTurn: merged.firstTurn } };
           });
         } else {
           setLogs((prev) => {
@@ -93,6 +103,49 @@ export function useChatLogs(live: boolean, nodes: readonly WorkNode[]) {
       }
     };
     // One after the other: a read that began before a turn was saved does not hold it
+    const mine = (reading.current[id] ?? Promise.resolve()).then(go);
+    reading.current[id] = mine;
+    return mine;
+  }, []);
+
+  const logsRef = useRef(logs);
+  logsRef.current = logs;
+
+  /** Reads the 40 turns before the first one shown (a long chat's "older turns"). */
+  const loadOlder = useCallback((id: string, repoId: string): Promise<void> => {
+    const go = async () => {
+      const cur = logsRef.current[id];
+      const first = cur?.firstTurn;
+      if (!cur || cur.loading || cur.loadingOlder || typeof first !== 'number' || first <= 0) return;
+      setLogs((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], loadingOlder: true } } : prev));
+      let older: { messages: RawLogEntry[]; firstTurn: number } | null = null;
+      try {
+        const res = await apiFetch(
+          `/api/rat/chat?project=${encodeURIComponent(repoId)}&chatId=${encodeURIComponent(id)}&before=${first}`
+        );
+        const data = res.ok ? ((await res.json()) as Partial<ChatLog> & { available?: boolean }) : {};
+        if (data.available && Array.isArray(data.messages) && typeof data.firstTurn === 'number') {
+          older = { messages: data.messages, firstTurn: data.firstTurn };
+        }
+      } catch {
+        older = null;
+      }
+      setLogs((prev) => {
+        const now = prev[id];
+        if (!now) return prev;
+        // The chat was read again meanwhile and starts elsewhere: this page no longer fits in front of it.
+        if (!older || now.firstTurn !== first) return { ...prev, [id]: { ...now, loadingOlder: false } };
+        return {
+          ...prev,
+          [id]: {
+            ...now,
+            messages: [...prependOlderPage(now.messages, first, older.messages)],
+            firstTurn: older.firstTurn,
+            loadingOlder: false,
+          },
+        };
+      });
+    };
     const mine = (reading.current[id] ?? Promise.resolve()).then(go);
     reading.current[id] = mine;
     return mine;
@@ -136,5 +189,5 @@ export function useChatLogs(live: boolean, nodes: readonly WorkNode[]) {
     }
   }, [live, nodes, read]);
 
-  return { logs, kept, load };
+  return { logs, kept, load, loadOlder };
 }

@@ -762,7 +762,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   }, [classifiedByRepo]);
 
   // --- Lazy Chat Logs ---
-  const { logs: loadedLogs, kept: keptTurns, load: loadChat } = useChatLogs(effectiveLive, allNodesFlat);
+  const { logs: loadedLogs, kept: keptTurns, load: loadChat, loadOlder: loadOlderTurns } = useChatLogs(effectiveLive, allNodesFlat);
 
   const readOnRest = useCallback(
     (node: WorkNode) => ({
@@ -2109,6 +2109,12 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const handleToggleModelPicker = useCallback(() => setModelPickerOpen((v) => !v), []);
   const handleCloseModelPicker = useCallback(() => setModelPickerOpen(false), []);
   const handleToggleChatExpanded = useCallback(() => setChatExpanded((v) => !v), []);
+  const inspectedChatId = inspectedNode?.id;
+  const inspectedChatRepo = inspectedNode?.repoId;
+  const handleLoadOlderTurns = useCallback(() => {
+    if (inspectedChatId && inspectedChatRepo !== undefined) void loadOlderTurns(inspectedChatId, inspectedChatRepo);
+  }, [inspectedChatId, inspectedChatRepo, loadOlderTurns]);
+
   const handleCloseDeepChat = useCallback(() => {
     setInspectedNodeId(null);
     setSplitDrafts(null);
@@ -2795,6 +2801,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             repoLabel={activeRepoName}
             cachedLog={loadedLogs[inspectedNode.id]}
             keptTurns={keptTurns[inspectedNode.id]}
+            onLoadOlder={handleLoadOlderTurns}
             turnNote={turnNotes[inspectedNode.id]}
             sidebarCollapsed={sidebarCollapsed}
             chatIsNarrow={chatIsNarrow}

@@ -74,9 +74,9 @@ def get_rat_chat(payload: dict) -> None:
     import json, re
     from pathlib import Path
     from rat.ask import hide_ask
-    from rat.board import extra_session_dirs_for_repo, find_project, load_turns_in_session_dir, repo_member_dirs
+    from rat.board import extra_session_dirs_for_repo, find_project, repo_member_dirs
     from rat.config import load_config
-    from rat.desk_chat import made_files, only_asks_for_more, own_note, tokens_used
+    from rat.desk_chat import PAGE, chat_page, made_files, only_asks_for_more, own_note
     from rat.health import evaluate_chat_health
     from rat.session import SessionManager
     from rat.store import WorkspaceStore
@@ -91,6 +91,11 @@ def get_rat_chat(payload: dict) -> None:
         from rat.board import NO_PROJECT
         print(json.dumps({"available": False, "reason": NO_PROJECT, "messages": []}))
         return
+    # An older page: the PAGE turns before this place in the chat (the Desk's "older turns"); None = the last ones.
+    try:
+        before = int(inp["before"]) if inp.get("before") not in (None, "") else None
+    except (TypeError, ValueError):
+        before = None
     cfg = load_config()
     store = WorkspaceStore(cfg)
     state = store.load_state()
@@ -99,24 +104,31 @@ def get_rat_chat(payload: dict) -> None:
         print(json.dumps({"available": False, "reason": "Project not found.", "messages": []}))
         return
     main_root, members = repo_member_dirs(found, state)
-    turns, home = [], main_root
+    page, home = None, main_root
+
+    def _read(fp):
+        got = chat_page(fp, before, PAGE) if fp.is_file() else None
+        return got if got is not None and got.total and (got.turns or before is not None) else None
+
     if cid.startswith("default@"):  # one of several folders that each had a chat called "default"
         cid, _, slug = cid.partition("@")
-        turns = load_turns_in_session_dir(store.cfg.sessions_dir / Path(slug).name, cid, limit=40)
+        page = _read(store.cfg.sessions_dir / Path(slug).name / f"{cid}.jsonl")
         members = []
     # Every folder of a repo can hold a chat called "default": the graph shows the one used last, so read that one
     held = [(store._chat_file(m, cid), m) for m in members if m.is_dir()]
     for _, mdir in sorted(((f.stat().st_mtime_ns, m) for f, m in held if f.is_file()), reverse=True):
-        ts = store.load_turns(mdir, chat_id=cid, limit=40)
-        if ts:
-            turns, home = ts, mdir
+        page = _read(store._chat_file(mdir, cid))
+        if page is not None:
+            home = mdir
             break
-    if not turns:
+    if page is None:
         for sdir in extra_session_dirs_for_repo(store, main_root, members):
-            ts = load_turns_in_session_dir(sdir, cid, limit=40)
-            if ts:
-                turns = ts
+            page = _read(sdir / f"{cid}.jsonl")
+            if page is not None:
                 break
+    placed = page.turns if page is not None else []
+    turns = [t for _, t in placed]
+    total = page.total if page is not None else 0
     raw_base = cfg.raw_dir.resolve()
     def _resolve_turn_diff(t):
         d = t.diff or ""
@@ -132,7 +144,8 @@ def get_rat_chat(payload: dict) -> None:
         return d
     msgs = []
     resolved_diffs = []
-    for idx, t in enumerate(turns):
+    # Ids are each turn's place in the whole chat: they stay the same as the chat grows and across pages.
+    for idx, t in placed:
         note = own_note(t.prompt)
         if note:  # RAT wrote this one, not the user
             msgs.append({"id": f"{cid}-u-{idx}", "role": "user", "by": "rat", "content": note[0], "detail": note[1], "timestamp": t.timestamp})
@@ -140,7 +153,7 @@ def get_rat_chat(payload: dict) -> None:
             msgs.append({"id": f"{cid}-u-{idx}", "role": "user", "content": t.prompt[:12000], "timestamp": t.timestamp})
         resp_body, _ = hide_ask(t.response or "")
         if only_asks_for_more(t):  # the next run is the stronger model; without one the reason is the answer
-            resp_body = "" if idx + 1 < len(turns) else "This needs a stronger model: " + resp_body.strip().removeprefix("ESCALATE:").strip()
+            resp_body = "" if idx + 1 < total else "This needs a stronger model: " + resp_body.strip().removeprefix("ESCALATE:").strip()
         if t.refused:
             back = re.search(r"resets [^·]+", resp_body)
             resp_body = "Not delivered: the agent was out of turns" + (f", {back.group(0).strip()}" if back else "") + "."
@@ -160,12 +173,17 @@ def get_rat_chat(payload: dict) -> None:
                 "verdict": t.verdict,
                 "timestamp": t.timestamp,
             })
+    paging = {"turnCount": total, "firstTurn": page.first if page is not None else 0,
+              "tokens": page.tokens if page is not None else None}
+    if before is not None:  # an older page: only its messages; the rest is the last page's
+        print(json.dumps({"available": True, "messages": msgs, **paging}, ensure_ascii=False))
+        return
     latest_diff = resolved_diffs[-1] if resolved_diffs else ""
     own = SessionManager(store, state).get_config(home, cid)
     setup = {"agent": own.agent, "model": own.model, "mode": own.mode, "effort": own.effort}
     health = evaluate_chat_health(turns, cfg.chat_cap_for(turns[-1].agent)) if turns else None
     chat_health = {"level": health.level, "verdict": health.verdict(), "memoryPct": round(health.remaining_pct) if health.tokens_exact else None, "onTrackPct": health.on_track_pct} if health else None
-    print(json.dumps({"available": True, "messages": msgs, "latestDiff": (latest_diff or "")[:40000], "health": chat_health, "setup": setup, "tokens": tokens_used(turns), "made": made_files(turns, home)}, ensure_ascii=False))
+    print(json.dumps({"available": True, "messages": msgs, "latestDiff": (latest_diff or "")[:40000], "health": chat_health, "setup": setup, "made": made_files(turns, home), **paging}, ensure_ascii=False))
 
 
 def post_rat_core_trees_by_id_answer(payload: dict) -> None:
