@@ -1,12 +1,7 @@
-import { Type } from '@google/genai';
 import type { Express } from 'express';
-import { MODEL } from './env.ts';
-import { formatApiError, getAiClient, getGeminiApiKey } from './gemini.ts';
+import type { getAiClient } from './gemini.ts';
 import type { PythonRunnerConfig } from './ratCoreBridge.ts';
 import { registerChatStreamRoute } from './chatStreamRoute.ts';
-import {
-  isStubModeEnabled,
-} from './stubMode.ts';
 
 export interface AiRoutesDeps {
   pythonRunner: PythonRunnerConfig | null;
@@ -22,9 +17,6 @@ export interface AiRoutesDeps {
   /** Give up on a Gemini chat stream that sends nothing for this long (default 90 s). */
   streamIdleMs?: number;
 }
-
-const MAX_TRANSLATE_CHARS = 12000;
-const MAX_ASK_QUERY_CHARS = 2000;
 
 export function registerAiRoutes(app: Express, deps: AiRoutesDeps): void {
   // 3. Streaming Multimodal Conversational Chat

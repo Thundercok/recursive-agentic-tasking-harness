@@ -102,16 +102,6 @@ export interface RatCoreModelOption {
   label: string;
 }
 
-export interface RatCoreTrimResponse {
-  ok: boolean;
-  available: boolean;
-  chat_id?: string;
-  tokens_before: number;
-  tokens_after: number;
-  saved: number;
-  reason?: string;
-}
-
 export interface RatCoreStatus {
   available: boolean;
   reason?: string;
@@ -247,10 +237,4 @@ export interface DiffStats {
   files: number;
   additions: number;
   deletions: number;
-}
-
-export interface RatCoreUndoResponse {
-  ok: boolean;
-  applied: boolean;
-  message: string;
 }
