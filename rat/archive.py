@@ -25,6 +25,7 @@ import shutil
 import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Sequence
 
@@ -253,7 +254,88 @@ def _extract_light_title(source: ArchiveSource, entry_id: str, path: Path) -> st
     return Path(entry_id).stem
 
 
-def _infer_repo_from_entry(source: ArchiveSource, entry_id: str) -> str | None:
+_CWD_HEAD_BYTES = 256 * 1024  # a transcript says its folder on its first user or assistant row
+
+
+@lru_cache(maxsize=8192)
+def _claude_cwd(path: str, ino: int, mtime_ns: int) -> str:
+    """The folder a Claude Code chat was opened in, from the first row of its transcript that says it; "" if none."""
+    try:
+        with open(path, "rb") as fh:
+            budget = _CWD_HEAD_BYTES
+            while budget > 0:
+                raw = fh.readline(min(budget, 64 * 1024))
+                if not raw:
+                    break
+                budget -= len(raw)
+                if b'"cwd"' not in raw or not raw.endswith(b"\n"):
+                    continue  # a row longer than that is read on in pieces, and not parsed
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                cwd = row.get("cwd") if isinstance(row, dict) else None
+                if isinstance(cwd, str) and cwd.strip():
+                    return cwd.strip()
+    except OSError:
+        return ""
+    return ""
+
+
+def _slug_of(name: str) -> str:
+    return "".join(ch if ch.isascii() and ch.isalnum() else "-" for ch in name)
+
+
+@lru_cache(maxsize=1024)
+def _decode_claude_slug(slug: str) -> str:
+    """The folder a Claude Code project folder is named after, found on disk: Claude Code writes `/a/my-repo.web` as
+    `-a-my-repo-web`, so the name alone cannot say where a '-' was a '/'. "" when no folder there has that name."""
+
+    def walk(folder: Path, rest: str, depth: int) -> str:
+        if not rest:
+            return str(folder)
+        if depth > 24:
+            return ""
+        try:
+            names = sorted((e.name for e in os.scandir(folder) if e.is_dir(follow_symlinks=False)), key=len, reverse=True)
+        except OSError:
+            return ""
+        for name in names:
+            enc = _slug_of(name)
+            if rest == enc or rest.startswith(enc + "-"):
+                found = walk(folder / name, rest[len(enc) + 1:], depth + 1)
+                if found:
+                    return found
+        return ""
+
+    if not slug.startswith("-"):
+        return ""
+    return walk(Path(Path.cwd().anchor or "/"), slug[1:], 0)
+
+
+def _claude_repo(entry_id: str, path: Path | None) -> str:
+    """The repository a Claude Code chat belongs to, as the line names it (chat_index): from the folder its transcript
+    says it was opened in, else from its project folder's name read back to a folder on disk; "" when neither says."""
+    from rat.chat_index import OTHER, _home  # noqa: PLC0415  (chat_index imports this module)
+
+    folder = ""
+    if path is not None:
+        try:
+            st = path.stat()
+            folder = _claude_cwd(str(path), st.st_ino, st.st_mtime_ns)
+        except OSError:
+            folder = ""
+    if not folder:
+        folder = _decode_claude_slug(Path(entry_id).parts[0])
+    if not folder:
+        return ""
+    repo = _home(folder)[0]
+    if repo:
+        return repo
+    return OTHER if Path(folder).exists() else ""
+
+
+def _infer_repo_from_entry(source: ArchiveSource, entry_id: str, path: Path | None = None) -> str | None:
     parts = Path(entry_id).parts
     if source == "rat_state" and len(parts) >= 2 and parts[0] == "sessions":
         slug = parts[1]
@@ -261,6 +343,8 @@ def _infer_repo_from_entry(source: ArchiveSource, entry_id: str) -> str | None:
         if sep and len(tail) == 8 and prefix:
             return prefix
     if source == "claude" and len(parts) >= 2:
+        if repo := _claude_repo(entry_id, path):
+            return repo
         proj_slug = parts[0]
         # Claude Code encodes `/Users/foo/Documents/Github/my-repo` as `-Users-foo-Documents-Github-my-repo`
         marker = "-Github-"
@@ -378,7 +462,7 @@ def list_entries_page(
             except OSError:
                 continue
             title = meta.title or _extract_light_title(src, eid, p)
-            inferred_repo = meta.repo or _infer_repo_from_entry(src, eid)
+            inferred_repo = meta.repo or _infer_repo_from_entry(src, eid, p)
             if needle and needle not in eid.lower() and needle not in title.lower() and needle not in (inferred_repo or "").lower():
                 continue
             eff_meta = meta if meta.repo else type(meta)(
@@ -480,7 +564,7 @@ def search_archive(
             continue
         eid = _entry_id(p, root)
         meta = st.get_meta(key)
-        inferred_repo = meta.repo or _infer_repo_from_entry(src, eid)
+        inferred_repo = meta.repo or _infer_repo_from_entry(src, eid, p)
         eff_meta = meta if meta.repo else type(meta)(
             visibility=meta.visibility,
             work_status=meta.work_status,
