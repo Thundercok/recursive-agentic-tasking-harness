@@ -3,6 +3,15 @@ import { apiFetch, saveApiToken } from './engine/apiToken';
 import { makeId, type ConversationMessage, type WorkspaceConversation } from './engine/workspaceStore';
 import { patchGraphSnapshot, readGraphSnapshot } from './engine/graphCache';
 import { hasChat, SAMPLE_LINE_DATA, type LineData } from './engine/line';
+import {
+  appendArchivePage,
+  ARCHIVE_PAGE_SIZE,
+  archivePageUrl,
+  loadMoreLabel,
+  parseArchivePage,
+  readArchivePages,
+  type ArchivePaging,
+} from './engine/archivePaging';
 import { readKeepAwakePref, writeKeepAwakePref } from './engine/pwaHelpers';
 import type { RepoTurnRequest } from './engine/repoTurn';
 import { useReachable } from './hooks/useReachable';
@@ -41,6 +50,11 @@ function RatApp() {
   const [boardPayloads, setBoardPayloads] = useState<BoardProjectPayload[]>(remembered?.boards ?? []);
   const [archiveState, setArchiveState] = useState<ArchiveStateData>(createEmptyArchiveState);
   const [archiveEntries, setArchiveEntries] = useState<ArchiveEntryRecord[]>([]);
+  // The archive comes a page at a time; "Load more" in the rail reads the next one
+  const [archivePaging, setArchivePaging] = useState<ArchivePaging | null>(null);
+  const [archiveLoadingMore, setArchiveLoadingMore] = useState(false);
+  const archiveCountRef = useRef(0);
+  archiveCountRef.current = archiveEntries.length;
   const [usage, setUsage] = useState<UsagePool[] | null>(null);
   const [lineIsSample, setLineIsSample] = useState(!remembered?.line);
   // False until the first answer, so sample data is never shown while real data is on its way
@@ -120,9 +134,13 @@ function RatApp() {
 
   const refreshArchiveData = useCallback(async () => {
     try {
-      const [stateRes, entriesRes] = await Promise.all([
+      // As many entries as are loaded now, so a refresh keeps what "Load more" added
+      const [stateRes, pages] = await Promise.all([
         apiFetch('/api/rat/archive/state'),
-        apiFetch('/api/rat/archive/entries?includeDeep=1'),
+        readArchivePages(async (url) => {
+          const res = await apiFetch(url);
+          return res.ok ? res.json() : null;
+        }, archiveCountRef.current),
       ]);
       if (stateRes.ok) {
         const sPayload = (await stateRes.json()) as Partial<ArchiveStateData>;
@@ -134,19 +152,34 @@ function RatApp() {
           });
         }
       }
-      if (entriesRes.ok) {
-        const ePayload = (await entriesRes.json()) as {
-          available?: boolean;
-          entries?: ArchiveEntryRecord[];
-        };
-        if (ePayload?.available && Array.isArray(ePayload.entries)) {
-          setArchiveEntries(ePayload.entries);
-        }
+      if (pages) {
+        setArchiveEntries(pages.entries);
+        setArchivePaging(pages.paging);
       }
     } catch {
       // Keep previous archive data silently when core is offline.
     }
   }, []);
+
+  const loadMoreArchive = useCallback(async () => {
+    const from = archivePaging?.nextOffset;
+    if (from === null || from === undefined || archiveLoadingMore) return;
+    setArchiveLoadingMore(true);
+    try {
+      const res = await apiFetch(archivePageUrl(from, ARCHIVE_PAGE_SIZE, archivePaging?.asOf));
+      const page = res.ok ? parseArchivePage(await res.json()) : null;
+      if (page) {
+        setArchiveEntries((prev) => appendArchivePage(prev, page.entries));
+        setArchivePaging((prev) => ({ nextOffset: page.nextOffset, total: page.total, asOf: prev?.asOf ?? page.asOf }));
+      } else {
+        notify('The archive did not answer; try Load more again.');
+      }
+    } catch {
+      notify('Could not reach the server.');
+    } finally {
+      setArchiveLoadingMore(false);
+    }
+  }, [archiveLoadingMore, archivePaging, notify]);
 
   const refreshLineData = useCallback(async (opts?: { light?: boolean }) => {
     // A timed refresh may be skipped; one after a finished turn may not, or its result stays hidden
@@ -655,6 +688,9 @@ function RatApp() {
             boardPayloads={boardPayloads}
             archiveState={archiveState}
             archiveEntries={archiveEntries}
+            archiveLoadMore={loadMoreLabel(archivePaging, archiveEntries.length)}
+            archiveLoadingMore={archiveLoadingMore}
+            onLoadMoreArchive={loadMoreArchive}
             onMutateArchiveState={handleMutateArchiveState}
             conversations={workspace.conversations}
             projects={workspace.projects}

@@ -81,6 +81,10 @@ export interface WorkspaceLeftRailProps {
 
   // Archived list
   olderArchiveEntries: readonly Pick<ArchiveEntryRecord, 'key' | 'title' | 'source'>[];
+  /** The label of "Load more" while the archive has pages not read yet; null hides it. */
+  archiveLoadMore?: string | null;
+  archiveLoadingMore?: boolean;
+  onLoadMoreArchive?: () => void;
   showArchivedChats: boolean;
   onToggleArchivedChats: () => void;
   onOpenArchivedEntry: (key: string) => void;
@@ -145,6 +149,9 @@ const RailBody = memo(function RailBody({
   liveAvailable,
   onOpenProjectPicker,
   olderArchiveEntries,
+  archiveLoadMore = null,
+  archiveLoadingMore = false,
+  onLoadMoreArchive,
   showArchivedChats,
   onToggleArchivedChats,
   onOpenArchivedEntry,
@@ -388,7 +395,7 @@ const RailBody = memo(function RailBody({
             )}
           </div>
 
-          {olderArchiveEntries.length > 0 && (
+          {(olderArchiveEntries.length > 0 || archiveLoadMore) && (
             <div className="mt-2 border-t border-[var(--border)]/60 pt-1.5">
               <button
                 type="button"
@@ -420,6 +427,17 @@ const RailBody = memo(function RailBody({
                       </span>
                     </button>
                   ))}
+                  {archiveLoadMore && onLoadMoreArchive && (
+                    <button
+                      type="button"
+                      data-testid="rail-archive-load-more"
+                      disabled={archiveLoadingMore}
+                      onClick={onLoadMoreArchive}
+                      className="w-full rounded-[5px] px-1.5 py-1 text-left text-[12px] font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer disabled:cursor-wait disabled:opacity-60"
+                    >
+                      {archiveLoadingMore ? 'Loading…' : archiveLoadMore}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

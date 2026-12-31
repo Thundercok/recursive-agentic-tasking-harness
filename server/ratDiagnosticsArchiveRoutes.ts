@@ -3,6 +3,8 @@ import { deskRoute, type createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { getRatReadCache } from './ratReadCache.ts';
 
 const ARCHIVE_TTL_MS = 5000;
+export const ARCHIVE_PAGE = 100;
+export const ARCHIVE_PAGE_MAX = 500;
 
 /**
  * The Desk's upload routes and their limits. Base64 makes a file 4/3 bigger, so a 10 MB image is about
@@ -123,16 +125,34 @@ export function registerRatDiagnosticsArchiveRoutes(
     const workStatus = typeof req.query.workStatus === 'string' ? req.query.workStatus.slice(0, 24) : '';
     const includeDeep = req.query.includeDeep !== '0' && req.query.includeDeep !== 'false';
     const files = parseQueryFiles(req.query.files);
-    const limit = Math.max(1, Math.min(Number(req.query.limit) || 25, 200));
+    // A page: `limit` entries (100 unless asked, at most 500) from `offset`, in the archive's own order; the answer
+    // says the `total` and the `nextOffset` to ask for next (null at the end). `asOf` keeps that order across pages.
+    const limit = Math.max(1, Math.min(Math.floor(Number(req.query.limit)) || ARCHIVE_PAGE, ARCHIVE_PAGE_MAX));
+    const offset = Math.max(0, Math.floor(Number(req.query.offset)) || 0);
+    const rawAsOf = Number(req.query.asOf);
+    const asOf = Number.isFinite(rawAsOf) && rawAsOf > 0 ? rawAsOf : undefined;
     const script = deskRoute('archive.get_rat_archive_entries');
-    const cacheKey = `archive:entries:${JSON.stringify([source, query, context, repo, nodeId, files, visibility, workStatus, includeDeep, limit])}`;
+    const cacheKey = `archive:entries:${JSON.stringify([source, query, context, repo, nodeId, files, visibility, workStatus, includeDeep, limit, offset, asOf ?? null])}`;
     const payload = await cache.getOrLoad(
       cacheKey,
       ARCHIVE_TTL_MS,
       async () => {
         const result = await runRatCorePython(
           script,
-          { source, q: query, context, repo, nodeId, files, visibility, workStatus, includeDeep, limit },
+          {
+            source,
+            q: query,
+            context,
+            repo,
+            nodeId,
+            files,
+            visibility,
+            workStatus,
+            includeDeep,
+            limit,
+            offset,
+            ...(asOf !== undefined ? { asOf } : {}),
+          },
           8000
         );
         if (!result.ok) {

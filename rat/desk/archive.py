@@ -70,10 +70,12 @@ def get_rat_archive(payload: dict) -> None:
 
 
 def get_rat_archive_entries(payload: dict) -> None:
-    """GET /api/rat/archive/entries."""
+    """GET /api/rat/archive/entries: one page (`limit` from `offset`), with `total` and `nextOffset` (None at the end).
+    `asOf` (seconds) scores every page as of one moment, so that the order holds while the pages are read."""
     import json
+    import time
     from dataclasses import asdict
-    from rat.archive import list_entries
+    from rat.archive import list_entries_page
     from rat.archive_state import build_context
     p = payload
     try:
@@ -83,16 +85,26 @@ def get_rat_archive_entries(payload: dict) -> None:
             node_id=str(p.get("nodeId") or ""),
             files=p.get("files") if isinstance(p.get("files"), list) else (),
         )
-        rows = [asdict(e) for e in list_entries(
+        as_of = p.get("asOf")
+        as_of = float(as_of) if isinstance(as_of, (int, float)) and as_of > 0 else time.time()
+        offset = max(0, int(p.get("offset") or 0))
+        page, total = list_entries_page(
             p.get("source"),
             str(p.get("q") or ""),
-            int(p.get("limit") or 25),
+            int(p.get("limit") or 100),
+            offset,
             context=ctx,
             visibility=str(p.get("visibility") or "") or None,
             work_status=str(p.get("workStatus") or "") or None,
             include_deep_background=bool(p.get("includeDeep", True)),
-        )]
-        print(json.dumps({"available": True, "entries": rows}, ensure_ascii=False))
+            now=as_of,
+        )
+        rows = [asdict(e) for e in page]
+        nxt = offset + len(rows)
+        print(json.dumps({
+            "available": True, "entries": rows, "total": total, "offset": offset,
+            "nextOffset": nxt if rows and nxt < total else None, "asOf": as_of,
+        }, ensure_ascii=False))
     except ValueError as exc:
         print(json.dumps({"available": False, "error": str(exc), "entries": []}, ensure_ascii=False))
 

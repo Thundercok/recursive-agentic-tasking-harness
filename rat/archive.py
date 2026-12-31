@@ -54,6 +54,7 @@ ALL_SOURCES: tuple[ArchiveSource, ...] = ("claude", "antigravity", "rat_state", 
 _MAX_READ_FILE_BYTES = 4 * 1024 * 1024  # cap single-file search/read slice at 4 MB
 _DEFAULT_LIMIT = 25
 _MAX_LIMIT = 200
+_MAX_PAGE = 500  # entries in one page of list_entries_page (the Web Desk's "Load more")
 _DEFAULT_MAX_CHARS = 8000
 _MAX_CHARS_CAP = 50000
 _INTERNAL_STATE_FILES = {ARCHIVE_STATE_FILENAME, f".{ARCHIVE_STATE_FILENAME}.lock"}
@@ -328,9 +329,33 @@ def list_entries(
     state: ArchiveState | None = None,
     now: float | None = None,
 ) -> list[ArchiveEntry]:
+    cap = max(1, min(int(limit), _MAX_LIMIT))
+    return list_entries_page(
+        source, query, cap, 0, roots, context=context, visibility=visibility, work_status=work_status,
+        include_deep_background=include_deep_background, state=state, now=now,
+    )[0]
+
+
+def list_entries_page(
+    source: str | None = None,
+    query: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    roots: ArchiveRoots | None = None,
+    *,
+    context: ArchiveContext | None = None,
+    visibility: str | None = None,
+    work_status: str | None = None,
+    include_deep_background: bool = True,
+    state: ArchiveState | None = None,
+    now: float | None = None,
+) -> tuple[list[ArchiveEntry], int]:
+    """One page of the entries in the order `list_entries` gives them (best first), and how many there are in all.
+    The same `now` on every page keeps the order from shifting between them."""
     r = roots or default_roots()
     st = _state_for_roots(r, state)
-    cap = max(1, min(int(limit), _MAX_LIMIT))
+    cap = max(1, min(int(limit), _MAX_PAGE))
+    start = max(0, int(offset))
     needle = query.strip().lower()
     want_vis = visibility.strip().lower() if visibility else ""
     want_ws = work_status.strip().lower() if work_status else ""
@@ -392,7 +417,7 @@ def list_entries(
                 )
             )
     items.sort(key=lambda e: (e.score, e.mtime), reverse=True)
-    return items[:cap]
+    return items[start:start + cap], len(items)
 
 
 def search_archive(

@@ -163,6 +163,10 @@ export interface WorkGraphWorkspaceProps {
   boardPayloads?: readonly BoardProjectPayload[];
   archiveState?: ArchiveStateData;
   archiveEntries?: readonly ArchiveEntryRecord[];
+  /** "Load more (N left)" while the archive has pages the Desk has not read; null when it has read them all. */
+  archiveLoadMore?: string | null;
+  archiveLoadingMore?: boolean;
+  onLoadMoreArchive?: () => void;
   /** Answers with what the server did, when it answered: `transcript` says how an Unbin brought a trashed file back. */
   onMutateArchiveState?: (mutation: ArchiveStateMutation) => void | Promise<void | { transcript?: string }>;
   conversations: readonly WorkspaceConversation[];
@@ -323,6 +327,9 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   boardPayloads = [],
   archiveState,
   archiveEntries = [],
+  archiveLoadMore = null,
+  archiveLoadingMore = false,
+  onLoadMoreArchive,
   onMutateArchiveState,
   conversations,
   projects,
@@ -1956,6 +1963,9 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       liveAvailable,
       onOpenProjectPicker: handleOpenProjectPicker,
       olderArchiveEntries,
+      archiveLoadMore: effectiveLive && onLoadMoreArchive ? archiveLoadMore : null,
+      archiveLoadingMore,
+      onLoadMoreArchive,
       showArchivedChats,
       onToggleArchivedChats: handleToggleArchivedChats,
       onOpenArchivedEntry: handleOpenArchivedEntry,
@@ -1974,6 +1984,9 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     }),
     [
       activeRepo.repoId,
+      archiveLoadMore,
+      archiveLoadingMore,
+      onLoadMoreArchive,
       binnedDrawerOpen,
       binnedItems,
       chatTree.quietCount,
