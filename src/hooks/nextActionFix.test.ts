@@ -8,6 +8,8 @@ import type { NextAction } from '../engine/nextAction';
 function hangingTurnServer(seen: string[]): typeof globalThis.fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     seen.push(String(input));
+    // After Stop the page asks whether the turn ran (it never started here)
+    if (String(input) === '/api/rat/turn/settled') return new Response('{"ok":true,"ran":false}', { status: 200 });
     const signal = init?.signal;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {

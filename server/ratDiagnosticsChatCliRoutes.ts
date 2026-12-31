@@ -10,6 +10,21 @@ import { openChatOf } from './openChat.ts';
 /** An agent may work for a long time; RAT's own limits end a turn long before this. */
 const TURN_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const CHAT_TTL_MS = 1200;
+/** The page's own key for a turn it starts (useRepoTurns). */
+const TURN_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const VERDICT_TTL_MS = 60_000;
+/** A stopped turn's process ends within about 2 s (killGroup's SIGKILL); a little more for a busy machine. */
+const SETTLE_WAIT_MS = 8000;
+
+/** Whether a turn ran, from rat.desk_turn's last line: stopped while it waited for its folder ("cancelled"), nothing
+ * ran; any other answer of rat's means the turn was stored (a stopped one ends "cancelled" with what it changed). */
+export function turnRan(result: { ok: true; data: unknown } | { ok: false; reason: string }): boolean | null {
+  if (!result.ok) return null;
+  const data = (result.data ?? {}) as { ok?: unknown; cancelled?: unknown; outcome?: unknown };
+  if (data.cancelled === true) return false;
+  if (data.ok === true && data.outcome && typeof data.outcome === 'object') return true;
+  return null;
+}
 
 export function registerRatDiagnosticsChatCliRoutes(
   app: Express,
@@ -17,6 +32,23 @@ export function registerRatDiagnosticsChatCliRoutes(
 ): void {
   const { runRatCorePython, runRatCorePythonStream } = executors;
   const cache = getRatReadCache(executors);
+
+  // Whether each turn the page started ran, by the page's own key for it, kept a minute after the turn ends.
+  const verdicts = new Map<string, { ran: Promise<boolean | null> }>();
+  const expectVerdict = (turnKey: string): ((ran: boolean | null) => void) => {
+    let settle: (ran: boolean | null) => void = () => {};
+    const ran = new Promise<boolean | null>((resolve) => {
+      settle = resolve;
+    });
+    const entry = { ran };
+    verdicts.set(turnKey, entry);
+    return (value) => {
+      settle(value);
+      setTimeout(() => {
+        if (verdicts.get(turnKey) === entry) verdicts.delete(turnKey);
+      }, VERDICT_TTL_MS).unref();
+    };
+  };
 
   // Undo a chat's last turn, in that chat's own project. The diff is RAT's record of the turn, never the caller's.
   app.post('/api/rat/chat/undo', async (req, res) => {
@@ -303,7 +335,9 @@ export function registerRatDiagnosticsChatCliRoutes(
       effort?: unknown;
       beside?: unknown;
       worktree?: unknown;
+      turnKey?: unknown;
     };
+    const turnKey = typeof body.turnKey === 'string' && TURN_KEY_RE.test(body.turnKey) ? body.turnKey : '';
     const project = typeof body.project === 'string' ? body.project.trim().slice(0, 1024) : '';
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     const chatId = typeof body.chatId === 'string' ? body.chatId.trim().slice(0, 128) : '';
@@ -365,6 +399,7 @@ export function registerRatDiagnosticsChatCliRoutes(
     // Which folder the chat works in, its own settings and the queue per folder are rat/desk_turn.py's
     const script = 'from rat.desk_turn import main; main()';
 
+    const verdict = turnKey ? expectVerdict(turnKey) : null;
     const result = await runRatCorePythonStream(
       script,
       { project, chatId, title, prompt, agent: pinnedAgent, mode, model, effort, beside, worktree: body.worktree === true },
@@ -374,10 +409,12 @@ export function registerRatDiagnosticsChatCliRoutes(
         writeSse(type, data);
       },
       TURN_TIMEOUT_MS,
-      controller.signal
+      controller.signal,
+      { settleOnExit: true } // a stopped turn ends by itself, stored or not; the page asks which (/api/rat/turn/settled)
     );
     clearInterval(heartbeat);
     cache.invalidateAll();
+    verdict?.(turnRan(result));
     if (controller.signal.aborted) {
       if (chatId) void stopChat(project, chatId); // what it had opened by then is not started either
       return;
@@ -388,6 +425,30 @@ export function registerRatDiagnosticsChatCliRoutes(
       writeSse('result', result.data);
     }
     if (!res.writableEnded) res.end();
+  });
+
+  // After Stop the page no longer reads the turn's stream: it asks here whether the turn ran (and is stored in the
+  // chat) or never started, once the turn's process has ended. true / false, or null when that can't be told.
+  app.post('/api/rat/turn/settled', async (req, res) => {
+    const { turnKey } = (req.body ?? {}) as { turnKey?: unknown };
+    if (typeof turnKey !== 'string' || !TURN_KEY_RE.test(turnKey)) {
+      res.status(400).json({ ok: false, error: 'turnKey is required.' });
+      return;
+    }
+    const known = verdicts.get(turnKey);
+    if (!known) {
+      res.json({ ok: true, ran: null });
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ran = await Promise.race([
+      known.ran,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), SETTLE_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    res.json({ ok: true, ran });
   });
 
   /** Stops a chat wherever it runs, with the smaller chats it opened. */

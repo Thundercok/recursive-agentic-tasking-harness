@@ -1,6 +1,8 @@
 /** A turn in the chat's own repo folder: what /api/rat/turn sends back, one server event at a time. */
 
 export interface RepoTurnRequest {
+  /** The page's own key for this turn, so that after Stop it can ask whether the turn ran (set by startRepoTurn). */
+  turnKey?: string;
   /** Repo name or folder. */
   project: string;
   /** The step's id on the canvas is the id of its RAT chat. */
@@ -33,6 +35,21 @@ export interface RepoTurnOutcome extends RepoTurnView {
   refused?: boolean;
   /** Stubs are on: a placeholder reply, no agent ran and RAT saved nothing. */
   stub?: boolean;
+  /** The user stopped it. `ran`: the server's word on whether the turn ran and is in the chat (null: it can't tell). */
+  stopped?: { ran: boolean | null };
+}
+
+/** The words the user typed, without the "[repo] " the Desk puts in front. */
+const typedWords = (s: string): string => s.replace(/^\[[^\]\n]{1,200}\] /, '').trim();
+
+/**
+ * After Stop: is the turn in the chat? rat stores a stopped turn (ended "cancelled", with what it changed) unless it
+ * was still waiting for its folder. `ran` is the server's word; when it can't tell (null), the chat read again decides:
+ * its last message from the user is this prompt. Only a turn that is not in the chat goes back in the box.
+ */
+export function stoppedTurnStored(ran: boolean | null, lastUserMessage: string | null, prompt: string): boolean {
+  if (ran !== null) return ran;
+  return lastUserMessage !== null && typedWords(lastUserMessage) === typedWords(prompt);
 }
 
 /** Like the chat ids RAT makes itself: c- and six hex digits. */

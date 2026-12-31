@@ -387,7 +387,10 @@ export function createRatCoreExecutors(
     stdinPayload: unknown,
     onEvent: (event: Record<string, unknown>) => void,
     timeoutMs = 125000,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    /** On abort, stop the process but answer with what it printed as it ended (a stopped turn says whether it was
+     * stored) instead of answering at once; killGroup's SIGKILL bounds the wait to about 2 s. */
+    opts: { settleOnExit?: boolean } = {}
   ): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
     if (!hasRatCore) {
       return Promise.resolve({ ok: false, reason: 'rat package not present' });
@@ -415,11 +418,12 @@ export function createRatCoreExecutors(
 
         const handleAbort = () => {
           killGroup(child);
-          done({ ok: false, reason: 'Request cancelled by client' });
+          if (!opts.settleOnExit) done({ ok: false, reason: 'Request cancelled by client' });
         };
         if (signal) {
           if (signal.aborted) {
-            handleAbort();
+            killGroup(child);
+            done({ ok: false, reason: 'Request cancelled by client' }); // it could not have started anything
             return;
           }
           signal.addEventListener('abort', handleAbort, { once: true });

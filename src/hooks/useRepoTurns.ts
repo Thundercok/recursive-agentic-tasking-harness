@@ -3,8 +3,11 @@ import { apiFetch } from '../engine/apiToken';
 import { readRepoTurn, type RepoTurnOutcome, type RepoTurnRequest, type RepoTurnView } from '../engine/repoTurn';
 
 const DRAW_EVERY_MS = 250;
+const SETTLED_WAIT_MS = 12_000;
 /** The error of a turn the user stopped. */
 export const STOPPED = 'Stopped. What it already changed in the files stays.';
+/** A stopped turn that rat stored: the chat shows it, with what it changed. */
+export const STOPPED_STORED = 'Stopped. The turn is in the chat with what it changed (/undo reverts it).';
 
 const listening = new Map<string, Set<AbortController>>();
 /** Turns this page started that are still under way, whoever started them (a step, the next-action fix…). */
@@ -42,10 +45,47 @@ export async function stopChatElsewhere(project: string, chatId: string): Promis
  * Runs one turn in a chat's own repo. Every turn the page starts goes through here, so that Stop
  * (`stopRepoTurns`) can end it and the page asks before it is left while one runs.
  */
+/** The page's own key for a turn: after Stop it asks the server by it whether the turn ran. */
+function newTurnKey(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return `turn_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** After Stop: whether the turn ran and is stored in the chat, once its process has ended. null when unknown. */
+async function askStoppedTurn(turnKey: string): Promise<boolean | null> {
+  try {
+    const res = await apiFetch('/api/rat/turn/settled', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ turnKey }),
+      signal: AbortSignal.timeout(SETTLED_WAIT_MS), // the server answers within about 8 s
+    });
+    const data = (await res.json().catch(() => null)) as { ran?: unknown } | null;
+    return res.ok && typeof data?.ran === 'boolean' ? data.ran : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The chat read again: the content of its last message from the user, or null. */
+export async function lastUserMessageOf(project: string, chatId: string): Promise<string | null> {
+  try {
+    const res = await apiFetch(`/api/rat/chat?project=${encodeURIComponent(project)}&chatId=${encodeURIComponent(chatId)}`);
+    const data = (await res.json().catch(() => null)) as { messages?: Array<{ role?: unknown; content?: unknown }> } | null;
+    const users = (res.ok && Array.isArray(data?.messages) ? data.messages : []).filter((m) => m.role === 'user');
+    const last = users[users.length - 1];
+    return typeof last?.content === 'string' ? last.content : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function startRepoTurn(
   request: RepoTurnRequest,
   onView: (view: RepoTurnView) => void
 ): Promise<RepoTurnOutcome> {
+  const turnKey = request.turnKey ?? newTurnKey();
   const ctl = new AbortController();
   const mine = listening.get(request.chatId) ?? new Set();
   listening.set(request.chatId, mine.add(ctl));
@@ -56,7 +96,7 @@ export async function startRepoTurn(
     const res = await apiFetch('/api/rat/turn', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request),
+      body: JSON.stringify({ ...request, turnKey }),
       signal: ctl.signal,
     });
     if (!res.ok || !res.body) {
@@ -70,7 +110,9 @@ export async function startRepoTurn(
       onView(view);
     });
   } catch {
-    return failed(ctl.signal.aborted ? STOPPED : 'Could not reach the server.');
+    if (!ctl.signal.aborted) return failed('Could not reach the server.');
+    // Stopped: rat stores the turn unless it had not started, so the page must not take it as never sent
+    return { ...failed(STOPPED), stopped: { ran: await askStoppedTurn(turnKey) } };
   } finally {
     mine.delete(ctl);
     if (!mine.size) listening.delete(request.chatId);

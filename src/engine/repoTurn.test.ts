@@ -57,3 +57,13 @@ it('new steps get chat ids shaped like RAT makes them', () => {
   assert.equal(newChatId(() => 0), 'c-000000');
   assert.match(newChatId(), /^c-[0-9a-f]{6}$/);
 });
+
+it('after Stop, the prompt goes back in the box only when the turn is not in the chat', async () => {
+  const { stoppedTurnStored } = await import('./repoTurn');
+  assert.equal(stoppedTurnStored(true, null, 'add a line'), true);
+  assert.equal(stoppedTurnStored(false, 'add a line', 'add a line'), false);
+  // The server could not tell: the chat read again decides.
+  assert.equal(stoppedTurnStored(null, '[repo0] add a line', 'add a line'), true);
+  assert.equal(stoppedTurnStored(null, 'an older message', 'add a line'), false);
+  assert.equal(stoppedTurnStored(null, null, 'add a line'), false);
+});

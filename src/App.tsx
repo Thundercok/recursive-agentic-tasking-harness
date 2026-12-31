@@ -13,9 +13,9 @@ import {
   type ArchivePaging,
 } from './engine/archivePaging';
 import { readKeepAwakePref, writeKeepAwakePref } from './engine/pwaHelpers';
-import type { RepoTurnRequest } from './engine/repoTurn';
+import { stoppedTurnStored, type RepoTurnRequest } from './engine/repoTurn';
 import { useReachable } from './hooks/useReachable';
-import { STOPPED, stopChatElsewhere, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
+import { lastUserMessageOf, STOPPED, STOPPED_STORED, stopChatElsewhere, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -357,6 +357,46 @@ function RatApp() {
         note('Stubs are on: no agent ran. Turn them off in Settings.');
         return;
       }
+      // Put the copy away once the chat shows the turn: RAT has saved it
+      const settleCopy = (finalText: string) =>
+        setWorkspace((prev) => {
+          const conv = prev.conversations.find((c) => c.id === convId);
+          // Another answer to the same step is still running: it cleans up when it ends
+          if (conv?.messages.some((m) => m.streaming && m.id !== replyId)) {
+            return {
+              ...prev,
+              conversations: prev.conversations.map((c) =>
+                c.id === convId
+                  ? {
+                      ...c,
+                      messages: c.messages.map((m) =>
+                        m.id === replyId ? { ...m, content: finalText, streaming: false } : m
+                      ),
+                    }
+                  : c
+              ),
+            };
+          }
+          return {
+            ...prev,
+            conversations: prev.conversations.filter((c) => c.id !== convId),
+            workGraphOverlay: prev.workGraphOverlay
+              ? settleStepInOverlay(prev.workGraphOverlay, request.chatId)
+              : prev.workGraphOverlay,
+          };
+        });
+      if (done.stopped) {
+        // A stopped turn is stored ("cancelled", with what it changed) unless it never started: read the chat again,
+        // and give the prompt back only when the turn is not in it, or sending it again would run the task twice.
+        const ran = done.stopped.ran;
+        const lastAsked = ran === null ? await lastUserMessageOf(request.project, request.chatId) : null;
+        if (stoppedTurnStored(ran, lastAsked, request.prompt)) {
+          await refreshLineData();
+          settleCopy(done.text);
+          note(STOPPED_STORED);
+          return;
+        }
+      }
       if (!done.saved || done.refused) setUndelivered({ nodeId: request.chatId, text: request.prompt });
       if (!done.saved) {
         patchReply({ content: done.text || done.error, error: done.error, streaming: false });
@@ -380,32 +420,7 @@ function RatApp() {
         setUndelivered({ nodeId: request.chatId, text: request.prompt });
       }
       await refreshLineData();
-      setWorkspace((prev) => {
-        const conv = prev.conversations.find((c) => c.id === convId);
-        // Another answer to the same step is still running: it cleans up when it ends
-        if (conv?.messages.some((m) => m.streaming && m.id !== replyId)) {
-          return {
-            ...prev,
-            conversations: prev.conversations.map((c) =>
-              c.id === convId
-                ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === replyId ? { ...m, content: done.text, streaming: false } : m
-                    ),
-                  }
-                : c
-            ),
-          };
-        }
-        return {
-          ...prev,
-          conversations: prev.conversations.filter((c) => c.id !== convId),
-          workGraphOverlay: prev.workGraphOverlay
-            ? settleStepInOverlay(prev.workGraphOverlay, request.chatId)
-            : prev.workGraphOverlay,
-        };
-      });
+      settleCopy(done.text);
     },
     [notify, refreshLineData, setWorkspace, startRepoTurn]
   );
