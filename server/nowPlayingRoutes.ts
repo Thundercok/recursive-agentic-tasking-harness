@@ -75,62 +75,15 @@ export function parseYouTubeTabTitle(rawTitle: string): NowPlayingState {
   };
 }
 
-const YOUTUBE_APPLESCRIPT = `
-set outTitle to ""
-tell application "System Events"
-  set procNames to name of every process
-end tell
-if procNames contains "Google Chrome" then
-  try
-    tell application "Google Chrome"
-      repeat with w in windows
-        repeat with t in tabs of w
-          if (URL of t contains "youtube.com/watch" or URL of t contains "music.youtube.com") then
-            set outTitle to title of t
-            return outTitle
-          end if
-        end repeat
-      end repeat
-    end tell
-  end try
-end if
-if procNames contains "Arc" then
-  try
-    tell application "Arc"
-      repeat with w in windows
-        repeat with t in tabs of w
-          if (URL of t contains "youtube.com/watch" or URL of t contains "music.youtube.com") then
-            set outTitle to title of t
-            return outTitle
-          end if
-        end repeat
-      end repeat
-    end tell
-  end try
-end if
-if procNames contains "Safari" then
-  try
-    tell application "Safari"
-      repeat with w in windows
-        repeat with t in tabs of w
-          if (URL of t contains "youtube.com/watch" or URL of t contains "music.youtube.com") then
-            set outTitle to name of t
-            return outTitle
-          end if
-        end repeat
-      end repeat
-    end tell
-  end try
-end if
-return outTitle
-`.trim();
+let nowPlayingCliMissing = false;
 
 async function readMacNowPlaying(): Promise<NowPlayingState> {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' || nowPlayingCliMissing) {
     return { playing: false };
   }
 
-  // 1. Prefer nowplaying-cli when installed (instant, zero-permission media center reader)
+  // Only use nowplaying-cli when installed (instant, zero-permission media center reader).
+  // Never query browser tabs via AppleEvents, which blocks the browser main thread.
   try {
     const { stdout } = await execFileAsync('nowplaying-cli', ['get', 'title', 'artist', 'playbackRate'], {
       timeout: 1_500,
@@ -138,30 +91,25 @@ async function readMacNowPlaying(): Promise<NowPlayingState> {
     });
     const parsed = parseNowPlayingCliOutput(stdout);
     if (parsed.playing) return parsed;
-  } catch {
-    // nowplaying-cli not installed or unavailable — silently fall through
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      nowPlayingCliMissing = true;
+    }
   }
 
-  // 2. Graceful fallback: lightweight AppleScript checking Chrome/Arc/Safari YouTube tabs
-  try {
-    const { stdout } = await execFileAsync('osascript', ['-e', YOUTUBE_APPLESCRIPT], {
-      timeout: 1_500,
-      maxBuffer: 64 * 1024,
-    });
-    return parseYouTubeTabTitle(stdout);
-  } catch {
-    return { playing: false };
-  }
+  return { playing: false };
 }
 
 async function controlMacNowPlaying(action: NowPlayingControlAction): Promise<boolean> {
-  if (process.platform !== 'darwin') return false;
+  if (process.platform !== 'darwin' || nowPlayingCliMissing) return false;
   const cliCmd = action === 'toggle' ? 'togglePlayPause' : action === 'next' ? 'next' : 'previous';
   try {
     await execFileAsync('nowplaying-cli', [cliCmd], { timeout: 1_500, maxBuffer: 16 * 1024 });
     return true;
-  } catch {
-    // Graceful silent fallback when nowplaying-cli is not installed
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      nowPlayingCliMissing = true;
+    }
     return false;
   }
 }

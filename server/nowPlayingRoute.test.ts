@@ -42,11 +42,11 @@ test('the Desk serves what plays (nothing off macOS) and refuses any control but
   }
 });
 
-test('the media commands run without a shell and with a time limit', () => {
+test('the media commands run without a shell, never invoke osascript, and keep a time limit', () => {
   const src = fs.readFileSync(path.join(import.meta.dirname, 'nowPlayingRoutes.ts'), 'utf8');
-  assert.doesNotMatch(src, /\bexec\(|execSync|spawn\(|shell:\s*true/);
-  assert.equal((src.match(/execFileAsync\(/g) ?? []).length, 3);
-  assert.equal((src.match(/timeout: 1_500/g) ?? []).length, 3);
+  assert.doesNotMatch(src, /\bexec\(|execSync|spawn\(|shell:\s*true|osascript/);
+  assert.equal((src.match(/execFileAsync\(/g) ?? []).length, 2);
+  assert.equal((src.match(/timeout: 1_500/g) ?? []).length, 2);
   assert.match(src, /process\.platform !== 'darwin'/);
 });
 
