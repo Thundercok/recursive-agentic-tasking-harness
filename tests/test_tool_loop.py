@@ -306,3 +306,42 @@ def test_the_search_tool_describes_what_it_does() -> None:
 
     desc = next(t["function"]["description"] for t in TOOL_SCHEMAS if t["function"]["name"] == "search")
     assert "regex" in desc and "(foo|bar)" in desc
+
+
+def _search_in_thread(workdir: Path, pattern: str, cancel_event: threading.Event | None = None):
+    box: dict = {}
+
+    def run() -> None:
+        box["res"] = execute_tool(ToolCall("search", {"pattern": pattern}), workdir, cancel_event=cancel_event)
+
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    return th, box
+
+
+def test_a_runaway_regex_stops_and_falls_back_to_plain_text(tmp_path: Path) -> None:
+    """`(a+)+$` on one 30-character line ran over a minute in-process (35.2 s at 29), past the 10 s limit, which was
+    only checked between files. Now the regex runs where it can be stopped: after a second on one line the search
+    goes on as plain text and says so, and the normal files around it are still searched as regexes."""
+    (tmp_path / "a.txt").write_text("ok aaa\n" + "a" * 30 + "b\n", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("aaaa\nliteral (a+)+$ here\n", encoding="utf-8")
+    th, box = _search_in_thread(tmp_path, "(a+)+$")
+    th.join(6.0)
+    assert not th.is_alive(), "search still running after 6 s"
+    out, ok, _, _ = box["res"]
+    assert ok, out
+    lines = out.splitlines()
+    assert "a.txt:1:ok aaa" in lines  # matched as a regex before the slow line
+    assert "b.txt:2:literal (a+)+$ here" in lines  # plain text after the fallback
+    assert any("plain text" in ln for ln in lines), out
+
+
+def test_esc_stops_a_running_regex_search(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("a" * 30 + "b\n", encoding="utf-8")
+    cancel = threading.Event()
+    th, box = _search_in_thread(tmp_path, "(a+)+$", cancel)
+    threading.Timer(0.3, cancel.set).start()
+    th.join(2.0)
+    assert not th.is_alive(), "search ignored the stop"
+    out, ok, _, _ = box["res"]
+    assert not ok and "stopped" in out

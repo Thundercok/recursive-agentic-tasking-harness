@@ -341,17 +341,148 @@ SEARCH_MAX_FILES = 20000
 SEARCH_SECONDS = 10.0
 
 
-def _search_matcher(pattern: str) -> Callable[[str], bool]:
+_REGEX_CHARS = frozenset(".^$*+?{}[]\\|()")
+# One line may take this long as a regex before the search goes on as plain text. Python's re cannot be interrupted
+# from another thread (it holds the GIL), so regex matching runs in a child process that can be killed.
+REGEX_STALL_SECONDS = 1.0
+
+# The child: reads {"pattern", "files", "max_hits"} as JSON on stdin and writes one JSON list per line: [i, n, text]
+# for a hit (file index, line number), [i, n] as a heartbeat (file i read up to line n), ["done"] at the end.
+_REGEX_CHILD = r"""
+import json, re, sys, time
+job = json.loads(sys.stdin.buffer.read())
+pat = job["pattern"]
+rx = re.compile(pat)
+out = sys.stdout
+def say(obj):
+    out.write(json.dumps(obj) + "\n"); out.flush()
+say([0, 0])
+last = time.monotonic()
+left = job["max_hits"]
+for i, name in enumerate(job["files"]):
+    now = time.monotonic()
+    if now - last > 0.1:
+        say([i, 0]); last = now
+    try:
+        with open(name, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        continue
+    if b"\0" in data[:8000]:
+        continue
+    for n, ln in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+        now = time.monotonic()
+        if now - last > 0.1:
+            say([i, n - 1]); last = now
+        if pat in ln or rx.search(ln) is not None:
+            say([i, n, ln]); last = time.monotonic()
+            left -= 1
+            if left <= 0:
+                say(["done"]); sys.exit(0)
+say(["done"])
+"""
+
+
+def _search_matcher(pattern: str) -> Callable[[str], bool] | None:
     """A line matches when it holds `pattern` as plain text, or matches it as a Python (Perl-style) regex: `def
     (foo|bar)` and `\\d+` work, and so does plain text that is no valid regex (`print(`) or means more as one
-    (`a[0]`)."""
+    (`a[0]`). Returns the plain-text matcher, or None when the pattern needs the regex child."""
     import re  # noqa: PLC0415
 
+    if not _REGEX_CHARS.intersection(pattern):
+        return lambda line: pattern in line
     try:
-        rx = re.compile(pattern)
+        re.compile(pattern)
     except (re.error, RecursionError, OverflowError):
         return lambda line: pattern in line
-    return lambda line: pattern in line or rx.search(line) is not None
+    return None
+
+
+def _file_lines(fp: Path) -> list[str] | None:
+    try:
+        data = fp.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data[:8000]:  # binary, as git grep -I skips it
+        return None
+    return data.decode("utf-8", errors="replace").splitlines()
+
+
+class _SearchStopped(Exception):
+    pass
+
+
+def _regex_search(files: list[Path], pattern: str, *, deadline: float,
+                  cancel_event: threading.Event | None) -> tuple[list[tuple[int, int, str]], str, int]:
+    """Search `files` for `pattern` as a regex in a child process. Returns (hits, how, file index): how is "done",
+    "full" (hit cap), "stall" (one line ran over REGEX_STALL_SECONDS; the index is the file it was in), "deadline"
+    or "failed" (the child could not run; the index is the first file not searched). Raises _SearchStopped on
+    cancel."""
+    import queue  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    hits: list[tuple[int, int, str]] = []
+    job = json.dumps({"pattern": pattern, "files": [str(f) for f in files], "max_hits": SEARCH_MAX_HITS}).encode()
+    try:
+        proc = lifeline.popen([sys.executable, "-I", "-S", "-c", _REGEX_CHILD], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return hits, "failed", 0
+    lines: queue.Queue = queue.Queue()
+
+    def feed() -> None:
+        try:
+            proc.stdin.write(job)
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    def read() -> None:
+        for raw in proc.stdout:
+            lines.put(raw)
+        lines.put(None)
+
+    threading.Thread(target=feed, daemon=True).start()
+    threading.Thread(target=read, daemon=True).start()
+    at = 0
+    last = time.monotonic()
+    how = "failed"
+    try:
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise _SearchStopped
+            now = time.monotonic()
+            if now >= deadline:
+                how = "deadline"
+                break
+            if now - last > REGEX_STALL_SECONDS:
+                how = "stall"
+                break
+            try:
+                raw = lines.get(timeout=0.05)
+            except queue.Empty:
+                continue
+            if raw is None:  # the child ended without "done": it failed
+                break
+            last = time.monotonic()
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            if msg == ["done"]:
+                how = "full" if len(hits) >= SEARCH_MAX_HITS else "done"
+                break
+            at = int(msg[0])
+            if len(msg) == 3:
+                hits.append((at, int(msg[1]), str(msg[2])))
+    finally:
+        terminate_process_group(proc)
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        lifeline.release(proc)
+    return hits, how, at
 
 
 def _search_files(workdir: Path, root: Path) -> list[Path]:
@@ -376,7 +507,8 @@ def _search_files(workdir: Path, root: Path) -> list[Path]:
                   if ".git" not in p.relative_to(top).parts and p.is_file() and p.resolve().is_relative_to(top))
 
 
-def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, int]:
+def _exec_search(workdir: Path, args: dict[str, Any], *,
+                 cancel_event: threading.Event | None = None) -> tuple[str, bool, int, int]:
     pattern = str(args.get("pattern") or "")
     if not pattern:
         return "error: pattern is required", False, 0, 0
@@ -389,32 +521,58 @@ def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, i
             return f"error: path not found: {rel}", False, 0, 0
     # One behaviour in and outside git (git grep's basic regex found nothing for `def (foo|bar)` or `\\d+`, and the
     # old fallback outside git matched plain text only).
-    matches = _search_matcher(pattern)
-    hits: list[str] = []
     t0 = time.perf_counter()
+    deadline = time.monotonic() + SEARCH_SECONDS
     files = _search_files(workdir, root)
-    note = ""
+    notes: list[str] = []
     if len(files) > SEARCH_MAX_FILES:
-        note = f"(searched the first {SEARCH_MAX_FILES} of {len(files)} files; give a path to search the rest)"
+        notes.append(f"(searched the first {SEARCH_MAX_FILES} of {len(files)} files; give a path to search the rest)")
         files = files[:SEARCH_MAX_FILES]
-    for fp in files:
-        if time.perf_counter() - t0 > SEARCH_SECONDS:
-            note = f"(stopped after {SEARCH_SECONDS:.0f} s; give a path to search less)"
-            break
+
+    def rel_of(fp: Path) -> str:
+        return fp.relative_to(workdir).as_posix() if fp.is_relative_to(workdir) else fp.relative_to(top).as_posix()
+
+    stopped = "(search stopped)", False, 0, 0
+    hits: list[tuple[int, int, str]] = []
+    plain_from: int | None = 0
+    matches = _search_matcher(pattern)
+    if matches is None:
         try:
-            data = fp.read_bytes()
-        except OSError:
-            continue
-        if b"\0" in data[:8000]:  # binary, as git grep -I skips it
-            continue
-        rel_fp = fp.relative_to(workdir).as_posix() if fp.is_relative_to(workdir) else fp.relative_to(top).as_posix()
-        for idx, ln in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
-            if matches(ln):
-                hits.append(f"{rel_fp}:{idx}:{ln}")
-                if len(hits) >= SEARCH_MAX_HITS:
-                    return _clip("\n".join(hits + [f"(first {SEARCH_MAX_HITS} matches)"])), True, 0, 0
-    out = "\n".join(hits) or "(no matches)"
-    return _clip(f"{out}\n{note}" if note else out), True, 0, 0
+            hits, how, at = _regex_search(files, pattern, deadline=deadline, cancel_event=cancel_event)
+        except _SearchStopped:
+            return stopped
+        plain_from = None
+        if how == "stall":
+            notes.append(f"(the pattern ran over {REGEX_STALL_SECONDS:.0f} s on one line of {rel_of(files[at])} as a "
+                         "regex; that file and the rest were searched as plain text)")
+            plain_from = at
+        elif how == "failed":
+            notes.append("(the regex search could not run; searched as plain text)")
+            plain_from = at
+        elif how == "deadline":
+            notes.append(f"(stopped after {SEARCH_SECONDS:.0f} s; give a path to search less)")
+        matches = lambda line: pattern in line  # noqa: E731
+    if plain_from is not None and len(hits) < SEARCH_MAX_HITS:
+        seen = {(i, n) for i, n, _ in hits}
+        for i in range(plain_from, len(files)):
+            if cancel_event is not None and cancel_event.is_set():
+                return stopped
+            if time.perf_counter() - t0 > SEARCH_SECONDS:
+                notes.append(f"(stopped after {SEARCH_SECONDS:.0f} s; give a path to search less)")
+                break
+            for n, ln in enumerate(_file_lines(files[i]) or (), 1):
+                if (i, n) not in seen and matches(ln):
+                    hits.append((i, n, ln))
+                    if len(hits) >= SEARCH_MAX_HITS:
+                        break
+            if len(hits) >= SEARCH_MAX_HITS:
+                break
+    hits.sort(key=lambda h: (h[0], h[1]))
+    out_lines = [f"{rel_of(files[i])}:{n}:{ln}" for i, n, ln in hits[:SEARCH_MAX_HITS]]
+    if len(hits) >= SEARCH_MAX_HITS:
+        return _clip("\n".join(out_lines + [f"(first {SEARCH_MAX_HITS} matches)"] + notes)), True, 0, 0
+    out = "\n".join(out_lines) or "(no matches)"
+    return _clip("\n".join([out, *notes])), True, 0, 0
 
 
 def execute_tool(
@@ -435,7 +593,7 @@ def execute_tool(
         if call.name == "run_command":
             return _exec_run_command(workdir, call.arguments, cancel_event=cancel_event, max_seconds=max_seconds)
         if call.name == "search":
-            return _exec_search(workdir, call.arguments)
+            return _exec_search(workdir, call.arguments, cancel_event=cancel_event)
         return f"error: unknown tool: {call.name}", False, 0, 0
     except Exception as exc:
         return f"error: {exc}", False, 0, 0
