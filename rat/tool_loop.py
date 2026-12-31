@@ -112,11 +112,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "search",
-            "description": "Search for a text or regex pattern inside workspace files.",
+            "description": ("Search workspace files for lines that contain the text, or match it as a Python/Perl-style "
+                            "regex (e.g. `def (foo|bar)`, `\\d+`). Prints file:line:text."),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "pattern": {"type": "string", "description": "Pattern to search for."},
+                    "pattern": {"type": "string", "description": "Plain text or a regex."},
                     "path": {"type": "string", "description": "Optional relative file or directory to scope the search."},
                 },
                 "required": ["pattern"],
@@ -335,56 +336,85 @@ def _exec_run_command(
     return _clip("\n".join(parts)), rc == 0, 0, 0
 
 
+SEARCH_MAX_HITS = 200
+SEARCH_MAX_FILES = 20000
+SEARCH_SECONDS = 10.0
+
+
+def _search_matcher(pattern: str) -> Callable[[str], bool]:
+    """A line matches when it holds `pattern` as plain text, or matches it as a Python (Perl-style) regex: `def
+    (foo|bar)` and `\\d+` work, and so does plain text that is no valid regex (`print(`) or means more as one
+    (`a[0]`)."""
+    import re  # noqa: PLC0415
+
+    try:
+        rx = re.compile(pattern)
+    except (re.error, RecursionError, OverflowError):
+        return lambda line: pattern in line
+    return lambda line: pattern in line or rx.search(line) is not None
+
+
+def _search_files(workdir: Path, root: Path) -> list[Path]:
+    """The files to search under `root`: in a git checkout the tracked and untracked ones git does not ignore (files
+    the model just wrote are untracked), elsewhere every file. A link that leads out of the workspace is skipped."""
+    top = workdir.resolve()
+    scope = str(root.relative_to(top)) if root != top else "."
+    try:
+        # literal: a path like `:(top)x` is a file name, never a file outside the workspace
+        proc = subprocess.run(
+            ["git", "--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", scope],
+            cwd=str(workdir), capture_output=True, timeout=SEARCH_SECONDS, check=False)
+        if proc.returncode == 0:
+            names = sorted({n for n in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if n})
+            found = [workdir / n for n in names]
+            return [p for p in found if p.is_file() and p.resolve().is_relative_to(top)]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if root.is_file():
+        return [root]
+    return sorted(p for p in root.rglob("*")
+                  if ".git" not in p.relative_to(top).parts and p.is_file() and p.resolve().is_relative_to(top))
+
+
 def _exec_search(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, int]:
     pattern = str(args.get("pattern") or "")
     if not pattern:
         return "error: pattern is required", False, 0, 0
     rel = str(args.get("path") or "").strip()
-    scope_args: list[str] = []
+    top = workdir.resolve()
+    root = top
     if rel:
-        target = _resolve_in_workdir(workdir, rel)
-        if not target.exists():
+        root = _resolve_in_workdir(workdir, rel)
+        if not root.exists():
             return f"error: path not found: {rel}", False, 0, 0
-        scope_args = ["--", str(target.relative_to(workdir.resolve()))]
-    try:
-        proc = subprocess.run(
-            # --untracked: files the model just wrote are not tracked yet
-            # -e: a pattern like `--open-files-in-pager=<cmd>` is text to find, never an option that runs <cmd>
-            # literal: a path like `:(top)x` is a file name, never a file outside the workspace
-            ["git", "--literal-pathspecs", "grep", "-n", "--no-color", "-I", "--untracked", "-e", pattern, *scope_args],
-            cwd=str(workdir),
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=10.0,
-            check=False,
-        )
-        if proc.returncode == 0:
-            return _clip(proc.stdout.rstrip()), True, 0, 0
-        if proc.returncode == 1:
-            return "(no matches)", True, 0, 0
-    except (OSError, subprocess.SubprocessError):
-        pass
-    # Fallback outside git repos or when git grep is unavailable.
-    root = _resolve_in_workdir(workdir, rel) if rel else workdir.resolve()
+    # One behaviour in and outside git (git grep's basic regex found nothing for `def (foo|bar)` or `\\d+`, and the
+    # old fallback outside git matched plain text only).
+    matches = _search_matcher(pattern)
     hits: list[str] = []
-    top = workdir.resolve()  # a link that leads out of the workspace is not followed
-    files = [root] if root.is_file() else sorted(
-        p for p in root.rglob("*") if p.is_file() and p.resolve().is_relative_to(top))
-    for fp in files[:500]:
-        if ".git" in fp.parts:
-            continue
+    t0 = time.perf_counter()
+    files = _search_files(workdir, root)
+    note = ""
+    if len(files) > SEARCH_MAX_FILES:
+        note = f"(searched the first {SEARCH_MAX_FILES} of {len(files)} files; give a path to search the rest)"
+        files = files[:SEARCH_MAX_FILES]
+    for fp in files:
+        if time.perf_counter() - t0 > SEARCH_SECONDS:
+            note = f"(stopped after {SEARCH_SECONDS:.0f} s; give a path to search less)"
+            break
         try:
-            text = fp.read_text(encoding="utf-8", errors="ignore")
+            data = fp.read_bytes()
         except OSError:
             continue
-        rel_fp = fp.relative_to(top)
-        for idx, ln in enumerate(text.splitlines(), 1):
-            if pattern in ln:
-                hits.append(f"{rel_fp}:{idx}: {ln}")
-                if len(hits) >= 200:
-                    return _clip("\n".join(hits)), True, 0, 0
-    return _clip("\n".join(hits) or "(no matches)"), True, 0, 0
+        if b"\0" in data[:8000]:  # binary, as git grep -I skips it
+            continue
+        rel_fp = fp.relative_to(workdir).as_posix() if fp.is_relative_to(workdir) else fp.relative_to(top).as_posix()
+        for idx, ln in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+            if matches(ln):
+                hits.append(f"{rel_fp}:{idx}:{ln}")
+                if len(hits) >= SEARCH_MAX_HITS:
+                    return _clip("\n".join(hits + [f"(first {SEARCH_MAX_HITS} matches)"])), True, 0, 0
+    out = "\n".join(hits) or "(no matches)"
+    return _clip(f"{out}\n{note}" if note else out), True, 0, 0
 
 
 def execute_tool(

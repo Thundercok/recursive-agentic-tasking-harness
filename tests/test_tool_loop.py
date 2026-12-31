@@ -31,7 +31,7 @@ def test_file_tools_and_search(tmp_path: Path) -> None:
     assert "y = 42" in (tmp_path / "sub/a.py").read_text(encoding="utf-8")
 
     out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "y = 42"}), tmp_path)
-    assert ok and "sub/a.py:2: y = 42" in out
+    assert ok and "sub/a.py:2:y = 42" in out
 
     out, ok, _, _ = execute_tool(
         ToolCall("edit_file", {"path": "sub/a.py", "old_text": "missing", "new_text": "z"}), tmp_path
@@ -262,7 +262,7 @@ def test_search_stays_inside_the_workspace(tmp_path: Path) -> None:
     (ws / "ok.txt").symlink_to(ws / "in.txt")
     # no git repo here: the files are read directly
     out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "secret"}), ws)
-    assert ok and out.splitlines() == ["in.txt:1: secret inside", "ok.txt:1: secret inside"]
+    assert ok and out.splitlines() == ["in.txt:1:secret inside", "ok.txt:1:secret inside"]
 
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
@@ -277,3 +277,32 @@ def test_search_in_a_path_that_does_not_exist_says_so(tmp_path: Path) -> None:
     for path in ("nope", "*.py"):
         out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "one", "path": path}), tmp_path)
         assert (out, ok) == (f"error: path not found: {path}", False)
+
+
+@pytest.mark.parametrize("in_git", [True, False])
+def test_search_takes_regexes_and_plain_text_the_same_way_in_and_outside_git(tmp_path: Path, in_git: bool) -> None:
+    """The tool says "text or regex": `def (foo|bar)` and `\\d+` found nothing under git grep's basic regex, and
+    outside git only plain text matched. Now both places match plain text or a Perl-style regex."""
+    if in_git:
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "m.py").write_text("def foo():\n    return 42\nitems[0] = print(\n", encoding="utf-8")
+    (tmp_path / "bin.dat").write_bytes(b"\0def foo\n")
+
+    def hits(pattern: str) -> list[str]:
+        out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": pattern}), tmp_path)
+        assert ok, out
+        return out.splitlines()
+
+    assert hits("def (foo|bar)") == ["m.py:1:def foo():"]
+    assert hits("return \\d+") == ["m.py:2:    return 42"]
+    assert hits("def foo") == ["m.py:1:def foo():"]  # plain text; binary files are skipped
+    assert hits("items[0]") == ["m.py:3:items[0] = print("]  # plain text that means more as a regex
+    assert hits("print(") == ["m.py:3:items[0] = print("]  # plain text that is no valid regex
+    assert hits("nothing here") == ["(no matches)"]
+
+
+def test_the_search_tool_describes_what_it_does() -> None:
+    from rat.tool_loop import TOOL_SCHEMAS
+
+    desc = next(t["function"]["description"] for t in TOOL_SCHEMAS if t["function"]["name"] == "search")
+    assert "regex" in desc and "(foo|bar)" in desc
