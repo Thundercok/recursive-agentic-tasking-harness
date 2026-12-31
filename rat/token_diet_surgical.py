@@ -255,6 +255,23 @@ def unattached_refs(prompt: str, workdir: Path, attached: list[tuple[Path, int, 
     return out
 
 
+def _parse_ref(raw: str, workdir: Path) -> tuple[str, tuple[int, int] | None, str | None]:
+    """`name`, `name:12-40` or `name#symbol` from a reference: the name, its line slice, its symbol."""
+    cleaned = raw.strip().strip("'\"`,;:").replace("\\ ", " ")
+    # Sentence punctuation after the name ("look at @m.py.", "(see @m.py)") made it a file that doesn't
+    # exist, so nothing was attached and nothing said so. Trim it unless the name with it is a real file.
+    while cleaned and cleaned[-1] in ".!?)]}>" and not (workdir / cleaned).expanduser().exists():
+        cleaned = cleaned[:-1].rstrip("'\"`,;:")
+    m_sym = _SYM_RE.match(cleaned)
+    if m_sym:
+        return m_sym.group(1), None, m_sym.group(2)
+    m_sl = _SLICE_RE.match(cleaned)
+    if m_sl:
+        s_i = max(1, int(m_sl.group(2)))
+        return m_sl.group(1), (s_i, max(s_i, int(m_sl.group(3) or s_i))), None
+    return cleaned, None, None
+
+
 def expand_surgical_attachments(
     prompt: str,
     workdir: Path,
@@ -306,27 +323,8 @@ def expand_surgical_attachments(
     for raw in candidates:
         if len(attached) >= max_files:
             break
-        slice_spec: tuple[int, int] | None = None
-        sym_spec: str | None = None
-        if raw in exact:  # a whole attached file, taken as is (a name may hold "#", ":12", spaces or a final ".")
-            cleaned = raw
-        else:
-            cleaned = raw.strip().strip("'\"`,;:").replace("\\ ", " ")
-            # Sentence punctuation after the name ("look at @m.py.", "(see @m.py)") made it a file that doesn't
-            # exist, so nothing was attached and nothing said so. Trim it unless the name with it is a real file.
-            while cleaned and cleaned[-1] in ".!?)]}>" and not (workdir / cleaned).expanduser().exists():
-                cleaned = cleaned[:-1].rstrip("'\"`,;:")
-
-            m_sym = _SYM_RE.match(cleaned)
-            if m_sym:
-                cleaned, sym_spec = m_sym.group(1), m_sym.group(2)
-            else:
-                m_sl = _SLICE_RE.match(cleaned)
-                if m_sl:
-                    cleaned = m_sl.group(1)
-                    s_i = max(1, int(m_sl.group(2)))
-                    e_i = max(s_i, int(m_sl.group(3) or s_i))
-                    slice_spec = (s_i, e_i)
+        # A whole attached file is taken as is (a name may hold "#", ":12", spaces or a final ".")
+        cleaned, slice_spec, sym_spec = (raw, None, None) if raw in exact else _parse_ref(raw, workdir)
 
         p = Path(cleaned).expanduser()
         p = (workdir / p).resolve() if not p.is_absolute() else p.resolve()

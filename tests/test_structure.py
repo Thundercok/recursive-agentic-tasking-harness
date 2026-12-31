@@ -46,7 +46,7 @@ ALLOWED_LONG: dict[str, int] = {
     "adapters.agy.AgyAdapter.run": 203,
     "picker.inline_agent_palette_async": 253,
     "token_diet_radar.scout_candidate_targets": 242,
-    "token_diet_surgical.expand_surgical_attachments": 232,
+    "token_diet_surgical.expand_surgical_attachments": 217,
     "turn_context.prepare_turn_context": 205,
     "picker._build_select_app": 180,
     "runtime.run_turn": 167,
