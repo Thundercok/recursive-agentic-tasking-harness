@@ -30,6 +30,10 @@ def _make_roots(tmp_path: Path) -> ArchiveRoots:
     (state / "sessions").mkdir(parents=True)
     (state / "runlog.jsonl").write_text('{"event":"ok","note":"archive token test"}\n', encoding="utf-8")
     (state / "sessions" / "s1.json").write_text('{"id":"s1"}\n', encoding="utf-8")
+    (state / "sessions" / "proj_1234abcd").mkdir()
+    (state / "sessions" / "proj_1234abcd" / "c1.jsonl").write_text(
+        '{"prompt":"archive token test"}\n', encoding="utf-8"
+    )
 
     (docs / "docs").mkdir(parents=True)
     (docs / "README.md").write_text("# RAT\nArchive overview\n", encoding="utf-8")
@@ -46,7 +50,7 @@ def test_summary_counts_all_sources_and_skips_env(tmp_path: Path) -> None:
     assert summary["mode"] == "live-read-only"
     assert summary["sources"]["claude"]["count"] == 1
     assert summary["sources"]["antigravity"]["count"] == 1
-    assert summary["sources"]["rat_state"]["count"] == 2
+    assert summary["sources"]["rat_state"]["count"] == 1  # the chat; runlog.jsonl and s1.json are rat's own
     assert summary["sources"]["docs"]["count"] == 2
 
 

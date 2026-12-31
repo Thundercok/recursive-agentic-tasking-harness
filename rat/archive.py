@@ -3,7 +3,7 @@
 Reads directly from source locations (no copying into the git repo):
   - `claude`:      `$CLAUDE_CONFIG_DIR/projects/**/*.jsonl` (or `~/.claude/projects`)
   - `antigravity`: `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`
-  - `rat_state`:   `load_config().state_dir` logs, sessions, trees, jobs, evals
+  - `rat_state`:   the chat logs in `load_config().state_dir/sessions` (rat's own files there are not entries)
   - `docs`:        repository `docs/**/*.md`, `ARCHITECTURE.md`, `README.md`
 
 Curation state (`visibility`, `work_status`, `binned_ids`) lives in `<rat_state>/archive_state.json`
@@ -56,8 +56,6 @@ _DEFAULT_LIMIT = 25
 _MAX_LIMIT = 200
 _DEFAULT_MAX_CHARS = 8000
 _MAX_CHARS_CAP = 50000
-_RAT_STATE_SUBDIRS = ("sessions", "trees", "jobs", "evals")
-_RAT_STATE_EXTS = {".jsonl", ".log", ".json", ".md", ".txt"}
 _INTERNAL_STATE_FILES = {ARCHIVE_STATE_FILENAME, f".{ARCHIVE_STATE_FILENAME}.lock"}
 
 
@@ -154,20 +152,13 @@ def _iter_source_files(source: ArchiveSource, roots: ArchiveRoots) -> list[Path]
             if p.is_file()
         )
     elif source == "rat_state":
-        for p in root.iterdir():
-            if (
-                p.is_file()
-                and p.name not in _INTERNAL_STATE_FILES
-                and p.suffix.lower() in _RAT_STATE_EXTS
-                and not _is_env_or_hidden_secret(p)
-            ):
-                files.append(p)
-        for sub in _RAT_STATE_SUBDIRS:
-            sub_dir = root / sub
-            if sub_dir.is_dir():
-                for p in sub_dir.rglob("*"):
-                    if p.is_file() and p.suffix.lower() in _RAT_STATE_EXTS and not _is_env_or_hidden_secret(p):
-                        files.append(p)
+        # Only chats: rat.log, wakeup_state.json, a chat's inbox or ledger and the like are rat's own
+        sessions = root / "sessions"
+        if sessions.is_dir():
+            files.extend(
+                p for p in [*sessions.glob("*.jsonl"), *sessions.glob("*/*.jsonl")]
+                if p.is_file() and _is_chat_log(p.relative_to(root)) and not _is_env_or_hidden_secret(p)
+            )
     elif source == "docs":
         for name in ("README.md", "ARCHITECTURE.md"):
             p = root / name
@@ -529,6 +520,8 @@ def read_entry(
     if st.is_binned(key):
         raise ValueError(f"Archive entry is binned: {key}")
     path = _resolve_entry_path(source, entry_id, r)
+    if source == "rat_state" and not _is_chat_log(path.relative_to(_root_for(source, r).resolve())):
+        raise ValueError(f"{entry_id} is rat's own state, not a chat.")
     meta = st.get_meta(key)
     cap = max(200, min(int(max_chars), _MAX_CHARS_CAP))
     fstat = path.stat()
