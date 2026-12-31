@@ -79,3 +79,45 @@ test('the workspace file is written atomically (temp file, then rename)', () => 
   assert.match(src, /writeJsonAtomic\(WORKSPACE_STORE_FILE, normalized\)/);
   assert.match(src, /fs\.renameSync\(tmp, filePath\)/);
 });
+
+// A file written before revisions existed has no revision. A tab whose first load failed knows no revision and
+// sends 0; that must not count as having read the file, or the save wipes the threads on disk.
+test('a revision-less workspace file is never matched by a save that did not load it', async (t) => {
+  const { base, put } = await serve(t);
+  const file = webStateFile('.rat_workspace.json');
+  fs.writeFileSync(file, JSON.stringify(bundle(['old-thread'])), 'utf8');
+
+  const blind = await put(bundle([], { baseRevision: 0 }));
+  assert.equal(blind.status, 409, 'base 0 means "no file known"; a file is there');
+  const conflict = (await blind.json()) as { revision: number; workspace: { conversations: { id: string }[] } };
+  assert.deepEqual(conflict.workspace.conversations.map((c) => c.id), ['old-thread']);
+  const onDisk = JSON.parse(fs.readFileSync(file, 'utf8')) as { conversations: { id: string }[] };
+  assert.deepEqual(onDisk.conversations.map((c) => c.id), ['old-thread'], 'the thread on disk is still there');
+
+  // A tab that did load it got a revision it can save on
+  const loaded = (await (await fetch(base)).json()) as { revision: number; exists: boolean };
+  assert.equal(loaded.exists, true);
+  assert.equal(loaded.revision, conflict.revision);
+  assert.ok(loaded.revision > 0);
+  const ok = await put(bundle(['old-thread', 'new-thread'], { baseRevision: loaded.revision }));
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as { revision: number }).revision, loaded.revision + 1);
+
+  // An older Desk (no baseRevision) saves as before
+  fs.writeFileSync(file, JSON.stringify(bundle(['legacy'])), 'utf8');
+  assert.equal((await put(bundle(['legacy', 'more']))).status, 200);
+});
+
+test('the Desk whose first load failed merges with the file on disk instead of wiping it', async (t) => {
+  const { put } = await serve(t);
+  const { saveWorkspaceMerging } = await import('../src/engine/workspaceMerge.ts');
+  const { normalizeWorkspaceBundle } = await import('../src/engine/workspaceSync.ts');
+  const file = webStateFile('.rat_workspace.json');
+  fs.writeFileSync(file, JSON.stringify(bundle(['old-thread'])), 'utf8');
+  const local = normalizeWorkspaceBundle(bundle(['typed-offline']))!;
+  // What useWorkspacePersistence sends when its GET failed: no base copy, revision unknown
+  const result = await saveWorkspaceMerging({ local, base: null, baseRevision: 0, put: (body) => put(body) });
+  assert.equal(result.ok, true);
+  const onDisk = JSON.parse(fs.readFileSync(file, 'utf8')) as { conversations: { id: string }[] };
+  assert.deepEqual(onDisk.conversations.map((c) => c.id).sort(), ['old-thread', 'typed-offline']);
+});

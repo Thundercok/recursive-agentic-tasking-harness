@@ -17,14 +17,16 @@ export interface WorkspaceDiskPayload {
   /**
    * Counts saves; only the server sets it. A PUT that names the revision it was based on (`baseRevision`) is
    * refused with 409 when another tab or device saved since, so one browser no longer overwrites another's
-   * threads and notes. A file written before revisions existed reads as 0.
+   * threads and notes. No file is revision 0; a file written before revisions existed reads as 1, so a save based
+   * on 0 (a tab that never loaded it, as when its first read failed) is refused with the file to merge with.
    */
   revision?: number;
 }
 
 export function workspaceRevision(workspace: WorkspaceDiskPayload | null): number {
-  const r = workspace?.revision;
-  return typeof r === 'number' && Number.isSafeInteger(r) && r >= 0 ? r : 0;
+  if (workspace === null) return 0;
+  const r = workspace.revision;
+  return typeof r === 'number' && Number.isSafeInteger(r) && r >= 1 ? r : 1;
 }
 
 const WORKSPACE_STORE_FILE = webStateFile('.rat_workspace.json');

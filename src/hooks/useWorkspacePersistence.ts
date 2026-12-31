@@ -91,7 +91,8 @@ export function useWorkspacePersistence(notify: (msg: string) => void) {
           const result = await saveWorkspaceMerging({
             local,
             base: syncedRef.current,
-            // Unknown revision (the load failed): 0, so a file another tab saved is merged with, not overwritten
+            // No successful load yet: 0, "no file known". The server refuses it (409, with its copy) whenever a file
+            // exists, one written before revisions included, so this tab merges with it instead of overwriting it
             baseRevision: revisionRef.current ?? 0,
             put: (body) =>
               apiFetch('/api/workspace', {
