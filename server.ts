@@ -20,6 +20,7 @@ import { registerArtifactRoutes } from './server/artifactRoutes.ts';
 import { registerNowPlayingRoutes } from './server/nowPlayingRoutes.ts';
 import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from './server/stubMode.ts';
 import { requestGuard } from './server/requestGuard.ts';
+import { compression } from './server/compression.ts';
 import { apiTokenFromEnv, apiTokenGuard, exposureNotice, openBindRefusal } from './server/apiToken.ts';
 import { killAllGroups } from './server/childGroups.ts';
 import { APP_VERSION } from './server/appVersion.ts';
@@ -60,6 +61,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
   });
 
   app.use(requestGuard());
+  // gzip/br for whole text responses (built Desk, API JSON); streams (SSE) pass through untouched.
+  app.use(compression());
   app.use('/api', apiTokenGuard(apiTokenFromEnv()));
   // express.json() skips a body of any other type, and the route then said "Prompt is required."
   // about a prompt the caller did send (as text/plain or a form).
