@@ -36,10 +36,11 @@ def test_the_same_bytes_are_kept_once(tmp_path: Path):
     again = _attach(state, "notes.md", b"# same")
     renamed = _attach(state, "copy of notes.md", b"# same")
     other = _attach(state, "notes.md", b"# other")
-    assert first["path"] == again["path"] == renamed["path"]
+    assert first["path"] == again["path"] != renamed["path"]  # another name answers with its own name
+    assert os.stat(first["path"]).st_ino == os.stat(renamed["path"]).st_ino  # one stored copy (a hard link)
     assert other["path"] != first["path"]
     assert sorted(p.name for p in (state / "attachments").iterdir()) == sorted(
-        {Path(first["path"]).name, Path(other["path"]).name})
+        {Path(first["path"]).name, Path(renamed["path"]).name, Path(other["path"]).name})
 
 
 def test_a_file_that_differs_after_4kb_is_another_file(tmp_path: Path):

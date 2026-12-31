@@ -74,23 +74,35 @@ def post_rat_files(payload: dict) -> None:
     if not data:
         print(json.dumps({"ok": False, "error": "Empty file."}))
         return
-    # The same bytes are the same file, whatever it is called this time: each attach used to write a new copy.
+    # The same bytes are stored once (each attach used to write a new copy), but the answer names the file as the
+    # user just did: a second name for the same bytes is a hard link to the stored copy (a copy where links fail),
+    # so the chip and the path the agent reads say "Q4 report.csv", not the first name "Budget 2026.csv".
     tag = hashlib.sha256(data).hexdigest()[:16]
     out_dir = load_config().state_dir / "attachments"
     out_dir.mkdir(parents=True, exist_ok=True)
-    dest = next((f for f in sorted(out_dir.glob(f"{tag}-*")) if f.is_file() and f.stat().st_size == len(data)), None)
-    if dest is not None:
+    dest = out_dir / f"{tag}-{_safe_stem(Path(raw_name).stem)}{ext}"
+    if dest.is_file() and dest.stat().st_size == len(data):
         os.utime(dest)  # attached again: `rat clean` counts its age from now
     else:
-        dest = out_dir / f"{tag}-{_safe_stem(Path(raw_name).stem)}{ext}"
-        fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".upload-")
+        stored = next((f for f in sorted(out_dir.glob(f"{tag}-*")) if f.is_file() and f.stat().st_size == len(data)),
+                      None)
+        tmp = Path(tempfile.mkdtemp(dir=out_dir, prefix=".upload-")) / "f"
         try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
+            linked = False
+            if stored is not None:
+                try:
+                    os.link(stored, tmp)
+                    linked = True
+                except OSError:
+                    pass
+            if not linked:
+                tmp.write_bytes(data)
             os.replace(tmp, dest)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+            if linked:
+                os.utime(dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+            tmp.parent.rmdir()
     print(json.dumps({"ok": True, "path": str(dest), "name": raw_name, "size": len(data)}, ensure_ascii=False))
 
 
