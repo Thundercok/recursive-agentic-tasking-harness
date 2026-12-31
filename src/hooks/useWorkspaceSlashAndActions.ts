@@ -6,6 +6,7 @@ import type { GraphChatAction } from '../engine/graphChatActions';
 import { newChatId, type RepoTurnRequest } from '../engine/repoTurn';
 import { modeAfterSend } from '../engine/turnSetup';
 import { chatNames, isUntangleChat, untangleDraft, untangleTitle } from '../engine/untangle';
+import { trimResultMessage } from '../engine/trimMessage';
 import {
   addWorkNodeInOverlay,
   applyArchiveMutationToOverlay,
@@ -682,9 +683,7 @@ export function useWorkspaceSlashAndActions({
           const msg = !ok
             ? data.reason || data.error || `/${command} failed.`
             : command === 'trim'
-              ? (data.saved ?? 0) > 0
-                ? `Trimmed ${data.saved} tokens.`
-                : 'Chat already clean.'
+              ? trimResultMessage(data)
               : command === 'undo'
                 ? `Undid last turn: ${(data.files ?? []).join(', ') || 'no files'}.`
                 : `Handoff done (${data.tokens_before ?? 0} → ${data.tokens_after ?? 0} tokens).`;

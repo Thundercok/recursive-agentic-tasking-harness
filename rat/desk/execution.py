@@ -63,6 +63,7 @@ def post_rat_core_trim(payload: dict) -> None:
         "tokens_before": int(before_t),
         "tokens_after": int(after_t),
         "saved": max(0, int(before_t) - int(after_t)),
+        "trimmed": int(after_t) < int(before_t),  # False: nothing was done (a small chat), the session was kept
     }, ensure_ascii=False))
 
 

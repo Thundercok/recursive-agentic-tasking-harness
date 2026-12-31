@@ -14,6 +14,7 @@ from rat.commands.types import CommandContext, CommandResult
 from rat.session import SessionConfig, session_key
 from rat.token_diet import format_diet_report, scout_candidate_targets
 from rat.ui import AGENT_MODES, EFFORT_LEVELS, MODE_ORDER, _invalidate_toolbar_cache
+from rat.ui.text import trim_note
 from rat.commands.registry import command
 from rat.style import BOLD, C_ACCENT, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
@@ -28,7 +29,7 @@ def _cmd_trim(line: str, ctx: CommandContext) -> CommandResult | None:
     before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
     ctx.dismissed_rot_chats.discard(session_key(ctx.cwd, ctx.chat_id))
     _invalidate_toolbar_cache()
-    print(f"{C_OK}  ✓ trimmed in-place: ~{before_t // 1000}k -> ~{after_t} tok (same chat kept){RESET}")
+    print(trim_note(before_t, after_t))
     return CommandResult()
 
 

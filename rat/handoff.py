@@ -43,7 +43,10 @@ def _goal(turns: list[SessionTurn]) -> str:
 
 
 def trim_chat(engine: WakeupEngine, project_dir: Path, chat_id: str, state: WakeupState) -> tuple[int, int]:
-    """Drop hidden upstream tool sludge in-place while keeping the exact same chat_id."""
+    """Drop hidden upstream tool sludge in-place while keeping the exact same chat_id.
+
+    Returns (tokens before, tokens after). When trimming would not make the chat smaller (a small chat, or nothing
+    new since the last /trim or /handoff) nothing is done, the agent's session is kept, and both numbers are equal."""
     proj = project_dir.resolve()
     turns = engine.store.load_turns(proj, chat_id=chat_id)
     live = _since_reset(turns)
@@ -51,13 +54,14 @@ def trim_chat(engine: WakeupEngine, project_dir: Path, chat_id: str, state: Wake
         size = int(turns[-1].tokens or 0) if turns else 0
         return size, size
     tokens_before = _context_size(engine, turns)
-    skey = f"{project_slug(proj)}:{chat_id}"
-    engine.warm_pool.close_session(skey)
-    engine.store.clear_conversation_ids_for_chat(proj, state, chat_id=chat_id)
-
     st_led = engine.store.get_session_state(proj, chat_id=chat_id)
     summary_block = render_state_block(st_led, proj.name) or f"Trimmed {len(turns)} turns in {proj.name}."
     est_after = max(400, estimate_tokens(summary_block))
+    if est_after >= tokens_before:  # the summary would be as big as the chat: keep the chat and its warm session
+        return tokens_before, tokens_before
+    skey = f"{project_slug(proj)}:{chat_id}"
+    engine.warm_pool.close_session(skey)
+    engine.store.clear_conversation_ids_for_chat(proj, state, chat_id=chat_id)
     engine.store.append_turn(
         proj,
         SessionTurn.make(

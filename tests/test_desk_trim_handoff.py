@@ -34,6 +34,7 @@ def test_trim_trims_the_chat_it_is_named(tmp_path: Path, monkeypatch):
 
     out = _run(state, {"project": str(proj), "chatId": "c1"})
     assert out["ok"] is True and out["chat_id"] == "c1", out
+    assert out["trimmed"] is False and out["saved"] == 0  # a 2-word chat: nothing to trim, left as it was
     assert store._chat_file(ROOT, "mine").read_bytes() == before
 
     out = _run(state, {"project": str(tmp_path / "nowhere"), "chatId": "c1"})

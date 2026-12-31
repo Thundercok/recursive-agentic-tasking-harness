@@ -421,3 +421,11 @@ def visible_controls(text: str) -> str:
     clear the screen or set the clipboard (OSC 52) when printed. Tabs stay."""
     text = text.replace("\r\n", "\n")
     return _CONTROL_RE.sub(lambda m: "^" + chr((ord(m.group(0)) + 64) % 128) if ord(m.group(0)) < 0x80 else "?", text)
+
+
+def trim_note(before: int, after: int) -> str:
+    """The terminal's line after /trim, true to what `rat.handoff.trim_chat` did: equal numbers mean it did nothing."""
+    if after >= before:
+        return f"{C_MUTED}  nothing to trim: the chat is already small (~{before} tok); left as it was{RESET}"
+    shown = f"~{before // 1000}k" if before >= 1000 else f"~{before}"
+    return f"{C_OK}  ✓ trimmed in-place: {shown} -> ~{after} tok (same chat kept){RESET}"

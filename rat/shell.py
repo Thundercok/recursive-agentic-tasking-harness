@@ -27,7 +27,7 @@ from rat.commands.cmd_session import note_session
 from rat.commands.pickers import open_chat
 from rat.engine import WakeupEngine
 from rat.ui.prompter import PromptAction
-from rat.ui.text import diff_stats
+from rat.ui.text import diff_stats, trim_note
 from rat.ui.theme import _fit
 from rat.picker import inline_select, inline_select_async
 from rat.claude_log import learned_push, refresh_in_background
@@ -219,7 +219,7 @@ async def _assist_and_submit_async(ctx: CommandContext, prompt_text: str) -> Non
                 before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
                 ctx.dismissed_rot_chats.discard(skey)
                 _invalidate_toolbar_cache()
-                print(f"{C_OK}  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok{RESET}")
+                print(trim_note(before_t, after_t))
             elif pick_h == "rewind":
                 dispatch_command("/rewind 1", ctx)
                 return

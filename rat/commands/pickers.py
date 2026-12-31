@@ -14,6 +14,7 @@ from rat.picker import inline_agent_palette_async, inline_multiselect_async, inl
 from rat.session import SessionConfig, session_key
 from rat.token_diet import scout_candidate_targets
 from rat.ui import _invalidate_toolbar_cache, _short_model_name, render_markdown_ansi
+from rat.ui.text import trim_note
 from rat.ui.theme import _pad
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_WARN, RESET
 
@@ -65,7 +66,7 @@ async def run_doctor_async(ctx: CommandContext) -> None:
         before_t, after_t = ctx.engine.trim_chat(ctx.cwd, ctx.chat_id, ctx.sessions.state)
         ctx.dismissed_rot_chats.discard(skey)
         _invalidate_toolbar_cache()
-        print(f"{C_OK}  ✓ trimmed ~{before_t // 1000}k -> ~{after_t} tok{RESET}")
+        print(trim_note(before_t, after_t))
     elif pick_h == "rewind":
         from rat.commands.registry import run_registered
 

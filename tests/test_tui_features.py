@@ -299,7 +299,7 @@ def test_fuzzy_match_ranking_and_consolidated_commands(env_ctx: CommandContext, 
     assert find_async_handler("/fix-chat trim") is None
 
     # /fix-chat subcommands work + backward-compatible aliases stay wired
-    env_ctx.engine.store.append_turn(env_ctx.cwd, SessionTurn.make("claude", "p1", "r1", "verified", tokens=1000))
+    env_ctx.engine.store.append_turn(env_ctx.cwd, SessionTurn.make("claude", "p1", "r1", "verified", tokens=1000, context_tokens=40_000))  # big enough to trim
     assert dispatch_command("/fix-chat plan", env_ctx).handled is True
     assert env_ctx.sessions.get_config(env_ctx.cwd, env_ctx.chat_id).mode == "plan"
     assert dispatch_command("/fix-chat trim", env_ctx).handled is True
