@@ -23,6 +23,7 @@ export function registerRatDiagnosticsArchiveRoutes(
   const cache = getRatReadCache(executors);
 
   // Save a pasted/dropped image from the Web Desk dock into RAT's images folder (reuses `rat.images.keep`).
+  // Uploads keep the read cache: state/images and state/attachments are in no cached read (archive, line, chats).
   app.post('/api/rat/images', async (req, res) => {
     const body = (req.body ?? {}) as { dataUrl?: unknown; filename?: unknown };
     const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
@@ -38,10 +39,8 @@ export function registerRatDiagnosticsArchiveRoutes(
       res.status(413).json({ ok: false, error: limits.tooLarge });
       return;
     }
-    cache.invalidateAll();
     const script = deskRoute('archive.post_rat_images');
     const result = await runRatCorePython(script, { ext: rawExt, b64 }, 10000);
-    cache.invalidateAll();
     if (!result.ok) {
       res.status(500).json({ ok: false, error: result.reason });
       return;
@@ -64,10 +63,8 @@ export function registerRatDiagnosticsArchiveRoutes(
       res.status(413).json({ ok: false, error: limits.tooLarge });
       return;
     }
-    cache.invalidateAll();
     const script = deskRoute('archive.post_rat_files');
     const result = await runRatCorePython(script, { filename, b64 }, 15000);
-    cache.invalidateAll();
     if (!result.ok) {
       res.status(500).json({ ok: false, error: result.reason });
       return;

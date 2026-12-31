@@ -400,8 +400,9 @@ export function registerRatCoreExecutionRoutes(
   });
 
   // 4. RAT Local Python CLI Bridge (rat.cli/1 envelope + exit code 0/1/2/3 preservation)
+  // The allowlist (ALLOWED_RAT_COMMANDS) holds only read-only commands, which write nothing a cached read shows:
+  // the read cache is kept.
   app.post('/api/rat/exec', async (req, res) => {
-    invalidateAround(cache, res);
     const startedAt = Date.now();
     const parsed = sanitizeArgv((req.body as { argv?: unknown })?.argv);
     if (!parsed.ok) {
