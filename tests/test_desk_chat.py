@@ -1,11 +1,13 @@
 """What the web app says about a saved chat: who wrote a message, what it used, which files it made."""
 from __future__ import annotations
 
+import json
 import os
+from dataclasses import asdict
 from pathlib import Path
 
 from rat.children import wake_message
-from rat.desk_chat import made_files, only_asks_for_more, own_note, tokens_used
+from rat.desk_chat import chat_page, made_files, only_asks_for_more, own_note
 from rat.model_ladder import CONTINUE_PROMPT, escalation_prompt
 from rat.prompting import CHECK_FIX_HEAD
 from rat.store import SessionTurn
@@ -33,9 +35,16 @@ def test_a_reply_that_only_asks_for_a_stronger_model():
     assert not only_asks_for_more(_turn(response="Done."))
 
 
-def test_a_run_without_an_answer_counts_too():
-    assert tokens_used([_turn(tokens=6_788), _turn(response="", tokens=128_064)]) == 134_852
-    assert tokens_used([_turn()]) is None
+def test_a_run_without_an_answer_counts_too(tmp_path: Path):
+    def total(*turns: SessionTurn) -> int | None:
+        fp = tmp_path / "chat.jsonl"
+        fp.write_text("".join(json.dumps(asdict(t)) + "\n" for t in turns), encoding="utf-8")
+        page = chat_page(fp)
+        assert page is not None
+        return page.tokens
+
+    assert total(_turn(tokens=6_788), _turn(response="", tokens=128_064)) == 134_852
+    assert total(_turn()) is None
 
 
 def test_the_files_a_chat_made(tmp_path: Path):

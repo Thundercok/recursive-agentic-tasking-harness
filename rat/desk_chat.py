@@ -98,11 +98,6 @@ def chat_page(fp: Path, before: int | None = None, size: int = PAGE) -> ChatPage
     return ChatPage(turns=turns, total=total, tokens=tokens or None, first=first)
 
 
-def tokens_used(turns: Sequence[SessionTurn]) -> int | None:
-    """Tokens of every run of the chat, the ones without an answer too; None when no run reported any."""
-    return sum(t.tokens or 0 for t in turns) or None
-
-
 def made_files(turns: Sequence[SessionTurn], folder: Path) -> list[dict]:
     """Files the answers name that exist and changed while the chat ran, newest first. A folder without git has no diff
     to show them (the Inbox)."""
