@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../engine/apiToken';
 import { parseNextAction, type NextAction } from '../engine/nextAction';
+import { startRepoTurn, useRepoTurns } from './useRepoTurns';
 
 export interface DoneResult {
   ok: boolean;
@@ -51,16 +52,14 @@ function nextDataSignature(repoId: string, dataVersion: unknown): string {
   return String(dataVersion);
 }
 
-/** Reads the last SSE frame of a turn. The turn itself is saved by RAT, so only its outcome matters here. */
-async function turnOutcome(res: Response): Promise<DoneResult> {
-  const frames = (await res.text()).split('\n\n').filter((f) => /^event: (result|error)/m.test(f));
-  const last = frames.at(-1);
-  const line = last?.split('\n').find((l) => l.startsWith('data:'));
-  if (!line) return { ok: false, message: 'The fix stopped without a result.' };
-  const data = JSON.parse(line.slice(5)) as { ok?: boolean; error?: string };
-  return data.ok === false
-    ? { ok: false, message: data.error || 'The fix failed.' }
-    : { ok: true, message: 'The agent finished the fix.' };
+/**
+ * The "fix" next thing: a turn in the step's own repo and chat (the desk's normal chat runs in RAT's folder). It runs
+ * like any turn the page starts, so Stop ends it and leaving the page asks first. RAT saves the turn itself; only its
+ * outcome matters here.
+ */
+export async function runFix(todo: Extract<NextAction, { kind: 'fix' }>): Promise<DoneResult> {
+  const out = await startRepoTurn({ project: todo.folder, chatId: todo.chatId, prompt: todo.prompt }, () => {});
+  return out.ok ? { ok: true, message: 'The agent finished the fix.' } : { ok: false, message: out.error || 'The fix failed.' };
 }
 
 /**
@@ -74,6 +73,7 @@ export function useNextAction(params: { live: boolean; repoId: string; dataVersi
   const latest = useRef(0);
   const shownAt = useRef(0);
   const lastRefreshAt = useRef(0);
+  useRepoTurns(); // the page asks before it is left while the fix runs
 
   const versionSig = useMemo(() => nextDataSignature(repoId, dataVersion), [dataVersion, repoId]);
 
@@ -125,11 +125,7 @@ export function useNextAction(params: { live: boolean; repoId: string; dataVersi
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
           });
-        if (todo.kind === 'fix') {
-          // /api/rat/turn runs in the step's own repo and chat; the desk's normal chat runs in RAT's folder
-          const res = await post('/api/rat/turn', { project: todo.folder, chatId: todo.chatId, prompt: todo.prompt });
-          return res.ok ? await turnOutcome(res) : { ok: false, message: `Not sent (${res.status}).` };
-        }
+        if (todo.kind === 'fix') return await runFix(todo);
         const res = await post('/api/rat/next', {
           project: todo.repo,
           key: todo.key,
