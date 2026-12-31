@@ -11,23 +11,21 @@ import time
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from functools import lru_cache
 from pathlib import Path
 
 from rat import app_chats, claude_log
 from rat.archive import _safe_redact
-from rat.board import _RENAMED_REPOS, main_repo_root, resolve_moved_repo
+from rat.board import _RENAMED_REPOS  # noqa: F401  (tests set a renamed repo here)
 from rat.jsonio import atomic_write_json, read_json_dict
+from rat.repo_home import OTHER, home as _home
 
 FILE = "app_chats.json"  # {transcript: {"stamp": [mtime, size, listed title], "chat": _record() or None}}
 STARTED = "started.json"
 READ_SECONDS = 4.0  # the first time there are gigabytes to read: what is left comes with the next call
-OTHER = "Other chats"  # a chat in no repository
 MAX_FILES = 40
 QUIET_SECONDS = 15 * 60  # in 2,700 steps of real turns two were silent for longer than 10 minutes
 TAIL_BYTES = 256_000
 RECENT_SECONDS = 3600
-_WORKTREES = (".claude", ".rat_worktrees", ".agent_p_worktrees")
 
 
 @dataclass(frozen=True)
@@ -44,24 +42,6 @@ class Card:
     working: bool = False  # its last turn has not ended
     recent: tuple[str, ...] = ()  # of its files, those written in its last hour, the latest first
     transcripts: tuple[str, ...] = ()  # its transcript files, the newest first (a chat that moved to a worktree has two)
-
-
-@lru_cache(maxsize=4096)
-def _home(folder: str) -> tuple[str, str]:
-    """The repository that holds this folder, as it is called now, and its top folder; ("", "") when there is none.
-    A worktree counts as its repository, and a repository that is gone keeps its name."""
-    p = Path(folder)
-    if p.parent.name in _WORKTREES[1:] or (p.parent.name == "worktrees" and p.parent.parent.name == _WORKTREES[0]):
-        above = p.parent.parent if p.parent.name in _WORKTREES else p.parent.parent.parent
-        return _home(str(above))[0], folder
-    if (p / ".git").exists():
-        return main_repo_root(p).name, folder
-    if p.name in _RENAMED_REPOS or (p.parent / "_archive" / p.name).is_dir():
-        now = resolve_moved_repo(p)
-        return (main_repo_root(now).name if now.is_dir() else _RENAMED_REPOS.get(p.name, p.name)), folder
-    if p.parent.name.lower() == "github":
-        return p.name, folder
-    return ("", "") if p.parent == p else _home(str(p.parent))
 
 
 def _record(chat: app_chats.AppChat, full_id: str) -> dict:

@@ -319,7 +319,7 @@ def _decode_claude_slug(slug: str) -> str:
 def _claude_repo(entry_id: str, path: Path | None) -> str:
     """The repository a Claude Code chat belongs to, as the line names it (chat_index): from the folder its transcript
     says it was opened in, else from its project folder's name read back to a folder on disk; "" when neither says."""
-    from rat.chat_index import OTHER, _home  # noqa: PLC0415  (chat_index imports this module)
+    from rat.repo_home import OTHER, home  # noqa: PLC0415  (only Claude Code entries need it)
 
     folder = ""
     if path is not None:
@@ -332,7 +332,7 @@ def _claude_repo(entry_id: str, path: Path | None) -> str:
         folder = _decode_claude_slug(Path(entry_id).parts[0])
     if not folder:
         return ""
-    repo = _home(folder)[0]
+    repo = home(folder)[0]
     if repo:
         return repo
     return OTHER if Path(folder).exists() else ""
