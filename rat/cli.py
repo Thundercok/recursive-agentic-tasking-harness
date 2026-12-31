@@ -853,7 +853,7 @@ def _main(argv: list[str] | None = None) -> int:
     p_slim.add_argument("--dry-run", action="store_true", help="list the files and the space saved; change nothing")
 
     p_clean = sub.add_parser(
-        "clean", help="Remove old raw logs, backups, cache_dedup files, images, and Desk attachments no chat mentions",
+        "clean", help="Remove old raw logs, backups and cache_dedup files, and old images and Desk attachments no chat mentions",
         description="Dry-run by default; pass --yes to delete.")
     p_clean.add_argument("--days", type=int, default=14, help="age threshold in days (default 14)")
     p_clean.add_argument("--yes", action="store_true", help="actually delete listed files")
