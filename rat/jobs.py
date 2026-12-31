@@ -208,6 +208,48 @@ def running(jobs_dir: Path, chat_id: str | None = None) -> list[dict]:
     return sorted(out, key=lambda r: float(r.get("started") or 0))
 
 
+RECENT_S = 86400.0  # finished jobs the Web Desk still lists
+
+
+def state_of(record: dict) -> str:
+    """'running', 'exit 0', 'killed' or 'lost': "done" alone hid whether the command failed."""
+    if _lost(record):
+        return "lost"
+    state = str(record.get("status"))
+    if state == "done":
+        code = record.get("exit_code")
+        return f"exit {code}" if isinstance(code, int) and code >= 0 else "killed"
+    return state
+
+
+def listing(jobs_dir: Path, recent_s: float = RECENT_S) -> list[dict]:
+    """Running jobs (oldest first), then the ones that finished in the last `recent_s` seconds (newest first),
+    delivered to their chat or not. Each record gets "state" (see `state_of`)."""
+    now = time.time()
+    live: list[dict] = []
+    ended: list[dict] = []
+    for path in [*jobs_dir.glob("*.json"), *jobs_dir.glob("*.delivered")]:
+        record = _read(path)
+        if record is None:
+            continue
+        record["state"] = state_of(record)
+        if record["state"] == "running":
+            live.append(record)
+            continue
+        when = float(record.get("finished") or 0)
+        if not when:  # lost: never finished; when its record last changed
+            try:
+                when = path.stat().st_mtime
+            except OSError:
+                continue
+        if now - when <= recent_s:
+            record["finished"] = when
+            ended.append(record)
+    live.sort(key=lambda r: float(r.get("started") or 0))
+    ended.sort(key=lambda r: float(r.get("finished") or 0), reverse=True)
+    return live + ended
+
+
 def describe_running(record: dict) -> str:
     """'job a1b2c3d4 running 2m 10s · make test' for the line above the prompt."""
     secs = int(max(0.0, time.time() - float(record.get("started") or 0)))
@@ -338,10 +380,7 @@ def main(args: list[str]) -> int:
         records = [r for r in map(_read, _jobs_dir().glob("*.json")) if r]
         records.sort(key=lambda r: float(r.get("started") or 0))  # file names are random ids: oldest first
         for r in records:
-            state = "lost" if _lost(r) else str(r.get("status"))
-            code = r.get("exit_code")
-            if state == "done":  # "done" alone hid whether the command failed
-                state = f"exit {code}" if isinstance(code, int) and code >= 0 else "killed"
+            state = state_of(r)
             print(f"{r['id']}  {state:<8} {str(r.get('command'))[:70]}  · log: {r.get('log', '?')}")
         if not records:
             print("no jobs")

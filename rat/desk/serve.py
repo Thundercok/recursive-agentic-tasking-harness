@@ -28,7 +28,8 @@ WARM = ("rat.config", "rat.store", "rat.board", "rat.line", "rat.engine")
 
 # Module-level caches in rat that a new process would start without. lru_caches are found and cleared by themselves.
 # Kept on purpose: rat.agy_usage's and rat.models' background-refresh throttles (a refresh a request started may
-# still be running, and starting another at once only repeats it) and rat.jsonio's per-file locks.
+# still be running, and starting another at once only repeats it), rat.jsonio's per-file locks, and rat.log's
+# warn-once keys (only what goes to rat.log: cleared per request, a once= warning was written on every poll).
 _DICT_CACHES = {
     "rat.budget_guard": ("_SPENT", "_USD"),
     "rat.multilang_slicer": ("_INDEX_CACHE",),
@@ -38,7 +39,6 @@ _DICT_CACHES = {
     "rat.notify": ("_quota_blocked",),
     "rat.token_diet_surgical": ("_AST_INDEX_CACHE",),
     "rat.adapters.base": ("_VERSION_CACHE",),
-    "rat.log": ("_WARNED_ONCE",),
 }
 _ERR_TAIL = 32_768
 # A route's stdout is capped as a spawned route's is in the server (ratCoreExecutors.ts, runRatCorePython): past

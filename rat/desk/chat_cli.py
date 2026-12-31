@@ -249,9 +249,11 @@ def get_rat_cli_state(payload: dict) -> None:
         skills = []
     jobs = []
     try:
-        from rat.jobs import list_jobs
-        for j in list_jobs(cfg.state_dir)[:15]:
-            jobs.append({"id": str(getattr(j, "id", "")), "status": str(getattr(j, "status", "unknown")), "title": str(getattr(j, "title", getattr(j, "prompt", "")))[:120], "agent": str(getattr(j, "agent", ""))})
+        # rat.jobs has no list_jobs: the list was always empty. Its records are state/jobs/<id>.json (.delivered once
+        # the result went back to its chat).
+        from rat.jobs import listing
+        for j in listing(cfg.state_dir / "jobs")[:15]:
+            jobs.append({"id": str(j.get("id", "")), "status": j["state"], "title": str(j.get("command") or "")[:120], "agent": ""})
     except Exception as exc:
         warn("desk cli-state: jobs not read: %s", exc, once="desk-cli-state-jobs")
         jobs = []
@@ -265,8 +267,10 @@ def get_rat_cli_state(payload: dict) -> None:
         records = []
     total_tokens = sum(int(r.tokens or 0) for r in records)
     est_usd = sum(float(r.cost_usd or 0.0) for r in records)
-    ladder = list(cfg.order) if getattr(cfg, "order", None) else ["claude", "agy-claude", "agy-gemini", "gemini", "ollama"]
-    check_cmd = getattr(cfg, "check_command", None) or getattr(state, "check_command", None) or ""
+    # RAT_ORDER is cfg.default_order (there is no cfg.order: the drawer showed a fixed list).
+    ladder = list(cfg.default_order)
+    # The check command is kept per project (/check), not in the config or the state.
+    check_cmd = (store.get_check_cmd(workdir) if workdir is not None else None) or ""
     budget_usd = state.budget_usd
     spent_usd = None
     if budget_usd:
@@ -349,7 +353,7 @@ def post_rat_cli_action(payload: dict) -> None:
             eng.store.rename_chat(found, cid, title)
             print(json.dumps({"ok": True, "action": action, "summary": f"Renamed chat to {title}", "output": title}))
     elif action in ("router", "ladder", "quota", "doctor", "cost", "skills", "jobs", "check"):
-        runtimes = eng.probe_runtimes()
+        runtimes = eng.probe_runtimes() if action in ("router", "ladder", "quota") else ()
         lines = []
         if action in ("router", "ladder"):
             try:
@@ -357,7 +361,7 @@ def post_rat_cli_action(payload: dict) -> None:
                 lines.append(f"Selected lane: {dec.agent} ({dec.reason})")
             except Exception as exc:
                 lines.append(f"Route error: {exc}")
-            lines.append("Ladder: " + " -> ".join(str(x) for x in (getattr(cfg, "order", None) or [])))
+            lines.append("Ladder: " + " -> ".join(str(x) for x in cfg.default_order))
             for r in runtimes:
                 lines.append(f"  {r.name}: {'ready' if r.available and r.healthy else 'unavailable'} ({r.note or 'ok'})")
         elif action == "quota":
@@ -393,14 +397,14 @@ def post_rat_cli_action(payload: dict) -> None:
                 lines = [f"{s.title}: {', '.join(s.keywords)[:90]}" for s in sk] or [f"No learned skills in {workdir.name} yet."]
         elif action == "jobs":
             try:
-                from rat.jobs import list_jobs
-                js = list_jobs(cfg.state_dir)[:15]
-                lines = [f"[{getattr(j, 'status', '?')}] {getattr(j, 'id', '')} — {getattr(j, 'title', '')[:80]}" for j in js] or ["No background jobs running."]
+                from rat.jobs import listing
+                js = listing(cfg.state_dir / "jobs")[:15]
+                lines = [f"[{j['state']}] {j.get('id', '')} — {str(j.get('command') or '')[:80]}" for j in js] or ["No background jobs running or finished in the last day."]
             except Exception as exc:
                 warn("desk /jobs: jobs not read: %s", exc, once="desk-cli-jobs")
-                lines = ["No background jobs found."]
+                lines = ["Background jobs could not be read (see rat.log)."]
         elif action == "check":
-            cmd = getattr(cfg, "check_command", None) or getattr(state, "check_command", None) or "(none configured)"
+            cmd = (eng.store.get_check_cmd(workdir) if workdir is not None else None) or "(none configured)"
             lines.append(f"Configured check command: {cmd}")
         print(json.dumps({"ok": True, "action": action, "summary": lines[0] if lines else f"/{action} complete", "output": "\n".join(lines)}, ensure_ascii=False))
     else:
