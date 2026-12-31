@@ -116,7 +116,7 @@ test('the Desk whose first load failed merges with the file on disk instead of w
   fs.writeFileSync(file, JSON.stringify(bundle(['old-thread'])), 'utf8');
   const local = normalizeWorkspaceBundle(bundle(['typed-offline']))!;
   // What useWorkspacePersistence sends when its GET failed: no base copy, revision unknown
-  const result = await saveWorkspaceMerging({ local, base: null, baseRevision: 0, put: (body) => put(body) });
+  const result = await saveWorkspaceMerging({ local, base: null, baseRevision: 0, put: (body) => put(body as unknown as Record<string, unknown>) });
   assert.equal(result.ok, true);
   const onDisk = JSON.parse(fs.readFileSync(file, 'utf8')) as { conversations: { id: string }[] };
   assert.deepEqual(onDisk.conversations.map((c) => c.id).sort(), ['old-thread', 'typed-offline']);
