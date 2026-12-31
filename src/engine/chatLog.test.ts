@@ -69,3 +69,10 @@ test('older turns the user opened stay in front when the last page is read again
   // an older page never repeats a turn already shown
   assert.equal(prependOlderPage(last.messages, 60, turnMsgs('c', 50, 70)).length, 80 + 20);
 });
+
+test('the older-turns button says how many are hidden and how many one press shows', async () => {
+  const { olderTurnsLabel } = await import('./chatLog');
+  assert.equal(olderTurnsLabel(1, false), '1 older turn · show 1 more');
+  assert.equal(olderTurnsLabel(1234, false), `${(1234).toLocaleString()} older turns · show 40 more`);
+  assert.equal(olderTurnsLabel(5, true), 'Loading older turns…');
+});

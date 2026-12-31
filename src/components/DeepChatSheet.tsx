@@ -31,6 +31,7 @@ import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { MarkdownPreview } from './MarkdownPreview';
 import { TurnActivityTimeline } from './TurnActivityTimeline';
 import { attachmentDisplayName } from '../engine/attachmentName';
+import { OlderTurnsButton } from './OlderTurnsButton';
 
 const PINNED_TURNS_KEY = 'rat_pinned_turns_v1';
 
@@ -855,19 +856,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
               ) : (
                 <>
                   {olderTurns > 0 && onLoadOlder && (
-                    <div className="flex justify-center py-1">
-                      <button
-                        type="button"
-                        data-testid="older-turns"
-                        onClick={handleLoadOlder}
-                        disabled={loadingOlder}
-                        className="rounded-full border border-[var(--border)] px-3 py-1 text-[12px] text-[var(--muted)] hover:text-[var(--ink)] disabled:opacity-60"
-                      >
-                        {loadingOlder
-                          ? 'Loading older turns…'
-                          : `${olderTurns.toLocaleString()} older ${olderTurns === 1 ? 'turn' : 'turns'} · show ${Math.min(40, olderTurns)} more`}
-                      </button>
-                    </div>
+                    <OlderTurnsButton olderTurns={olderTurns} loading={loadingOlder} onClick={handleLoadOlder} />
                   )}
                   {messages.length > 0 ? (
                     messages.map((entry) => {

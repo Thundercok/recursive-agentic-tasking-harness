@@ -71,3 +71,9 @@ export function prependOlderPage(
 ): readonly RawLogEntry[] {
   return [...olderThan(older, first), ...shown];
 }
+
+/** The "older turns" button's words: how many are not shown yet, and how many one press shows. */
+export function olderTurnsLabel(olderTurns: number, loading: boolean, pageSize = 40): string {
+  if (loading) return 'Loading older turns…';
+  return `${olderTurns.toLocaleString()} older ${olderTurns === 1 ? 'turn' : 'turns'} · show ${Math.min(pageSize, olderTurns)} more`;
+}

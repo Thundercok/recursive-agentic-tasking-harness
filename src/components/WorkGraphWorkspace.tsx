@@ -72,7 +72,6 @@ import {
   type ArchiveStateMutation,
   type BoardProjectPayload,
   type LayoutEdge,
-  type RawLogEntry,
   type RepoAntiClutterResult,
   type RepoWorkGraph,
   type SubtaskDraft,
@@ -421,7 +420,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const [reading, setReading] = useState(() => createWikiHistory());
   const [projectMapByRepo, setProjectMapByRepo] = useState<Record<string, ProjectMapPayload>>({});
   const [loadedArchiveText, setLoadedArchiveText] = useState<
-    Record<string, { content: string; messages?: RawLogEntry[]; loading: boolean }>
+    Record<string, { content: string; loading: boolean }>
   >({});
 
   // --- Composer / Setup / CLI Drawer (persisted across F5) ---
@@ -810,7 +809,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   }, [classifiedByRepo]);
 
   // --- Lazy Chat Logs ---
-  const { logs: loadedLogs, kept: keptTurns, load: loadChat, loadOlder: loadOlderTurns } = useChatLogs(effectiveLive, allNodesFlat);
+  const {
+    logs: loadedLogs,
+    kept: keptTurns,
+    load: loadChat,
+    loadOlder: loadOlderTurns,
+    read: readChat,
+  } = useChatLogs(effectiveLive, allNodesFlat);
 
   const readOnRest = useCallback(
     (node: WorkNode) => ({
@@ -1088,8 +1093,20 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     [allShelvedAcrossRepos, inspectedShelvedKey]
   );
 
+  // A shelved rat chat is read like an open one (its last 40 turns, then "N older turns" a page at a time).
+  const shelvedChatId = inspectedShelvedItem?.node ? inspectedShelvedItem.entryId : null;
+  const shelvedChatRepo = inspectedShelvedItem?.node ? inspectedShelvedItem.repoId : null;
   useEffect(() => {
-    if (!inspectedShelvedItem) return;
+    if (!shelvedChatId || shelvedChatRepo === null || !liveAvailable) return;
+    void readChat(shelvedChatId, shelvedChatRepo);
+  }, [liveAvailable, readChat, shelvedChatId, shelvedChatRepo]);
+  const handleLoadOlderShelved = useCallback(() => {
+    if (shelvedChatId && shelvedChatRepo !== null) void loadOlderTurns(shelvedChatId, shelvedChatRepo);
+  }, [loadOlderTurns, shelvedChatId, shelvedChatRepo]);
+  const shelvedChatLog = shelvedChatId ? loadedLogs[shelvedChatId] : undefined;
+
+  useEffect(() => {
+    if (!inspectedShelvedItem || inspectedShelvedItem.node) return;
     if (inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]) return;
     if (!liveAvailable) return;
     const targetKey = inspectedShelvedItem.key;
@@ -1098,17 +1115,6 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     setLoadedArchiveText((prev) => ({ ...prev, [targetKey]: { content: '', loading: true } }));
     void (async () => {
       try {
-        if (inspectedShelvedItem.node) {
-          const chat = await apiFetch(
-            `/api/rat/chat?project=${encodeURIComponent(inspectedShelvedItem.repoId)}&chatId=${encodeURIComponent(id)}`
-          );
-          const data = chat.ok ? ((await chat.json()) as { messages?: WorkNode['rawLog'] }) : {};
-          setLoadedArchiveText((prev) => ({
-            ...prev,
-            [targetKey]: { content: '', messages: data.messages ?? [], loading: false },
-          }));
-          return;
-        }
         const res = await apiFetch(
           `/api/rat/archive/read?source=${encodeURIComponent(src)}&id=${encodeURIComponent(id)}&maxChars=8000`
         );
@@ -2994,9 +3000,16 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
           <PastChatView
             title={inspectedShelvedItem.title || inspectedShelvedItem.entryId}
             about={`${inspectedShelvedItem.source} · ${inspectedShelvedItem.repoId}`}
-            messages={loadedArchiveText[inspectedShelvedItem.key]?.messages ?? []}
+            messages={shelvedChatLog?.messages ?? []}
             text={inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]?.content || ''}
-            empty={loadedArchiveText[inspectedShelvedItem.key]?.loading ? 'Loading chat…' : 'No transcript stored.'}
+            empty={
+              (shelvedChatId ? shelvedChatLog?.loading ?? liveAvailable : loadedArchiveText[inspectedShelvedItem.key]?.loading)
+                ? 'Loading chat…'
+                : 'No transcript stored.'
+            }
+            olderTurns={shelvedChatLog?.firstTurn ?? 0}
+            loadingOlder={Boolean(shelvedChatLog?.loadingOlder)}
+            onLoadOlder={shelvedChatId ? handleLoadOlderShelved : undefined}
             agent={inspectedShelvedItem.source}
             files={inspectedShelvedItem.node?.files.map((f) => f.path) ?? []}
             onClose={() => setInspectedShelvedKey(null)}

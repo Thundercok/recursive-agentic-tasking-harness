@@ -189,5 +189,5 @@ export function useChatLogs(live: boolean, nodes: readonly WorkNode[]) {
     }
   }, [live, nodes, read]);
 
-  return { logs, kept, load, loadOlder };
+  return { logs, kept, load, loadOlder, read };
 }

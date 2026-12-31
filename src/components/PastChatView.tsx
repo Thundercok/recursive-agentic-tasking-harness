@@ -4,6 +4,7 @@ import { agentName } from '../engine/turnSetup';
 import type { RawLogEntry } from '../engine/workGraph';
 import { useEscapeLayer } from '../hooks/useEscapeLayer';
 import { MarkdownPreview } from './MarkdownPreview';
+import { OlderTurnsButton } from './OlderTurnsButton';
 
 interface PastChatViewProps {
   title: string;
@@ -21,16 +22,55 @@ interface PastChatViewProps {
   /** Restore, Mark done, Bin. */
   actions: ReactNode;
   onClose: () => void;
+  /** Turns before the first one shown (a long chat): "N older turns" reads them a page at a time. */
+  olderTurns?: number;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 
 /** A chat that is over, to read: it looks like an open one, and opens at its end. */
-export function PastChatView({ title, about, messages, text, empty, agent, files, style, actions, onClose }: PastChatViewProps) {
+export function PastChatView({
+  title,
+  about,
+  messages,
+  text,
+  empty,
+  agent,
+  files,
+  style,
+  actions,
+  onClose,
+  olderTurns = 0,
+  loadingOlder = false,
+  onLoadOlder,
+}: PastChatViewProps) {
   useEscapeLayer(true, ESCAPE_PRIORITY.pastChat, onClose);
   const box = useRef<HTMLDivElement>(null);
   const last = messages.at(-1)?.id;
   useLayoutEffect(() => {
     if (box.current && last) box.current.scrollTop = box.current.scrollHeight;
   }, [last]);
+
+  // An older page goes in front: keep the turn the user was reading where it was.
+  const olderRestoreRef = useRef<{ firstId: string | undefined; fromBottom: number } | null>(null);
+  const handleLoadOlder = () => {
+    if (!onLoadOlder || loadingOlder) return;
+    const el = box.current;
+    olderRestoreRef.current = { firstId: messages[0]?.id, fromBottom: el ? el.scrollHeight - el.scrollTop : 0 };
+    onLoadOlder();
+  };
+  const first = messages[0]?.id;
+  useLayoutEffect(() => {
+    const pending = olderRestoreRef.current;
+    if (!pending) return;
+    const el = box.current;
+    if (first !== pending.firstId) {
+      olderRestoreRef.current = null;
+      if (el) el.scrollTop = el.scrollHeight - pending.fromBottom;
+    } else if (!loadingOlder) {
+      olderRestoreRef.current = null; // nothing came
+    }
+  }, [first, loadingOlder]);
   return (
     <aside
       aria-label={`Past chat ${title}`}
@@ -62,6 +102,9 @@ export function PastChatView({ title, about, messages, text, empty, agent, files
               ))}
             </ul>
           </details>
+        )}
+        {olderTurns > 0 && onLoadOlder && messages.length > 0 && (
+          <OlderTurnsButton olderTurns={olderTurns} loading={loadingOlder} onClick={handleLoadOlder} />
         )}
         {messages.map((m) =>
           m.role === 'user' ? (
