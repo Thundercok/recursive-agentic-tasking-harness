@@ -58,7 +58,7 @@ def _converted(picture: Path, images_dir: Path) -> Path | None:
 
                 with Image.open(picture) as im:
                     im.save(png, "PNG")
-            except Exception:  # not a picture Pillow can read (a HEIC without a plugin, a broken file)
+            except (OSError, ValueError, SyntaxError):  # not a picture Pillow reads (HEIC with no plugin, broken file)
                 return None
         return keep(png, images_dir) if png.is_file() else None
 
