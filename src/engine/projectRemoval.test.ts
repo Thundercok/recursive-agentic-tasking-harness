@@ -50,6 +50,7 @@ test('unbin says what became of a transcript Delete had moved to the Trash', () 
   assert.match(unbinToast('A', 'restored'), /back from the Trash/);
   assert.match(unbinToast('A', 'gone'), /no longer in the Trash/);
   assert.match(unbinToast('A', 'kept'), /copy in the Trash stays/);
+  assert.match(unbinToast('A', 'nowhere'), /no longer there, so it stays in the Trash/);
 });
 
 test('removing a project hides and unpins it, trashes its chats and opens another project', () => {

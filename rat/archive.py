@@ -719,8 +719,10 @@ def trash_entry(
     except OSError as exc:
         return {"ok": False, "error": f"Could not move it to the trash: {exc}"}
     key = canonical_archive_key(source, entry_id)
+    # `rel` (under the source's folder) is where Unbin puts it back, so that it follows a state folder that moved
     record_trashed(r.rat_state, [key, *also_keys], {
         "kind": kind, "from": origin, "to": "" if kind == "windows" else dest,
+        "source": source, "rel": target.relative_to(root).as_posix(),
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     })
     bin_entry(key, roots=r)
@@ -728,7 +730,8 @@ def trash_entry(
 
 
 def _move_back(src: Path, dst: Path) -> bool:
-    """Move `src` to `dst` unless something is at `dst` already (never overwrites); False when it is taken."""
+    """Move `src` to `dst` unless something is at `dst` already (never overwrites); False when it is taken. The caller
+    has checked that `dst` is under a source folder that is there, so only folders inside it are made."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.is_dir():
         if dst.exists() or dst.is_symlink():
@@ -804,26 +807,67 @@ def _find_in_recycle_bin(origin: Path, bins: Sequence[Path]) -> tuple[Path, Path
     return (best[1], best[2]) if best else None
 
 
-def restore_trashed(record: dict[str, str], *, recycle_bins: Sequence[Path] | None = None) -> str:
-    """Put a file Delete moved to the trash back where it was: "restored"; "back" when it is there already; "kept" when
-    another file now has its place (nothing is overwritten, the trash copy stays); "gone" when the trash no longer
-    has it."""
-    origin = Path(record.get("from") or "")
-    if not record.get("from"):
+_TRASH_SOURCES: tuple[ArchiveSource, ...] = ("claude", "antigravity", "rat_state")
+
+
+def _place_now(record: dict[str, str], roots: ArchiveRoots) -> Path | None:
+    """Where a trashed file goes back to now: its place under the current folder of its source (the state folder or an
+    app's folder may have moved since). An older note has no `rel`; its archive key says the same. None when that
+    folder is not there (nothing is made outside it) or the note names no place under one."""
+    src, rel = record.get("source") or "", record.get("rel") or ""
+    if src not in _TRASH_SOURCES or not rel:
+        src, rel = "", ""
+        for k in (record.get("keys") or "").split("\n"):
+            s, sep, eid = k.partition(":")
+            if sep and s in _TRASH_SOURCES and eid.strip("/"):
+                src, rel = s, eid.strip("/")
+                if s == "antigravity":  # Delete moved the conversation's folder
+                    rel = Path(rel).parts[0]
+                break
+    if src and rel:
+        relp = Path(rel)
+        if relp.is_absolute() or ".." in relp.parts:
+            return None
+        root = _root_for(src, roots)  # type: ignore[arg-type]
+        return root / relp if root.is_dir() else None
+    old = Path(record.get("from") or "")
+    for source in _TRASH_SOURCES:
+        root = _root_for(source, roots)
+        try:
+            old.relative_to(root)
+        except ValueError:
+            continue
+        return old if root.is_dir() else None
+    return None
+
+
+def restore_trashed(
+    record: dict[str, str], *, roots: ArchiveRoots | None = None, recycle_bins: Sequence[Path] | None = None
+) -> str:
+    """Put a file Delete moved to the trash back where it belongs now: "restored"; "back" when it is there already;
+    "kept" when another file now has its place (nothing is overwritten, the trash copy stays); "gone" when the trash
+    no longer has it; "nowhere" when the folder it came from is no longer there (the trash copy stays, no folder is
+    made outside the current state and app folders)."""
+    if not record.get("from") and not record.get("rel"):
         return "gone"
+    old = Path(record.get("from") or "")  # where the trash says it came from (the Recycle Bin finds it by that)
     kind = record.get("kind") or ""
     info: Path | None = None
     if kind == "windows":
-        found = _find_in_recycle_bin(origin, _recycle_bin_roots(origin) if recycle_bins is None else recycle_bins)
-        if found is None:
-            return "back" if origin.exists() else "gone"
-        src, info = found
+        found = _find_in_recycle_bin(old, _recycle_bin_roots(old) if recycle_bins is None else recycle_bins)
+        src = found[0] if found else None
+        info = found[1] if found else None
     else:
-        src = Path(record.get("to") or "")
-        if not record.get("to") or not (src.exists() or src.is_symlink()):
-            return "back" if origin.exists() else "gone"
-        if kind == "freedesktop":
+        src = Path(record.get("to") or "") if record.get("to") else None
+        if src is not None and not (src.exists() or src.is_symlink()):
+            src = None
+        if src is not None and kind == "freedesktop":
             info = src.parent.parent / "info" / f"{src.name}.trashinfo"
+    origin = _place_now(record, roots or default_roots())
+    if src is None:
+        return "back" if origin is not None and origin.exists() else "gone"
+    if origin is None:
+        return "nowhere"
     if origin.exists() or origin.is_symlink():
         return "kept"
     try:
@@ -849,7 +893,7 @@ def unbin_entry(key: str, *, roots: ArchiveRoots | None = None, recycle_bins: Se
     record = take_trashed(r.rat_state, key)
     out: dict = {}
     if record is not None:
-        out["transcript"] = restore_trashed(record, recycle_bins=recycle_bins)
+        out["transcript"] = restore_trashed(record, roots=r, recycle_bins=recycle_bins)
         for other in record.get("keys", "").split("\n"):
             if other and other != key:
                 unbin_archive_item(r.rat_state, other)

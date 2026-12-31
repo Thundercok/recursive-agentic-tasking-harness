@@ -72,12 +72,14 @@ export function removeProjectToast(displayName: string, moved: number, binnedOnl
 }
 
 /** What Unbin did with a transcript Delete had moved to the Trash (the server's `transcript`). */
-export type UnbinTranscript = 'restored' | 'back' | 'kept' | 'gone';
+export type UnbinTranscript = 'restored' | 'back' | 'kept' | 'gone' | 'nowhere';
 
 export function unbinToast(title: string, transcript?: string): string {
   if (transcript === 'restored') return `Unbinned "${title}"; its transcript is back from the Trash.`;
   if (transcript === 'kept')
     return `Unbinned "${title}". Another file has taken its transcript's place, so the copy in the Trash stays there.`;
   if (transcript === 'gone') return `Unbinned "${title}", but its transcript is no longer in the Trash.`;
+  if (transcript === 'nowhere')
+    return `Unbinned "${title}", but the folder its transcript came from is no longer there, so it stays in the Trash.`;
   return `Unbinned "${title}".`;
 }

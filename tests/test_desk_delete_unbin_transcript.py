@@ -132,11 +132,13 @@ def test_from_the_recycle_bin_the_newest_copy_of_that_path_comes_back(tmp_path):
     _recycle_pair(sid, "BBBBBB", str(origin), "newer\n", 200)
     _recycle_pair(sid, "CCCCCC", str(tmp_path / "other.jsonl"), "other\n", 300)
     rec = {"kind": "windows", "from": str(origin), "to": ""}
-    assert restore_trashed(rec, recycle_bins=[sid]) == "restored"
+    (tmp_path / "state").mkdir()
+    roots = ArchiveRoots(claude=tmp_path / "c", antigravity=tmp_path / "a", rat_state=tmp_path / "state", docs=tmp_path / "d")
+    assert restore_trashed(rec, roots=roots, recycle_bins=[sid]) == "restored"
     assert origin.read_text(encoding="utf-8") == "newer\n"
     assert not (sid / "$RBBBBBB.jsonl").exists() and not (sid / "$IBBBBBB.jsonl").exists()
     assert (sid / "$RAAAAAA.jsonl").is_file() and (sid / "$RCCCCCC.jsonl").is_file()
-    assert restore_trashed(rec, recycle_bins=[sid]) == "kept"  # the older copy never replaces it
+    assert restore_trashed(rec, roots=roots, recycle_bins=[sid]) == "kept"  # the older copy never replaces it
     origin.unlink()
     (sid / "$RAAAAAA.jsonl").unlink()
-    assert restore_trashed(rec, recycle_bins=[sid]) == "gone"
+    assert restore_trashed(rec, roots=roots, recycle_bins=[sid]) == "gone"
