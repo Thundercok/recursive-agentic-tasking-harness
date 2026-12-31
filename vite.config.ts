@@ -2,6 +2,8 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import path from 'node:path';
+import { precompressAssets } from './server/hashedAssets.ts';
 
 export default defineConfig({
   plugins: [
@@ -54,6 +56,18 @@ export default defineConfig({
         type: 'module',
       },
     }),
+    {
+      // br and gzip copies of the hashed JS/CSS, made once here instead of per request (server/hashedAssets.ts).
+      name: 'rat-precompress-assets',
+      apply: 'build',
+      enforce: 'post',
+      async writeBundle(options, bundle) {
+        const dir = options.dir ?? path.resolve('dist-web');
+        const t = await precompressAssets(dir, Object.keys(bundle));
+        const kib = (n: number) => `${(n / 1024).toFixed(0)} KiB`;
+        console.log(`precompressed ${t.files} assets: ${kib(t.raw)} → br ${kib(t.br)}, gzip ${kib(t.gzip)}`);
+      },
+    },
   ],
   server: {
     host: '0.0.0.0',

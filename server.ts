@@ -21,6 +21,7 @@ import { registerNowPlayingRoutes } from './server/nowPlayingRoutes.ts';
 import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from './server/stubMode.ts';
 import { requestGuard } from './server/requestGuard.ts';
 import { compression } from './server/compression.ts';
+import { hashedAssets, IMMUTABLE_CACHE, isHashedAsset } from './server/hashedAssets.ts';
 import { apiTokenFromEnv, apiTokenGuard, exposureNotice, openBindRefusal } from './server/apiToken.ts';
 import { killAllGroups } from './server/childGroups.ts';
 import { APP_VERSION } from './server/appVersion.ts';
@@ -263,6 +264,9 @@ export class ErrorOverlay extends HTMLElement {}
           `Production bundle missing at ${distIndex}. Run "bun run build" (or npm run build) before starting the server.`
         );
       }
+      // Hashed build files: their br/gzip copies made at build time, kept for a year (the name changes with the content).
+      app.use(hashedAssets(distDir));
+      const assetsDir = path.join(distDir, 'assets');
       app.use(
         express.static(distDir, {
           setHeaders(res, filePath) {
@@ -272,6 +276,8 @@ export class ErrorOverlay extends HTMLElement {}
               filePath.endsWith(`${path.sep}registerSW.js`)
             ) {
               res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            } else if (isHashedAsset(assetsDir, filePath)) {
+              res.setHeader('Cache-Control', IMMUTABLE_CACHE);
             }
           },
         })
