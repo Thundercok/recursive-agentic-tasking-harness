@@ -1,4 +1,4 @@
-"""Clean old raw logs, backups, cache_dedup, and orphan worktrees (`rat clean`).
+"""Clean old raw logs, backups, cache_dedup, images, unused Desk attachments, and orphan worktrees (`rat clean`).
 
 Leaf module: imports only stdlib + `rat.turn_spec`. Never deletes chats, runlog, quotas, or settings.
 """
@@ -81,11 +81,42 @@ def _protected_paths(state_dir: Path, cutoff: float) -> set[Path]:
     return keep
 
 
+def _old_unused_attachments(state_dir: Path, cutoff: float) -> list[Item]:
+    """Files attached in the Web Desk (`attachments/`) older than `cutoff` whose name no saved chat (`sessions/`) and
+    no live turn (`turns/`) mentions: a chat that names one may be read again (/replay, a retry)."""
+    d = state_dir / "attachments"
+    if not d.is_dir():
+        return []
+    old: list[Item] = []
+    for fp in d.iterdir():
+        try:
+            st = fp.stat()
+        except OSError:
+            continue
+        if fp.is_file() and st.st_mtime < cutoff:
+            old.append(Item(path=fp, bytes=st.st_size, why="attachments", mtime=st.st_mtime))
+    if not old:
+        return []
+    names = {it.path.name for it in old}
+    used: set[str] = set()
+    for sub, pattern in (("sessions", "**/*.jsonl"), ("turns", "**/*")):
+        for f in (state_dir / sub).glob(pattern) if (state_dir / sub).is_dir() else ():
+            try:
+                text = f.read_text(encoding="utf-8", errors="ignore") if f.is_file() else ""
+            except OSError:
+                continue
+            used.update(n for n in names - used if n in text)
+            if used == names:
+                return []
+    return [it for it in old if it.path.name not in used]
+
+
 def find_old(state_dir: Path, days: int = 14, now: float | None = None) -> list[Item]:
-    """List old files in `raw/`, `backups/`, `cache_dedup/` and `images/` older than `days`."""
+    """List old files in `raw/`, `backups/`, `cache_dedup/` and `images/` older than `days`, and attachments as old
+    that no chat mentions."""
     cutoff = (now if now is not None else time.time()) - days * 86400
     keep = _protected_paths(state_dir, cutoff)
-    items: list[Item] = []
+    items: list[Item] = _old_unused_attachments(state_dir, cutoff)
     for sub, why in (("raw", "raw"), ("backups", "backups"), ("cache_dedup", "cache_dedup"), ("images", "images")):
         d = state_dir / sub
         if not d.is_dir():

@@ -37,13 +37,28 @@ def post_rat_images(payload: dict) -> None:
         print(json.dumps({"ok": True, "path": str(kept), "name": kept.name}))
 
 
+# What a file name can't hold on Windows, macOS or Linux: path separators, <>:"|?* and control characters.
+_UNSAFE_NAME = r'[<>:"/\\|?*\x00-\x1f\x7f]+'
+_STEM_BYTES = 150  # with the hash and the extension the name stays under the usual 255-byte limit
+
+
+def _safe_stem(stem: str) -> str:
+    """The file's own name with its letters (any script), without what a file system refuses; "file" when nothing
+    is left."""
+    import re, unicodedata
+    stem = re.sub(_UNSAFE_NAME, "_", unicodedata.normalize("NFC", stem)).strip(" ._-")
+    while len(stem.encode("utf-8")) > _STEM_BYTES:
+        stem = stem[:-1]
+    return stem.rstrip(" ._-") or "file"
+
+
 def post_rat_files(payload: dict) -> None:
     """POST /api/rat/files."""
-    import base64, hashlib, json, re, time
+    import base64, hashlib, json, os, tempfile
     from pathlib import Path
     from rat.config import load_config
     ALLOWED = {".doc", ".docx", ".pdf", ".xlsx", ".xls", ".csv", ".tsv", ".txt", ".md", ".json", ".rtf", ".odt"}
-    raw_name = Path(str(payload.get("filename") or "file")).name
+    raw_name = Path(str(payload.get("filename") or "file").replace("\\", "/")).name
     ext = Path(raw_name).suffix.lower()
     if ext not in ALLOWED:
         print(json.dumps({"ok": False, "error": f"Unsupported file type: {ext or raw_name}"}))
@@ -52,14 +67,24 @@ def post_rat_files(payload: dict) -> None:
     if not data:
         print(json.dumps({"ok": False, "error": "Empty file."}))
         return
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(raw_name).stem).strip("._-")[:80] or "file"
-    tag = hashlib.sha256(data[:4096] + str(len(data)).encode()).hexdigest()[:8]
+    # The same bytes are the same file, whatever it is called this time: each attach used to write a new copy.
+    tag = hashlib.sha256(data).hexdigest()[:16]
     out_dir = load_config().state_dir / "attachments"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_name = f"{time.strftime('%Y%m%d-%H%M%S')}-{tag}-{stem}{ext}"
-    dest = out_dir / out_name
-    dest.write_bytes(data)
-    print(json.dumps({"ok": True, "path": str(dest), "name": raw_name, "size": len(data)}))
+    dest = next((f for f in sorted(out_dir.glob(f"{tag}-*")) if f.is_file() and f.stat().st_size == len(data)), None)
+    if dest is not None:
+        os.utime(dest)  # attached again: `rat clean` counts its age from now
+    else:
+        dest = out_dir / f"{tag}-{_safe_stem(Path(raw_name).stem)}{ext}"
+        fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".upload-")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, dest)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+    print(json.dumps({"ok": True, "path": str(dest), "name": raw_name, "size": len(data)}, ensure_ascii=False))
 
 
 def get_rat_archive(payload: dict) -> None:

@@ -95,7 +95,7 @@ rat --help                   # full CLI reference
 | `rat job run\|list\|cancel` | Long-running commands that outlive a turn and report back to their chat |
 | `rat eval ...` | Benchmark bug-fix tasks in `evals/tasks` across variants |
 | `rat slim-chats` | Move oversized (>2 MB) diffs from old chat files into `raw/` patches |
-| `rat clean [--days N] [--yes]` | Remove old raw logs, backups, and `cache_dedup` files (dry-run by default) |
+| `rat clean [--days N] [--yes]` | Remove old raw logs, backups, `cache_dedup` files, images, and Desk attachments no chat mentions (dry-run by default) |
 
 ### Where Tasks Edit Files
 
