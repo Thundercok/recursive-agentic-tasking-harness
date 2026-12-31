@@ -52,6 +52,9 @@ def main(argv: list[str]) -> int:
     finally:
         done.set()
         writer.close()
+        # Last, after TurnFinished is written: a reader that finds no pid file and no TurnFinished takes the host for
+        # dead and reports the turn as failed (runtime._tail's HOST_GONE). So for a moment after TurnFinished the pid
+        # file is still there; readers go by TurnFinished, and the one that settles the turn removes it too.
         if pid_path is not None:
             try:
                 pid_path.unlink()

@@ -61,6 +61,10 @@ def test_host_writes_the_turn_from_start_to_finish(host_env):
     assert fin.outcome.response_text == "ok"
     turns = store.load_turns(Path(spec.project_dir), chat_id="c1")
     assert [t.prompt for t in turns] == ["say hi"]  # appended once
+    # The host removes its pid file just after TurnFinished, never before (rat/turn_host.py says why): wait for it.
+    t0 = time.monotonic()
+    while Path(spec.pid_path).exists() and time.monotonic() - t0 < 10:
+        time.sleep(0.02)
     assert not Path(spec.pid_path).exists()  # gone once the turn has ended
 
 
