@@ -238,16 +238,22 @@ def post_rat_vitals_sync(payload: dict) -> None:
     from rat.store import WorkspaceStore
     from rat.agy_usage import sync_claude_to_store, sync_to_store
     from rat.turns_left import turns_left
+    from concurrent.futures import ThreadPoolExecutor
     cfg = load_config()
     store = WorkspaceStore(cfg)
     synced = {}
     errors = {}
+    # The two probes (`agy -p /usage`, a one-word `claude -p`) wait on two separate programs: asked side by side, the
+    # Sync button waits for the slower one, not for both one after the other (up to 20 + 30 s).
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        agy = pool.submit(sync_to_store, store, timeout=20.0)
+        claude = pool.submit(sync_claude_to_store, store, timeout=30.0)
     try:
-        synced.update({k: list(v) for k, v in sync_to_store(store, timeout=20.0).items()})
+        synced.update({k: list(v) for k, v in agy.result().items()})
     except Exception as exc:
         errors["agy"] = str(exc) or type(exc).__name__
     try:
-        c_res = sync_claude_to_store(store, timeout=30.0)
+        c_res = claude.result()
         if c_res is not None:
             synced["claude"] = list(c_res)
     except Exception as exc:

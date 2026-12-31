@@ -8,6 +8,9 @@ import { defaultTreeRunnerManager } from './treeRunnerManager.ts';
 import { getRatReadCache } from './ratReadCache.ts';
 import { openChatOf } from './openChat.ts';
 
+/** What a quota sync changes: the turns left (vitals) and the status drawer, whose route reads the quotas. */
+export const VITALS_SYNC_KEYS = ['rat-vitals', 'rat-core-status'] as const;
+
 const STATUS_TTL_MS = 2500;
 const VITALS_TTL_MS = 4000;
 
@@ -269,11 +272,13 @@ export function registerRatDiagnosticsStatusRoutes(
   });
 
   // Live quota sync for both Antigravity (`agy -p /usage`) and Claude (`claude -p ok`), returning fresh turns left.
+  // Its own process, not a Desk worker: the slower probe may take 30 s, over what a worker is held for (20 s).
+  // It changes the saved quotas only, so it drops the reads that show them (vitals, and status with its route) once,
+  // when it is done, and the line, boards and chats stay cached.
   app.post('/api/rat/vitals/sync', async (_req, res) => {
-    cache.invalidateAll();
     const script = deskRoute('status.post_rat_vitals_sync');
     const result = await runRatCorePython(script, {}, 40000);
-    cache.invalidateAll();
+    cache.invalidate(VITALS_SYNC_KEYS);
     if (!result.ok) {
       res.json({ available: false, reason: result.reason, usage: [] });
       return;
