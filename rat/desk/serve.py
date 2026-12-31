@@ -126,7 +126,11 @@ def serve() -> int:
     # The protocol gets its own copies of fds 0 and 1. Then fd 1 points at stderr and fd 0 at /dev/null, so a child
     # process, a thread printing after its request, or a route reading stdin can never touch the protocol.
     proto_in = os.fdopen(os.dup(0), "r", encoding="utf-8", newline="\n")
-    proto_out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+    # A file name that is not UTF-8 (Linux) reaches Python with lone surrogates; a strict stream raised on it and the
+    # worker died on every such answer. backslashreplace writes one as "\udcff", which inside a JSON string is the
+    # JSON escape for the same character: what ensure_ascii would have written (and what a route run as its own
+    # process prints, rat/desk/__main__.py).
+    proto_out = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="backslashreplace", newline="\n")
     os.dup2(2, 1)
     null = os.open(os.devnull, os.O_RDONLY)
     os.dup2(null, 0)

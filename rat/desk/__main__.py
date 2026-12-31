@@ -20,6 +20,11 @@ def main(argv: list[str]) -> int:
     except LookupError as exc:
         print(exc, file=sys.stderr)
         return 2
+    # A lone surrogate (a file name that is not UTF-8) is written as its JSON escape "\udcff", not an error: the
+    # strict stdout PYTHONIOENCODING=utf-8 gives made a route's print raise, and the route answered nothing at all.
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(errors="backslashreplace")
     fn(json.loads(sys.stdin.read() or "{}"))
     return 0
 
