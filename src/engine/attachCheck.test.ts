@@ -18,7 +18,7 @@ describe('attach check before upload', () => {
     const msg = refusedAttachmentsMessage(refused);
     assert.match(msg, /^Can't attach "deck\.pptx": \.pptx is not a type the Desk can attach; "bundle\.zip": \.zip is not/);
     assert.match(msg, /and 1 more/);
-    assert.match(msg, /allowed: images, PDF, Word/);
+    assert.match(msg, /allowed: images \(HEIC and TIFF included\), PDF, Word/);
   });
 
   it('refuses a file over the server limit before uploading it, and says the size and the limit', () => {

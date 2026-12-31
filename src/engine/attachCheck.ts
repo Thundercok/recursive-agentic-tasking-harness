@@ -87,7 +87,7 @@ export function sortAttachments<T extends AttachCandidate>(files: readonly T[]):
 /** One toast line for the refused files, or '' when none was refused. */
 export function refusedAttachmentsMessage(refused: readonly RefusedAttachment[]): string {
   if (refused.length === 0) return '';
-  const allowed = 'images (HEIC and TIFF too), PDF, Word, Excel, CSV/TSV, text, Markdown, JSON, RTF, ODT';
+  const allowed = 'images (HEIC and TIFF included), PDF, Word, Excel, CSV/TSV, text, Markdown, JSON, RTF, ODT';
   const shown = refused.slice(0, 2).map((r) => `"${r.name}": ${r.reason}`);
   const more = refused.length > 2 ? `; and ${refused.length - 2} more` : '';
   const typeNote = refused.some((r) => r.reason.includes('not a type')) ? ` (allowed: ${allowed})` : '';
