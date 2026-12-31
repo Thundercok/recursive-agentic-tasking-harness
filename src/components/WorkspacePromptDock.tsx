@@ -32,6 +32,8 @@ import {
 import { ModelPicker, type PickedSetup } from './ModelPicker';
 import { SetupLine } from './SetupLine';
 import { SlashCommandMenu } from './SlashCommandMenu';
+import { ATTACH_ACCEPT } from '../engine/attachCheck';
+
 
 const DRAFT_STORAGE_PREFIX = 'rat_dock_draft:';
 const DRAFT_SAVE_DEBOUNCE_MS = 250;
@@ -1044,7 +1046,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,.heic,.heif,.tif,.tiff,.doc,.docx,.pdf,.xlsx,.xls,.csv,.tsv,.txt,.md,.json,.rtf,.odt"
+                accept={ATTACH_ACCEPT}
                 multiple
                 className="hidden"
                 onChange={(e) => {

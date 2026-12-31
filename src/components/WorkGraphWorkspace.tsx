@@ -123,6 +123,7 @@ import {
   type ExternalDraftUpdate,
   type WorkspacePromptDockHandle,
 } from './WorkspacePromptDock';
+import { isImageCandidate, refusedAttachmentsMessage, sortAttachments } from '../engine/attachCheck';
 
 const ArtifactViewer = lazy(() =>
   import('./ArtifactViewer').then((m) => ({ default: m.ArtifactViewer }))
@@ -234,26 +235,6 @@ const SELECTED_MODEL_KEY = 'rat_selected_model';
 const DEEP_CHAT_CARD_W = 288;
 const RIGHT_RAIL_INSET = 16;
 const RAIL_W = 220;
-
-// Photos the browser may not type as image/* (HEIC on Windows comes as application/octet-stream); rat converts them.
-const CONVERTED_IMAGE_EXTS = ['.heic', '.heif', '.tif', '.tiff'];
-const isImageFile = (f: File) =>
-  f.type.startsWith('image/') || CONVERTED_IMAGE_EXTS.some((ext) => (f.name || '').toLowerCase().endsWith(ext));
-
-const ALLOWED_DOC_EXTS = [
-  '.doc',
-  '.docx',
-  '.pdf',
-  '.xlsx',
-  '.xls',
-  '.csv',
-  '.tsv',
-  '.txt',
-  '.md',
-  '.json',
-  '.rtf',
-  '.odt',
-];
 
 function readLocal(key: string): string | null {
   try {
@@ -1439,15 +1420,14 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const handleAttachDockImages = useCallback(
     async (files: File[]) => {
-      const accepted = files.filter((f) => {
-        const lower = (f.name || '').toLowerCase();
-        return isImageFile(f) || ALLOWED_DOC_EXTS.some((ext) => lower.endsWith(ext));
-      });
+      // A file the Desk can't take (type, size) says so by name, for a drop and for the file picker alike.
+      const { accepted, refused } = sortAttachments(files);
+      if (refused.length > 0) showToast(refusedAttachmentsMessage(refused));
       if (accepted.length === 0) return;
       setUploadingImage(true);
       try {
         for (const file of accepted) {
-          const isImg = isImageFile(file);
+          const isImg = isImageCandidate(file);
           const dataUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result || ''));
