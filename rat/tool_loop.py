@@ -29,7 +29,8 @@ from rat.adapters.base import (
 )
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are a coding assistant. read_file, edit_file, write_file and search are limited to the workspace; "
+    "You are a coding assistant. read_file, edit_file, write_file and search are limited to the workspace "
+    "(read_file also reads the files the user attached, at the absolute paths given); "
     "run_command runs a shell command in the workspace folder, only for allow-listed programs (tests, builds, "
     "git status/diff/log, ls, cat, grep and the like), and is not sandboxed. "
     "Only claim actions you actually performed with tool results."
@@ -37,7 +38,8 @@ DEFAULT_SYSTEM_PROMPT = (
 
 READ_ONLY_SYSTEM_PROMPT = (
     "You are a coding assistant with read-only tools scoped to the workspace. "
-    "Use read_file and search to inspect files. You cannot change files or run commands. "
+    "Use read_file and search to inspect files; read_file also reads the files the user attached, at the absolute "
+    "paths given. You cannot change files or run commands. "
     "Only claim actions you actually performed with tool results."
 )
 
@@ -50,11 +52,12 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read a text file inside the workspace.",
+            "description": "Read a text file inside the workspace, or a file the user attached (absolute path).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Relative path inside the workspace."},
+                    "path": {"type": "string", "description": "Relative path inside the workspace, or the absolute "
+                                                              "path of an attached file."},
                     "start_line": {"type": "integer", "description": "1-based start line (optional)."},
                     "end_line": {"type": "integer", "description": "1-based inclusive end line (optional)."},
                 },
@@ -195,6 +198,29 @@ def _resolve_in_workdir(workdir: Path, rel_path: str) -> Path:
     return target
 
 
+def attachment_read_roots() -> tuple[Path, ...]:
+    """Where the Desk keeps what the user attached (rat.desk.archive): read_file may read there, nothing may write."""
+    from rat.config import default_state_dir
+    state = default_state_dir()
+    return (state / "attachments", state / "images")
+
+
+def _resolve_for_read(workdir: Path, rel_path: str, read_roots: tuple[Path, ...]) -> Path:
+    """A path in the workspace, or an absolute path to a file inside one of `read_roots` (after links are followed,
+    so `..` or a link cannot lead out of them)."""
+    try:
+        return _resolve_in_workdir(workdir, rel_path)
+    except ValueError:
+        cand = Path((rel_path or "").strip())
+        if cand.is_absolute():
+            target = cand.resolve()
+            for root in read_roots:
+                real_root = root.resolve()
+                if target != real_root and target.is_relative_to(real_root):
+                    return target
+        raise
+
+
 def _tool_detail(call: ToolCall) -> str:
     args = call.arguments
     if call.name in ("read_file", "edit_file", "write_file"):
@@ -208,8 +234,10 @@ def _tool_detail(call: ToolCall) -> str:
     return ""
 
 
-def _exec_read_file(workdir: Path, args: dict[str, Any]) -> tuple[str, bool, int, int]:
-    target = _resolve_in_workdir(workdir, str(args.get("path") or ""))
+def _exec_read_file(
+    workdir: Path, args: dict[str, Any], read_roots: tuple[Path, ...] = ()
+) -> tuple[str, bool, int, int]:
+    target = _resolve_for_read(workdir, str(args.get("path") or ""), read_roots)
     if not target.is_file():
         return f"error: file not found: {args.get('path')}", False, 0, 0
     lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -581,11 +609,14 @@ def execute_tool(
     *,
     cancel_event: threading.Event | None = None,
     max_seconds: float = DEFAULT_CMD_TIMEOUT,
+    read_roots: tuple[Path, ...] | None = None,
 ) -> tuple[str, bool, int, int]:
-    """Execute one workspace-scoped tool call. Returns `(output, ok, ins_lines, del_lines)`."""
+    """Execute one workspace-scoped tool call. Returns `(output, ok, ins_lines, del_lines)`. read_file may also read
+    inside `read_roots` (default: the attached files, `attachment_read_roots()`)."""
     try:
         if call.name == "read_file":
-            return _exec_read_file(workdir, call.arguments)
+            roots = attachment_read_roots() if read_roots is None else read_roots
+            return _exec_read_file(workdir, call.arguments, roots)
         if call.name == "edit_file":
             return _exec_edit_file(workdir, call.arguments)
         if call.name == "write_file":
@@ -762,6 +793,7 @@ def run_tool_loop(
 ) -> ToolLoopResult:
     """Run a bounded multi-step tool loop using any `ModelCaller`."""
     tool_defs = TOOL_SCHEMAS if tools is None else tools
+    read_roots = attachment_read_roots()
     offered = [t["function"]["name"] for t in tool_defs]
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
@@ -856,7 +888,9 @@ def run_tool_loop(
             ct0 = time.perf_counter()
             rem_cmd = max(1.0, budget.max_seconds - (time.perf_counter() - t0))
             if call.name in offered:
-                out, ok, ins, dels = execute_tool(call, workdir, cancel_event=cancel_event, max_seconds=rem_cmd)
+                out, ok, ins, dels = execute_tool(
+                    call, workdir, cancel_event=cancel_event, max_seconds=rem_cmd, read_roots=read_roots
+                )
             else:  # a model can call a tool nobody offered it
                 out, ok, ins, dels = f"error: no tool {call.name} here (tools: {', '.join(offered)})", False, 0, 0
             elapsed = round(time.perf_counter() - ct0, 3)
