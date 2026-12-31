@@ -217,6 +217,11 @@ const DEEP_CHAT_CARD_W = 288;
 const RIGHT_RAIL_INSET = 16;
 const RAIL_W = 220;
 
+// Photos the browser may not type as image/* (HEIC on Windows comes as application/octet-stream); rat converts them.
+const CONVERTED_IMAGE_EXTS = ['.heic', '.heif', '.tif', '.tiff'];
+const isImageFile = (f: File) =>
+  f.type.startsWith('image/') || CONVERTED_IMAGE_EXTS.some((ext) => (f.name || '').toLowerCase().endsWith(ext));
+
 const ALLOWED_DOC_EXTS = [
   '.doc',
   '.docx',
@@ -1337,13 +1342,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     async (files: File[]) => {
       const accepted = files.filter((f) => {
         const lower = (f.name || '').toLowerCase();
-        return f.type.startsWith('image/') || ALLOWED_DOC_EXTS.some((ext) => lower.endsWith(ext));
+        return isImageFile(f) || ALLOWED_DOC_EXTS.some((ext) => lower.endsWith(ext));
       });
       if (accepted.length === 0) return;
       setUploadingImage(true);
       try {
         for (const file of accepted) {
-          const isImg = file.type.startsWith('image/');
+          const isImg = isImageFile(file);
           const dataUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result || ''));

@@ -1044,7 +1044,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,.doc,.docx,.pdf,.xlsx,.xls,.csv,.tsv,.txt,.md,.json,.rtf,.odt"
+                accept="image/*,.heic,.heif,.tif,.tiff,.doc,.docx,.pdf,.xlsx,.xls,.csv,.tsv,.txt,.md,.json,.rtf,.odt"
                 multiple
                 className="hidden"
                 onChange={(e) => {

@@ -17,6 +17,23 @@ export const UPLOAD_ROUTES: Record<string, { maxB64: number; tooLarge: string }>
   '/api/rat/files': { maxB64: 11_500_000, tooLarge: 'File is too large (max 8 MB).' },
 };
 
+// The pictures rat takes: the agents read PNG, JPEG, GIF, WebP and BMP; rat.images.keep converts HEIC and TIFF to PNG.
+const IMAGE_EXTS: Record<string, string> = {
+  png: 'png', jpeg: 'jpg', jpg: 'jpg', pjpeg: 'jpg', gif: 'gif', webp: 'webp', bmp: 'bmp', 'x-ms-bmp': 'bmp',
+  heic: 'heic', heif: 'heif', 'heic-sequence': 'heic', 'heif-sequence': 'heif', tiff: 'tiff', tif: 'tiff',
+};
+const IMAGE_TYPES_MESSAGE = 'This kind of picture can\'t be attached: use PNG, JPEG, GIF, WebP, BMP, HEIC or TIFF.';
+
+/** The extension the upload is kept under, from its image type; by the file's name when the browser gave no image
+ * type (HEIC often comes as application/octet-stream). undefined for what rat does not take. */
+export function imageExt(mime: string, filename = ''): string | undefined {
+  const type = mime.trim().toLowerCase();
+  if (type.startsWith('image/')) return IMAGE_EXTS[type.slice('image/'.length)];
+  if (type && type !== 'application/octet-stream') return undefined;
+  const ext = /\.([a-z0-9]+)$/i.exec(filename.trim())?.[1]?.toLowerCase();
+  return ext ? IMAGE_EXTS[ext] : undefined;
+}
+
 export function registerRatDiagnosticsArchiveRoutes(
   app: Express,
   executors: ReturnType<typeof createRatCoreExecutors>
@@ -29,12 +46,13 @@ export function registerRatDiagnosticsArchiveRoutes(
   app.post('/api/rat/images', async (req, res) => {
     const body = (req.body ?? {}) as { dataUrl?: unknown; filename?: unknown };
     const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
-    const match = /^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl);
-    if (!match) {
-      res.status(400).json({ ok: false, error: 'Unsupported or missing image data URL.' });
+    const filename = typeof body.filename === 'string' ? body.filename : '';
+    const match = /^data:([^;,]*);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl);
+    const rawExt = match ? imageExt(match[1], filename) : undefined;
+    if (!match || !rawExt) {
+      res.status(400).json({ ok: false, error: IMAGE_TYPES_MESSAGE });
       return;
     }
-    const rawExt = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
     const b64 = match[2].replace(/\s+/g, '');
     const limits = UPLOAD_ROUTES['/api/rat/images'];
     if (b64.length > limits.maxB64) {

@@ -41,16 +41,26 @@ def keep(picture: Path, images_dir: Path) -> Path | None:
 
 
 def _converted(picture: Path, images_dir: Path) -> Path | None:
-    if not picture.is_file() or shutil.which("sips") is None:
+    """The picture as a PNG: with macOS's sips, else with Pillow (TIFF; HEIC only where a HEIF plugin is installed)."""
+    if not picture.is_file():
         return None
     with tempfile.TemporaryDirectory() as tmp:
         png = Path(tmp) / "picture.png"
-        try:
-            subprocess.run(["sips", "-s", "format", "png", str(picture), "--out", str(png)], capture_output=True,
-                           timeout=_TIMEOUT_S, check=False)
-        except subprocess.TimeoutExpired:
-            return None
-        return keep(png, images_dir)
+        if shutil.which("sips") is not None:
+            try:
+                subprocess.run(["sips", "-s", "format", "png", str(picture), "--out", str(png)], capture_output=True,
+                               timeout=_TIMEOUT_S, check=False)
+            except subprocess.TimeoutExpired:
+                return None
+        else:
+            try:
+                from PIL import Image
+
+                with Image.open(picture) as im:
+                    im.save(png, "PNG")
+            except Exception:  # not a picture Pillow can read (a HEIC without a plugin, a broken file)
+                return None
+        return keep(png, images_dir) if png.is_file() else None
 
 
 def _osascript(script: str, target: Path) -> str:

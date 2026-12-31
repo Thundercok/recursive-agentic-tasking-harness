@@ -32,7 +32,14 @@ def post_rat_images(payload: dict) -> None:
         src.write_bytes(data)
         kept = keep(src, cfg.state_dir / "images")
     if kept is None:
-        print(json.dumps({"ok": False, "error": "Image could not be validated."}))
+        if ext in ("heic", "heif"):
+            error = ("This HEIC photo can't be converted on this computer (it needs macOS). "
+                     "Save it as JPEG or PNG and attach that.")
+        elif ext in ("tif", "tiff"):
+            error = "This TIFF picture could not be read. Save it as PNG or JPEG and attach that."
+        else:
+            error = "Image could not be validated."
+        print(json.dumps({"ok": False, "error": error}))
     else:
         print(json.dumps({"ok": True, "path": str(kept), "name": kept.name}))
 
