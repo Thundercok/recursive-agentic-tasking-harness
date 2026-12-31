@@ -13,6 +13,7 @@ import {
   type DocxParagraph,
   type DocxTableData,
 } from '../src/engine/docxIntegrity.ts';
+import { attachmentDisplayName } from '../src/engine/attachmentName.ts';
 import { extractCodeOutlineAndDocstring, type FieldNoteCommit, type FieldNoteKind, type FieldNoteOutlineItem } from '../src/engine/fieldNotes.ts';
 import { ROOT_DIR, ratStateDir } from './env.ts';
 import { venvPython } from './ratCoreExecutors.ts';
@@ -626,7 +627,7 @@ export function registerArtifactRoutes(
       const [made, ...sources] = await Promise.all(paths.map(extractDocxFromDisk));
       const reports = sources.map((source, i) =>
         computeDocxIntegrity({
-          inputName: path.basename(paths[i + 1]).replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, ''),
+          inputName: attachmentDisplayName(path.basename(paths[i + 1])),
           outputName: path.basename(paths[0]),
           inputBodyParagraphs: source.texts,
           outputBodyParagraphs: made.texts,

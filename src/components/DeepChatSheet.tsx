@@ -30,6 +30,7 @@ import { CosmicChatInspectorRail, extractAttachedDocs } from './CosmicChatInspec
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
 import { MarkdownPreview } from './MarkdownPreview';
 import { TurnActivityTimeline } from './TurnActivityTimeline';
+import { attachmentDisplayName } from '../engine/attachmentName';
 
 const PINNED_TURNS_KEY = 'rat_pinned_turns_v1';
 
@@ -131,7 +132,7 @@ function splitLeadingAttachments(rawWords: string): {
       const dot = base.lastIndexOf('.');
       attachedFiles.push({
         path: trimmed,
-        name: base.replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, ''),
+        name: attachmentDisplayName(base),
         ext: dot >= 0 ? base.slice(dot + 1).toUpperCase() : 'FILE',
       });
     } else if (readingLeadingPaths && trimmed === '' && attachedFiles.length > 0) {

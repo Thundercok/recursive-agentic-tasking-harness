@@ -33,6 +33,7 @@ import {
 import { apiFetch } from '../engine/apiToken';
 import { compareDocs } from '../hooks/useDocxIntegrity';
 import { DocxIntegrityCard } from './DocxIntegrityCard';
+import { attachmentDisplayName } from '../engine/attachmentName';
 
 export interface ArtifactViewerRequest {
   filePath: string;
@@ -315,8 +316,8 @@ export function ArtifactViewer({
 
   const displayName =
     request.displayName ||
-    // RAT puts the time and a number in front of an attached file's name
-    (payload?.name || request.filePath.slice(request.filePath.lastIndexOf('/') + 1)).replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, '');
+    // rat puts a hash (older: the time and a number) in front of an attached file's name
+    attachmentDisplayName(payload?.name || request.filePath);
 
   const handleCopyPath = async () => {
     try {

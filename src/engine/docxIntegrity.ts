@@ -3,6 +3,7 @@
  * and `.docx` Content Integrity Verification engine (proving zero unauthorized body text edits).
  */
 
+import { attachmentDisplayName } from './attachmentName.ts'; // .ts: the server loads this file with Node's type stripping
 export interface DocxOutlineItem {
   id: string;
   level: 1 | 2 | 3;
@@ -271,7 +272,7 @@ export function extractMarkdownOutline(markdown: string): DocxOutlineItem[] {
 /** Rich deterministic fallback preview when inspecting sample/demo artifacts not present on local disk. */
 export function buildSampleArtifactPreview(filePath: string, diffText?: string): ArtifactPreviewPayload {
   const cleanPath = filePath.trim();
-  const base = cleanPath.slice(cleanPath.lastIndexOf('/') + 1).replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, '') || cleanPath;
+  const base = attachmentDisplayName(cleanPath) || cleanPath;
   const dot = base.lastIndexOf('.');
   const ext = dot >= 0 ? base.slice(dot + 1).toLowerCase() : 'txt';
 

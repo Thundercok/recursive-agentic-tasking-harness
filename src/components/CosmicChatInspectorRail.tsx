@@ -25,6 +25,7 @@ import { formatNodeStatusLabel, formatShortAge, type RawLogEntry, type WorkNode 
 import { ChatHealthBars } from './ChatHealthBars';
 import { CosmicDefs } from './CosmicDefs';
 import { ExpandableFileDiffs } from './ExpandableFileDiffs';
+import { attachmentDisplayName } from '../engine/attachmentName';
 
 export interface AttachedDocument {
   path: string;
@@ -54,7 +55,7 @@ export function extractAttachedDocs(
         const dot = base.lastIndexOf('.');
         out.push({
           path: trimmed,
-          name: base.replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, ''),
+          name: attachmentDisplayName(base),
           ext: dot >= 0 ? base.slice(dot + 1).toUpperCase() : 'FILE',
         });
       } else if (trimmed !== '') {

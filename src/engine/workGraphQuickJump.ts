@@ -11,6 +11,7 @@ import {
   type WorkGraphOverlay,
   type WorkNode,
 } from './workGraph';
+import { attachmentDisplayName } from './attachmentName';
 
 export interface CollisionRef {
   fromId: string;
@@ -332,7 +333,7 @@ export function buildQuickJumpEntries(params: {
           if (!DOC_LINE_RE.test(trimmed)) continue;
           if (seenArtifacts.has(trimmed)) continue;
           seenArtifacts.add(trimmed);
-          const base = basenameOfPath(trimmed).replace(/^\d{8}-\d{6}-[a-f0-9]{8}-/i, '');
+          const base = attachmentDisplayName(basenameOfPath(trimmed));
           const ext = base.includes('.') ? base.slice(base.lastIndexOf('.') + 1).toUpperCase() : 'DOC';
           entries.push({
             id: `artifact:${repo.repoId}:${trimmed}`,
