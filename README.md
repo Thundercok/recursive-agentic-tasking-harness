@@ -23,7 +23,7 @@ RAT takes a task, picks an agent lane (`agy`, `claude`, `ollama`, or pinned `gem
 | Front end | Start | Best for |
 | :--- | :--- | :--- |
 | **Terminal shell** | `uv sync && tools/install_rat.sh && rat` | Daily keyboard-driven work across repos, live streaming, `^O` inbox |
-| **Web Desk (local)** | `bun install && bun run dev` → `http://127.0.0.1:3000` | Unified Work Graph & Project Map canvas, `/tree` live view, vitals, branch merge |
+| **Web Desk (local)** | `bun install && bun run dev` → `http://127.0.0.1:3000` | Unified Work Graph & Project Map canvas, vitals, branch merge |
 | **macOS Desktop App** | `tools/build_desktop_app.sh` → `/Applications/RAT Desk.app` | One-click launch from Spotlight (`Cmd+Space`) or `rat-desk` |
 | **Mobile Web Desk (PWA)** | `tools/start_mobile.sh` (over Tailscale) | Checking runs, answering questions, and starting turns from your phone |
 
@@ -180,7 +180,7 @@ NODE_ENV=production bun run start
 
 What's inside the Web Desk:
 - **Unified Work Graph & Project Map canvas:** See repos, capability dependencies (AST import edges + diff-tied chats), and active work threads on one pannable canvas.
-- **Live `/tree` control:** Inspect step graphs, answer pending questions, edit queued steps, and pause or cancel runs started in a terminal.
+- **`/tree` is terminal-only for now:** the server has routes to list, resume, answer, pause and cancel trees (`/api/rat-core/trees…`), but no Desk page uses them yet. Run and watch `/tree` in the terminal shell or with `rat tree`.
 - **Vitals, Health & Energy:** Per-chat health bars, turns left, what the next message will run with, and one-click *Run* for the predicted next action when the prompt box is empty.
 - **Deep Archive & Anti-Clutter:** Shelved/binned archive state, ranking, and search across chats.
 - **CLI State Diagnostics & Branch Merge panel:** Inspect live `rat` state and resolve branch merges from the UI.

@@ -31,7 +31,7 @@ A chat turn is a walk through a table of edges (`EDGES` in `rat/flow.py`). After
 - **Nodes that call a model:** `do`, `continue` (at most `RAT_AUTO_CONTINUE` times, default 1), `stronger` (once), `fix` (twice, the second on another rung or lane), `add_test` (once, for a bug fix that no test covers) and, with a go-on order (`rat/order.py`), `go_on` (at most 3 times). `stronger`, the second `fix` and `add_test` are skipped once the turn has spent its token budget.
 - **`ask`:** only with a go-on order: a good ending leads here, and the question the reply ends with decides whether `go_on` works on, the turn is `done`, or it `needs you`.
 - **`rules`:** `.rat/rules.json` holds patterns and imports that must not be added (`rat/rules.py`). They are matched against every line the whole turn added. `/correct <text>` asks a model once for such a rule and keeps it only when it matches the last change and you say yes.
-- **`check`:** the project check. With no `/check` set, RAT looks for one (`rat/check_finder.py`) and offers it; `/check yes` accepts it. A check that took over 120 s is not run after every turn.
+- **`check`:** the project check. With no `/check` set, RAT looks for one (`rat/check_finder.py`) and offers it; `/check yes` accepts it. A check that took over 120 s in each of its last five runs is not run after every turn.
 - **`prove`:** the same check on the old code with the changed tests (`rat/proof.py`). Skipped when the check takes over 30 s, when only docs changed, and in a worktree turn.
 - **Endings:** `proven`, `passed`, `not checked`, `failed`, `stopped`, `cancelled`, and `answered` when no file changed; with a go-on order also `done` and `needs you`. The turn card shows the path and the ending, and `/graph` shows each step with its reason.
 - **Record:** one line per turn in the project's `flows.log`. `uv run python tools/flow_report.py` sums them up.
@@ -51,7 +51,7 @@ Known limits:
 - **End:** only the project check makes a tree `done`. A failed check gets up to two repairs. A passed check runs again on the old code with the changed tests (`rat/proof.py`): when it passes there too, no test covers the change and the tree ends `unverified`.
 - **Limits:** a dollar cap and a token cap, checked before each call. A lane under the quota floor is replaced by the first healthy cloud lane of `RAT_ORDER`; when there is none, the tree waits or pauses. It never falls back to the local model by itself.
 - **Resume:** the tree is saved after every change. `/tree resume <id>` goes on without repeating finished steps, and is refused while that tree still runs.
-- **Pause and cancel from the Web Desk:** a run in a terminal holds the tree's lock, so the Desk does not edit the tree under it: it leaves a stop request that the run looks for every quarter second, and the run stops and saves the paused or cancelled status itself. A run waiting for a y/N answer in the terminal stops once it is answered.
+- **Pause and cancel through the Web Desk server:** the server has a route for it (`POST /api/rat-core/trees/<id>/cancel`, with `{"mode": "cancel"}` to cancel, else it pauses), but no Desk page calls it or any other tree route yet, so there is no button for it in the Desk. A run in a terminal holds the tree's lock, so the route does not edit the tree under it: it leaves a stop request that the run looks for every quarter second, and the run stops and saves the paused or cancelled status itself. A run waiting for a y/N answer in the terminal stops once it is answered.
 
 Known limits:
 
@@ -62,7 +62,7 @@ Known limits:
 
 ## State
 
-Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise. Among it: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `agy_models_cache.json` (the `agy models` list), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `trees/` (each `/tree`: `<id>.json`, its `<id>.events.jsonl`, the `<id>.lock` a live run holds, and `<id>.stop` while a pause or cancel from the Web Desk waits for that run), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
+Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise. Among it: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `agy_models_cache.json` (the `agy models` list), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `trees/` (each `/tree`: `<id>.json`, its `<id>.events.jsonl`, the `<id>.lock` a live run holds, and `<id>.stop` while a pause or cancel through the Web Desk server's tree route waits for that run), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
 
 ## Web Desk
 
@@ -70,7 +70,7 @@ The Web Desk is a React/TypeScript client served by the local Express applicatio
 
 ## Agent-P boundary
 
-[Agent-P](https://github.com/Thundercok/agent-p) is a separate native macOS assistant. RAT can optionally call its local model-backed routes when configured, but RAT does not require Agent-P to run its core harness.
+[Agent-P](https://github.com/Thundercok/agent-p) is a separate native macOS assistant. RAT does not call it: no code here talks to Agent-P, and RAT runs without it. What is left of it is names: RAT still reads a project's Agent-P-era instruction files (`Agent-P.md`, `AGENT_P.md`, `.agent-p/instructions.md`, after `RAT.md` and `.rat/instructions.md`) and its `.agent-p/hooks.json` when there is no `.rat/hooks.json`.
 
 ## Development checks
 

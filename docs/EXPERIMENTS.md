@@ -199,5 +199,5 @@ Why: [the plan](superpowers/plans/2026-12-30-smart-and-cheap.md). Counted with `
 **Claude's output tokens** were logged at the figure a message starts with: 44,786 of 330,919 since 23 December. Now the one at its end is taken, and list prices ($4 per million cache write, $0.10 cache read, $10 output, $3.20 input) give the CLI's own price within 1% on 41 of 41 Sonnet runs.
 
 - With the real figures, 58 Sonnet calls cost $10.95: about half is new context, 30% output, 20% re-reading. The table "Where the dollars go" above has too little output.
-- The 17 stopped runs cost $6.81, not $6.19. Rows logged before this keep the low figure, so an estimate for a stopped run is somewhat high until 250 newer runs are in the log.
+- The 17 stopped runs cost $6.81, not $6.19. Rows logged before this keep the low figure, so the estimate for a stopped run now uses only rows logged after the fix (`OUTPUT_TOKENS_FIXED` in `rat/pricing.py`, 30 December 04:46 UTC). It gives no estimate until 5 such runs of the model, priced by the CLI, are in the log.
 - Repeated reading is not worth a fix: 7% of what tools returned was already in the same thread.
