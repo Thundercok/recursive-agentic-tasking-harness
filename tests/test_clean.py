@@ -126,3 +126,21 @@ def test_replay_and_undo_say_the_log_was_cleaned(tmp_path: Path, capsys) -> None
     assert "cleaned" in capsys.readouterr().out
     dispatch_command("/replay 1 diff", ctx)
     assert "cleaned" in capsys.readouterr().out
+
+
+def test_an_old_image_a_chat_still_names_is_kept(tmp_path: Path) -> None:
+    """Images were deleted by age alone, so replaying an older chat, or opening its picture, failed. Now they are kept
+    like attachments while a saved chat or a live turn names them."""
+    state = tmp_path / "state"
+    (state / "images").mkdir(parents=True)
+    used = state / "images" / "abcdef012345.png"
+    unused = state / "images" / "0123456789ab.png"
+    for p in (used, unused):
+        p.write_bytes(b"\x89PNG")
+        _age(p, 20)
+    chat = state / "sessions" / "proj" / "c1.jsonl"
+    chat.parent.mkdir(parents=True)
+    chat.write_text(json.dumps({"prompt": f"why red\n[IMAGE: {used}]", "response": "ok"}) + "\n", encoding="utf-8")
+    assert [i.path for i in find_old(state, days=14) if i.why == "images"] == [unused]
+    run_clean(state, days=14, yes=True)
+    assert used.exists() and not unused.exists()

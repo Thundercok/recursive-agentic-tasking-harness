@@ -80,10 +80,12 @@ def _protected_paths(state_dir: Path, cutoff: float) -> set[Path]:
     return keep
 
 
-def _old_unused_attachments(state_dir: Path, cutoff: float) -> list[Item]:
-    """Files attached in the Web Desk (`attachments/`) older than `cutoff` whose name no saved chat (`sessions/`) and
-    no live turn (`turns/`) mentions: a chat that names one may be read again (/replay, a retry)."""
-    d = state_dir / "attachments"
+def _old_unused(state_dir: Path, sub: str, cutoff: float) -> list[Item]:
+    """Files in `sub` (`attachments/`: files attached in the Web Desk; `images/`: pictures for a prompt) older than
+    `cutoff` whose name no saved chat (`sessions/`) and no live turn (`turns/`) mentions: a chat that names one may
+    be read again (/replay, a retry, the picture opened from the chat). Names carry a content hash, so a match by
+    name is exact."""
+    d = state_dir / sub
     if not d.is_dir():
         return []
     old: list[Item] = []
@@ -93,7 +95,7 @@ def _old_unused_attachments(state_dir: Path, cutoff: float) -> list[Item]:
         except OSError:
             continue
         if fp.is_file() and st.st_mtime < cutoff:
-            old.append(Item(path=fp, bytes=st.st_size, why="attachments", mtime=st.st_mtime))
+            old.append(Item(path=fp, bytes=st.st_size, why=sub, mtime=st.st_mtime))
     if not old:
         return []
     names = {it.path.name for it in old}
@@ -111,12 +113,12 @@ def _old_unused_attachments(state_dir: Path, cutoff: float) -> list[Item]:
 
 
 def find_old(state_dir: Path, days: int = 14, now: float | None = None) -> list[Item]:
-    """List old files in `raw/`, `backups/`, `cache_dedup/` and `images/` older than `days`, and attachments as old
+    """List old files in `raw/`, `backups/` and `cache_dedup/` older than `days`, and attachments and images as old
     that no chat mentions."""
     cutoff = (now if now is not None else time.time()) - days * 86400
     keep = _protected_paths(state_dir, cutoff)
-    items: list[Item] = _old_unused_attachments(state_dir, cutoff)
-    for sub, why in (("raw", "raw"), ("backups", "backups"), ("cache_dedup", "cache_dedup"), ("images", "images")):
+    items: list[Item] = _old_unused(state_dir, "attachments", cutoff) + _old_unused(state_dir, "images", cutoff)
+    for sub, why in (("raw", "raw"), ("backups", "backups"), ("cache_dedup", "cache_dedup")):
         d = state_dir / sub
         if not d.is_dir():
             continue
