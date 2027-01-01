@@ -191,10 +191,21 @@ What's inside the Web Desk:
 ### macOS Desktop App
 
 ```sh
-tools/build_desktop_app.sh
+desktop/macos/build.sh
 ```
 
-Builds `dist-web/`, packages `/Applications/RAT Desk.app` (searchable in Spotlight), and installs `~/.local/bin/rat-desk`.
+Builds the native **RAT Desk** app (Swift, AppKit and WKWebView, so it opens in its own window and never uses Chrome or another browser), signs it ad hoc, and installs it to `/Applications/RAT Desk.app`, where Spotlight (Cmd+Space) finds it. Use `desktop/macos/build.sh --no-install` to only build it into `desktop/macos/build/`. `tools/build_desktop_app.sh` now calls the same script. Needs the Xcode Command Line Tools (`swiftc`).
+
+What the app does:
+
+- **Starting the server.** On launch it checks `http://127.0.0.1:3000/api/health` (any HTTP answer, even a 401, means the server is up). If a server is already running, the app just connects to it. If not, it builds the frontend first when `dist-web/` is missing or older than the sources (`bun run build`, or `npm run build`), then starts `NODE_ENV=production PORT=3000 node_modules/.bin/tsx server.ts` from the repo as its own child process. Output goes to `~/.local/state/rat/desktop-app.log`. While it waits, the window shows a small loading state.
+- **Signing in.** It reads `RAT_API_TOKEN` from the repo's `.env.local` and loads `http://127.0.0.1:3000/#token=<token>`, the same as the old launcher.
+- **Quitting.** Cmd+Q stops the server only if this app started it. A server that was already running keeps running. Cmd+W only hides the window; clicking the Dock icon brings it back.
+- **Documents access.** The repo lives in `~/Documents`, which macOS protects. Because the app is signed with the stable bundle id `local.rat.desk`, macOS can ask once whether RAT Desk may access your Documents folder; click **Allow**. If the app still cannot read the repo, it asks Terminal to start the server, as the old launcher did. If the server still does not come up, the app shows an error with the log path.
+- **Window and menus.** The window remembers its size and position. The menus are the standard ones: About, Quit, an Edit menu (so undo, copy and paste work in text fields), and View with Reload (Cmd+R), zoom in, out and actual size, Back and Forward. Links to other sites open in your default browser. File uploads and downloads use the normal macOS file dialogs.
+- **Repo location.** The build writes the repo path into the app, so rebuild after moving the repo. You can also override it with `RAT_DESK_ROOT`, or with `defaults write local.rat.desk RepoRoot <path>`. `RAT_DESK_PORT` changes the port.
+
+The previous launcher, which opened Chrome in `--app` mode, is kept at `~/.local/state/rat/RAT Desk (old launcher).app` after the first native install.
 
 ### Remote & Mobile Access (Tailscale)
 
