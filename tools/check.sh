@@ -33,7 +33,7 @@ parts() {
   done
   ls -S tests/test_*.py | grep -vE "/test_($(echo $slow | tr ' ' '|'))\.py" | paste -d' ' - - - - - - - - - - - -
 }
-parts | xargs -L 1 -P 6 sh -c 'uv run --no-sync python -m pytest -q -p no:cacheprovider "$@" >"$0/part.$$" 2>&1
+parts | xargs -L 1 -P 6 sh -c 'uv run --no-sync python -m pytest -q --color=no -p no:cacheprovider "$@" >"$0/part.$$" 2>&1
   code=$?; [ $code -le 1 ] || touch "$0/.died"; exit $code' "$out"
 pytest=$?
 set -- "$out"/part.*
@@ -42,7 +42,7 @@ set -- "$out"/part.*
 again=$out/.again
 sed -nE '/^(FAILED|ERROR) tests\//{s/^[A-Z]+ //; s/ - .*//; p;}' "$@" >"$again"
 if [ $pytest != 0 ] && [ ! -e "$out/.died" ] && [ -s "$again" ] && [ "$(wc -l <"$again")" -le 5 ]; then
-  uv run --no-sync python -m pytest -q -p no:cacheprovider "@$again" >"$out/second" 2>&1
+  uv run --no-sync python -m pytest -q --color=no -p no:cacheprovider "@$again" >"$out/second" 2>&1
   code=$?
   if [ $code -le 1 ]; then
     pytest=$code
@@ -50,6 +50,7 @@ if [ $pytest != 0 ] && [ ! -e "$out/.died" ] && [ -s "$again" ] && [ "$(wc -l <"
   fi
 fi
 
+# Colour codes would hide the FAILED lines from the summary below and from RAT, which names the failures.
 cat "$out"/*
 sed -nE 's/^ *not ok [0-9]+ - /FAILED /; s/^.*: error TS/FAILED &/; /^(FAILED|ERROR):? /p' "$out/lint" "$out/bun" "$@"
 if [ "$1" = "$out/second" ]; then

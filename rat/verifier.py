@@ -270,11 +270,15 @@ _RUNNER_LINE_RE = re.compile(
 _TOOK_RE = re.compile(r"\s+\(?\d+(?:\.\d+)?\s?m?s\)?$")
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")  # colour and cursor codes: pytest colours its summary on a terminal
+
+
 def failing_lines(text: str, pattern: re.Pattern[str] = _FAILING_RE) -> set[str]:
-    """The lines of a check's output that name a failing test, without the time it took or its TAP number."""
+    """The lines of a check's output that name a failing test, without the time it took or its TAP number.
+    Colour codes are removed first, so a coloured summary names the same tests as a plain one."""
     found: set[str] = set()
     tap: Counter[str] = Counter()
-    for ln in map(str.strip, text.splitlines()):
+    for ln in map(str.strip, _ANSI_RE.sub("", text).splitlines()):
         if m := _TAP_FAILING_RE.match(ln):
             tap[m[1]] += 1  # TAP does not say the file, so two tests may share a name
             found.add(f"not ok - {m[1]}" + (f" ({tap[m[1]]})" if tap[m[1]] > 1 else ""))
