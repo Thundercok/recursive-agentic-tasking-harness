@@ -71,6 +71,15 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_PREWARM` | `1` loads the local Ollama model and the radar index in the background when the shell starts. | `rat/shell.py` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py`, `server/artifactRoutes.ts` |
 | `RAT_PROJECTS_ROOT` | Web Desk: one more folder whose files preview, download and reveal may open (not the projects folder; that is `RAT_PROJECTS_DIR`). | `server/artifactRoutes.ts` |
+| `RAT_PTR` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_AGENT` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_ASK_CLOUD` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_DERIVED_MAX_MB` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_GC_GRACE_DAYS` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_MAX_BLOB_MB` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_STORE` |  | `rat/ptr/objects.py`, `rat/ptr/settings.py` |
+| `RAT_PTR_WORKDIR` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_WRITE_NS` |  | `rat/ptr/settings.py` |
 | `RAT_PYTHON_BIN` | Web Desk: Python that runs `-m rat`. Default: the checkout's `.venv`, else `python3`. | `server/artifactRoutes.ts`, `server/ratCoreExecutors.ts`, `server/ratCoreTreeRoutes.ts` |
 | `RAT_REPLY_STYLE` | Text put before every agent prompt (answer-first, short replies by default); set it empty to send none. | `rat/prompting.py`, `rat/turn_context.py` |
 | `RAT_REPO_DIGEST` | `0` disables injecting the cache-stable Zone-A repository architecture digest (default `1`). | `rat/repo_memory.py` |
