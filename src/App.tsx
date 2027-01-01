@@ -15,6 +15,7 @@ import {
 } from './engine/archivePaging';
 import { readKeepAwakePref, writeKeepAwakePref } from './engine/pwaHelpers';
 import { stoppedTurnStored, type RepoTurnRequest } from './engine/repoTurn';
+import { familyLines, followFamily } from './engine/familyProgress';
 import { useReachable } from './hooks/useReachable';
 import { lastUserMessageOf, STOPPED, STOPPED_STORED, stopChatElsewhere, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
 import { useWakeLock } from './hooks/useWakeLock';
@@ -513,6 +514,16 @@ function RatApp() {
       if (!done.refused && !done.text.trim()) {
         note('The agent ended without an answer.');
         setUndelivered({ nodeId: request.chatId, text: request.prompt });
+      }
+      // The smaller chats this turn opened are run by the folder's runner after the turn: show them while they run.
+      if (!done.refused) {
+        const answer = done.text;
+        await followFamily(request.chatId, (progress) => {
+          const content = [answer.trimEnd(), ...familyLines(progress)].filter(Boolean).join('\n\n');
+          setStreamingReply(replyId, content);
+          patchReply({ content });
+          void refreshLineData({ light: true }); // the smaller chats appear and change state while the runner works
+        });
       }
       await refreshLineData();
       settleCopy(done.text);

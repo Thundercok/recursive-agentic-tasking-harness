@@ -17,10 +17,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from rat import across, children, desk_children, desk_family, jobs
+from rat import across, children, desk_children, jobs
 from rat.application import RatApplication
 from rat.ask import parse_ask
-from rat.automode import AUTO, resolve_mode
+from rat.automode import resolve_mode
 from rat.board import NO_PROJECT, extra_session_dirs_for_repo, find_project, repo_member_dirs
 from rat.config import load_config
 from rat.engine import WakeupEngine
@@ -29,7 +29,7 @@ from rat.folder_lock import folder_to_itself
 from rat.log import warn
 from rat.order import offers_order, order_line
 from rat.runtime import deliver_subchat_result
-from rat.session import SessionConfig, SessionManager
+from rat.session import SessionManager
 from rat.store import SessionTurn, WakeupState, WorkspaceStore, last_answered
 from rat.turn_spec import TurnSpec, spec_path_for, write_pid_file
 
@@ -108,17 +108,11 @@ def visible_desk_turn(store: WorkspaceStore, turn: ExecutionRequest):
                 pass  # an expired PID marker cannot make a completed turn fail
 
 
-def _title_of(store: WorkspaceStore, folder: Path, chat_id: str) -> str:
-    return store._load_titles(folder).get(chat_id, chat_id).lstrip("↳ ")
-
-
 def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: Emit,
              cancel: threading.Event | None = None) -> dict[str, Any]:
     """Run the turn and return its outcome. `request`: project, prompt, chatId, title, agent, model, effort, mode,
     beside (chat ids), worktree (run in a copy; its diff waits for /apply). `cancel` stops the turn the way the
-    terminal's ^C does: the turn ends "cancelled" and is stored with the files it changed, so /undo can revert them.
-    When the turn ends, the same process runs the smaller chats it opened, and the chat again with their results
-    (rat.desk_family); nothing of them is left to start later."""
+    terminal's ^C does: the turn ends "cancelled" and is stored with the files it changed, so /undo can revert them."""
     state = store.load_state()
     text = {k: str(request.get(k) or "").strip() for k in ("project", "chatId", "title", "agent", "model", "effort", "mode")}
     chat_id, beside = text["chatId"], [str(c) for c in request.get("beside") or []]
@@ -142,97 +136,53 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
         cancel_event=cancel,
     )
 
-    def stopped() -> bool:
-        return cancel is not None and cancel.is_set()
-
-    def one(turn: ExecutionRequest, title: str, *, first: bool, quiet: bool = False) -> dict[str, Any]:
-        """One turn in this folder. `first`: the turn the page asked for, which starts a new request of the user."""
-        if stopped():  # stopped while it waited for the folder: nothing ran
-            return {"ok": True, "chatId": turn.chat_id, "workdir": str(folder), "refused": False, "cancelled": True}
+    def go() -> dict[str, Any]:
+        if cancel is not None and cancel.is_set():  # stopped while it waited for the folder: nothing ran
+            return {"ok": True, "chatId": chat_id, "workdir": str(folder), "refused": False, "cancelled": True}
         # Read again: the turn this one waited for has stored its thread, and this one goes on in it.
         now = replace(turn, state=store.load_state())
         sessions = SessionManager(store, now.state)
-        if first:
-            desk_children.drop_orphans(store, folder, chat_id)
-            children.new_request(store, folder, chat_id, prompt)
+        desk_children.drop_orphans(store, folder, chat_id)
+        children.new_request(store, folder, chat_id, prompt)
         edits: list[str] = []
 
         def on_event(ev: ExecutionEvent) -> None:
             if ev.type == "tool" and ev.data.get("verb") in ("edit", "write"):
                 edits.append(str(ev.data.get("detail") or ""))
-            if not quiet:  # a smaller chat's words stay in its own chat, off the page of the one that opened it
-                emit(ev.type, ev.data)
+            emit(ev.type, ev.data)
 
         try:
             done = RatApplication(engine).execute(now, on_event=on_event)
-        except BaseException as exc:
-            deliver_subchat_result(store, folder, turn.chat_id or "", title, None, str(exc) or type(exc).__name__,
-                                   not isinstance(exc, Exception))
+        except Exception as exc:
+            deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, None, str(exc) or type(exc).__name__)
             raise
         out = done.native_result
         try:  # the turn is stored: a failure in what follows must not report it as failed (as in runtime)
-            deliver_subchat_result(store, folder, turn.chat_id or "", title, out, None)
-            # A turn in a copy does not run its smaller chats itself: the folder's runner does (rat.desk_children).
-            if copy and desk_children.hand_over(store, folder):  # they, and this chat when it goes on, work as this turn did
+            deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, out, None)
+            if desk_children.hand_over(store, folder):  # they, and this chat when it goes on, work as this turn did
                 sessions.set_config(folder, chat_id, replace(chosen, agent=turn.pinned_agent, model=turn.model,
                                                              effort=turn.effort, mode=turn.mode), as_default=False)
         except Exception as exc:
-            warn("desk turn: smaller chats of %s not handed on: %s", turn.chat_id, exc)
+            warn("desk turn: smaller chats of %s not handed on: %s", chat_id, exc)
         if out is not None and out.worktree_path is not None and out.result.diff.strip():
-            sessions.set_last_worktree(folder, turn.chat_id or "", out.worktree_path, out.worktree_branch or "", out.result.diff)
-        last = store.load_turns(folder, chat_id=turn.chat_id, limit=1)
+            sessions.set_last_worktree(folder, chat_id, out.worktree_path, out.worktree_branch or "", out.result.diff)
+        last = store.load_turns(folder, chat_id=chat_id, limit=1)
         try:
             if edits and across.holds_projects(store, folder) and (names := across.edited_from_above(folder, edits)):
                 store.append_turn(folder, SessionTurn.make("rat", f"{across.DIRECT_HEAD} {', '.join(names)}", "", "ok"),
-                                  chat_id=turn.chat_id)
+                                  chat_id=chat_id)
         except Exception as exc:
-            warn("desk turn: projects edited from above not noted for %s: %s", turn.chat_id, exc)
+            warn("desk turn: projects edited from above not noted for %s: %s", chat_id, exc)
         refused = bool(last) and last[-1].refused
-        return {"ok": True, "chatId": turn.chat_id, "workdir": str(folder), "refused": refused, **done.payload}
-
-    def in_folder(turn: ExecutionRequest, title: str, *, first: bool, quiet: bool = False) -> dict[str, Any]:
-        with folder_to_itself(store, folder, lambda: emit("queued", {"workdir": str(folder)})):
-            with visible_desk_turn(store, turn):
-                return one(turn, title, first=first, quiet=quiet)
+        return {"ok": True, "chatId": chat_id, "workdir": str(folder), "refused": refused, **done.payload}
 
     if copy:
         with visible_desk_turn(store, turn):
-            return one(turn, text["title"] or chat_id, first=True)
+            return go()
+    with folder_to_itself(store, folder, lambda: emit("queued", {"workdir": str(folder)})):
+        with visible_desk_turn(store, turn):
+            return go()
 
-    try:
-        out = in_folder(turn, text["title"] or chat_id, first=True)
-        if out.get("cancelled") or stopped():
-            desk_family.drop_waiting(store, folder, chat_id)
-            return out
-        if out["refused"]:
-            desk_family.drop_waiting(store, folder, chat_id)
-            return out
-        mode = text["mode"] or chosen.mode
-        config = SessionConfig(eff_agent, eff_model, mode, text["effort"] or chosen.effort)
-
-        def step(s: desk_family.Step) -> bool:
-            nonlocal out
-            if stopped():
-                return False
-            emit("family", {"chatId": s.chat_id, "name": s.name, "wakes": s.wakes, "ended": s.ended, "total": s.total})
-            of_child = replace(config, mode="build") if config.mode == AUTO else config
-            sessions = SessionManager(store, store.load_state())
-            if not s.wakes:
-                sessions.set_config(folder, s.chat_id, of_child, as_default=False)
-            child = replace(turn, prompt=s.prompt, chat_id=s.chat_id, pinned_agent=of_child.agent, model=of_child.model,
-                            effort=of_child.effort, mode=resolve_mode(s.prompt, of_child.mode), use_worktree=False)
-            done = in_folder(child, _title_of(store, folder, s.chat_id), first=False, quiet=s.chat_id != chat_id)
-            if s.chat_id == chat_id:
-                out = done
-            return not done["refused"] and not done.get("cancelled") and not stopped()
-
-        desk_family.run(store, folder, chat_id, step)
-        if stopped():
-            desk_family.drop_waiting(store, folder, chat_id)
-        return out
-    except BaseException:  # the page was closed: nothing of this request is left to start later
-        desk_family.drop_waiting(store, folder, chat_id)
-        raise
 
 def main() -> None:
     """Reads the request on stdin; prints one line per event and the outcome last (server/ratCoreExecutors.ts)."""
