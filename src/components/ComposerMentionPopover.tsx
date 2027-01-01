@@ -58,7 +58,17 @@ export function ComposerMentionPopover({
   selectedIndex,
   onSelect,
 }: ComposerMentionPopoverProps) {
-  if (candidates.length === 0) return null;
+  if (candidates.length === 0) {
+    return (
+      <div
+        role="status"
+        data-testid="composer-mention-empty"
+        className="absolute bottom-full left-0 right-0 z-30 mb-1.5 rounded-[9px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12.5px] text-[var(--muted)] shadow-[0_12px_32px_rgba(0,0,0,0.28)]"
+      >
+        No files, docs, or chats match @{query || '…'}.
+      </div>
+    );
+  }
 
   return (
     <div

@@ -82,7 +82,7 @@ export function SettingsView({
             onClick={onBack}
             className={`${compactH} rounded-[6px] px-3 text-[12.5px] whitespace-nowrap text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer`}
           >
-            Done
+            Back to desk
           </button>
         </div>
 

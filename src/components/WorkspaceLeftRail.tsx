@@ -4,7 +4,9 @@ import { type TreeItem, type TreeRow } from '../engine/chatTree';
 import type { UsagePool } from '../engine/usage';
 import type { ArchiveEntryRecord, WorkNode } from '../engine/workGraph';
 import type { WaitingQueueItem } from '../engine/workGraphTriage';
+import { formatShortcutLabel } from '../engine/keyboardShortcuts';
 import { ChatTree } from './ChatTree';
+import { DeskInput } from './deskUi';
 import { UsageCard } from './UsageCard';
 
 export interface WorkspaceSearchActiveHit {
@@ -196,7 +198,7 @@ const RailBody = memo(function RailBody({
           type="button"
           data-testid="sidebar-collapse-btn"
           onClick={onToggleSidebar}
-          title="Hide the sidebar (⌘B)"
+          title={`Hide the sidebar (${formatShortcutLabel('⌘B')})`}
           aria-label="Hide the sidebar"
           className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
         >
@@ -204,27 +206,27 @@ const RailBody = memo(function RailBody({
         </button>
       </div>
 
-      {/* Cross-repo quick search (/switch · ⌘K) */}
+      {/* Cross-repo quick search */}
       <div className="px-2.5 pb-2">
         <div className="relative flex items-center">
-          <input
+          <DeskInput
             type="search"
             aria-label="Search chats in every project"
             data-testid="rail-search-input"
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
-            placeholder="Search… (/switch)"
-            className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] pl-2.5 pr-9 py-1 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
+            placeholder="Search chats…"
+            className="desk-input-trail pl-2.5"
           />
           <button
             type="button"
             data-testid="rail-quick-jump-btn"
-            title="Quick jump (⌘K)"
-            aria-label="Open quick jump modal"
+            title={`Quick jump (${formatShortcutLabel('⌘K')})`}
+            aria-label="Open quick jump"
             onClick={onOpenQuickSwitcher}
             className="absolute right-1.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-[11px] leading-none text-[var(--muted)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
           >
-            ⌘K
+            {formatShortcutLabel('⌘K')}
           </button>
         </div>
 
@@ -379,7 +381,7 @@ const RailBody = memo(function RailBody({
                 className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
               >
                 <span>{showQuietPlates ? '▾' : '▸'}</span>
-                <span>More projects ({quietProjectsCount})</span>
+                <span>{showQuietPlates ? 'Hide quiet projects' : `Quiet projects (${quietProjectsCount})`}</span>
               </button>
             )}
             {hiddenProjectsCount > 0 && (
@@ -571,6 +573,15 @@ export const WorkspaceLeftRail = memo(function WorkspaceLeftRail({
         <div className="h-full">
           <RailBody {...rest} onToggleSidebar={() => onCloseMobile?.()} />
         </div>
+        <button
+          type="button"
+          data-testid="sidebar-mobile-close-btn"
+          aria-label="Close sidebar"
+          onClick={() => onCloseMobile?.()}
+          className="absolute right-3 top-3 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--ink)]"
+        >
+          Close
+        </button>
       </div>
     );
   }

@@ -266,7 +266,7 @@ function readJsonLocal<T>(key: string, fallback: T): T {
 function initialMapView(): MapViewMode {
   const saved = readLocal(GRAPH_VIEW_KEY);
   if (saved === 'files' || saved === 'chats' || saved === 'list') return saved;
-  return 'chats';
+  return 'list';
 }
 
 const EMPTY_LINE_COUNTS = {
@@ -1593,8 +1593,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     !showPicker;
   const chatGraphBackdrop = Boolean(inspectedNode && showMap);
   const starsOnly = Boolean(inspectedNode && !showMap && (!showInboxSky || graphView !== 'chats'));
+  const homeIdle =
+    !activeRepo.home ||
+    Boolean(activeRepo.home.untouched) ||
+    !activeRepo.home.summary.trim() ||
+    activeRepo.home.summary === 'Working in repository.';
   const showFirstTask =
-    showMap && graphView === 'list' && visibleRepoNodes.length === 0 && !activeRepo.home?.summary;
+    showMap && graphView !== 'files' && visibleRepoNodes.length === 0 && homeIdle;
   const chatIsNarrow = canvasSize.width < 960;
   const deepChatStage = useMemo<DeepChatStageLayout>(() => {
     const rightInset = RIGHT_RAIL_INSET;
@@ -2648,6 +2653,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                       onForkChat={handleOrbitFork}
                       onStopChat={handleOrbitStop}
                       onResolveConflict={handleOrbitResolveConflict}
+                      hideEmpty={showFirstTask}
                     />
                   </Suspense>
                 </ErrorBoundary>

@@ -42,7 +42,7 @@ export const UniverseView = memo(function UniverseView({
       <header className="mx-auto flex max-w-[1600px] flex-wrap items-baseline justify-between gap-3 px-2 pb-4">
         <h1 className="font-editorial text-[24px] text-[var(--ink)]">Projects</h1>
         <div className="flex flex-wrap gap-3 text-[12px] text-[var(--muted)]">
-          <span>{projects.length} projects</span><span>{chats.length} chats</span>
+          <span>{projects.length} {projects.length === 1 ? 'project' : 'projects'}</span><span>{chats.length} {chats.length === 1 ? 'chat' : 'chats'}</span>
           {active > 0 && <span className="text-[var(--ink)]">● {active} running</span>}
           {waiting > 0 && <span className="text-[var(--accent)]">● {waiting} need you</span>}
         </div>

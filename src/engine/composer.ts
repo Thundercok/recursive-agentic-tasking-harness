@@ -49,7 +49,7 @@ export function composerButton(input: DockButtonInput & {
   const { draft, attached, replying, toHome, action } = input;
   const blocked = (label: string): DockButton => ({ label, disabled: true, click: 'none' });
   if (input.uploading) return blocked('Attaching…');
-  if (!input.live) return blocked('Sample');
+  if (!input.live) return blocked('Preview only');
   if (!input.reachable) return blocked('Offline');
   const command = !attached && draft.trim().startsWith('/');
   if (command) return { label: 'Run CLI', disabled: false, click: 'send' };

@@ -278,9 +278,9 @@ export function CliControlDrawer({
             data-testid="cli-drawer-close"
             aria-label="Close Controls"
             onClick={onClose}
-            className="rounded-[6px] px-2 py-1 text-[16px] leading-none text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+            className="rounded-[6px] px-2 py-1 text-[12.5px] font-medium text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
           >
-            ×
+            Close
           </button>
         </div>
       </div>

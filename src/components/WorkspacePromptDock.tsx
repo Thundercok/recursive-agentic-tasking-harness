@@ -549,7 +549,8 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
 
     const menuDismissed = dismissedMenuForDraft === localDraft;
     const slashMenuVisible = reachable && !/\s/.test(localDraft) && !attachments.length && !uploadingImage && localDraft.startsWith('/') && slashSuggestions.length > 0 && !menuDismissed;
-    const mentionMenuVisible = Boolean(activeMention) && mentionCandidates.length > 0 && !menuDismissed;
+    const mentionMenuVisible = Boolean(activeMention) && !menuDismissed;
+    const mentionHasMatches = mentionCandidates.length > 0;
 
     const handleSelectMention = useCallback(
       (candidate: MentionCandidate) => {
@@ -616,7 +617,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         }
 
         // @mention navigation
-        if (mentionMenuVisible) {
+        if (mentionMenuVisible && mentionHasMatches) {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             setMentionIndex((i) => (i + 1) % mentionCandidates.length);
@@ -737,6 +738,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         localDraft,
         mentionCandidates,
         mentionIndex,
+        mentionHasMatches,
         mentionMenuVisible,
         modelPickerOpen,
         onCancelConfirmingPush,
@@ -1134,7 +1136,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
               )}
             </div>
 
-            {projectTargets && <div className="mb-1 flex items-center gap-2 text-xs text-[var(--muted)]"><label htmlFor="dock-project-target">Run in</label><select id="dock-project-target" value="Github" onChange={(e) => onChooseProject?.(e.target.value)} className="min-w-0 max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[var(--ink)]"><option value="Github">Projects (across repositories)</option>{projectTargets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
+            {projectTargets && <div className="mb-1 flex items-center gap-2 text-xs text-[var(--muted)]"><label htmlFor="dock-project-target">Run in</label><select id="dock-project-target" value="Github" onChange={(e) => onChooseProject?.(e.target.value)} className="min-w-0 max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[var(--ink)]"><option value="Github">All projects</option>{projectTargets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
             <div className="flex items-center justify-between gap-2">
               <div className="relative min-w-0">
                 <SetupLine
