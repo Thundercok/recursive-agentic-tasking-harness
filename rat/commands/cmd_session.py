@@ -564,6 +564,8 @@ def _cmd_tree(line: str, ctx: CommandContext) -> CommandResult | None:
     print(f"\n{BOLD}  tree {tree.id}{RESET}")
     for row in T.format_tree(tree):
         print(f"{C_MUTED}  {row}{RESET}")
+    for row in T.pointer_rows(tree):  # RAT_PTR=1 only
+        print(f"  {row}")
     if tree.status in ("stopped", "cancelled", "failed"):
         print(f"{C_MUTED}  resume: /tree resume {tree.id}{' --max-usd <more>' if tree.status == 'stopped' else ''}{RESET}")
     return CommandResult()

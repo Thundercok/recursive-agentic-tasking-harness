@@ -320,7 +320,7 @@ def cmd_tree(engine: WakeupEngine, args: argparse.Namespace) -> int:
         print(json.dumps(tree.to_dict(), ensure_ascii=False))
     else:
         print()
-        print("\n".join(T.format_tree(tree)))
+        print("\n".join(T.format_tree(tree) + T.pointer_rows(tree)))
     return 0 if tree.status == "done" else 3 if tree.status == "unverified" else 1
 
 

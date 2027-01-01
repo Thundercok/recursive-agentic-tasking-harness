@@ -104,6 +104,9 @@ class Node:
     seconds: float = 0.0
     model: str = ""
     lane: str = ""  # the agent lane its last call ran on: decides whether it is billed in tokens of a quota or dollars
+    brief: str = ""  # RAT_PTR=1: the pinned pointer of its brief (ref tree/<id>/<node>/brief)
+    report: str = ""  # RAT_PTR=1: the pinned pointer of its report (ref tree/<id>/<node>/report)
+    stale: str = ""  # RAT_PTR=1: whether what it read changed before its merge, with up to 5 paths
 
     @property
     def depth(self) -> int:

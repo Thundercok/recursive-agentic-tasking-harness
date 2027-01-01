@@ -60,6 +60,20 @@ Known limits:
 - A change to tests only ends `done`: the proof cannot tell a better test from a weaker one.
 - An `on_turn_complete` hook that formats the whole repo makes steps fail, because it changes files they did not declare.
 
+With `RAT_PTR=1` (see Pointers below) each step also gets a **brief** and leaves a **report**, both json objects in the
+project's pointer store under `tree/<id>/<step>/`. The brief pins the step's files at the space's base tree
+(`ptr://repo/<file>@<tree>`), its dependencies' reports and, on a retry, its last check log, and is appended to the
+step's prompt, where its report cards stand in for the dependencies' diff stats. While the agent runs, the step's folder
+is bound to its namespace (`rat/ptr/session.py`), so pointer reads are logged and charged to a deref budget
+(`RAT_PTR_DEREF_BUDGET`) and `rat ptr report` saves the agent's own summary. The harness then saves the report: the
+summary (the agent's, else a cached model summary, else the first lines of its answer), the patch, check log, answer and
+a trace, and the read-set (pointer reads plus the declared and changed files). Before a merge, the staleness check
+compares the space's base tree with the folder now (`git diff-tree`): when a file the step read or changed moved
+meanwhile, the step runs once more in a fresh space with a diff and its previous report (it counts as its replan), and
+`RAT_PTR_REBASE=0` makes that a warning only. Groups and the root get reports that link their children's, so a finished
+tree has one pointer, `ptr://ref/tree/<id>/root/report`; `rat ptr tree <id>` (also printed after a run) draws it, and
+`tools/ptr_report.py` sums up cache hits, dedupe, merge checks, rebases and deref tokens.
+
 ## State
 
 Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise. Among it: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `agy_models_cache.json` (the `agy models` list), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `trees/` (each `/tree`: `<id>.json`, its `<id>.events.jsonl`, the `<id>.lock` a live run holds, and `<id>.stop` while a pause or cancel through the Web Desk server's tree route waits for that run), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
@@ -73,13 +87,16 @@ spaces included, shares it; outside git it is `<workdir>/.rat/objects`; `RAT_PTR
 `objects/` (zlib-compressed object files named by their sha256), `index.sqlite` (metadata, refs and their log, the
 derived cache), `pins/` (GC roots of live runs) and its own `.gitignore`. Pointers name blobs (`ptr://blob/<oid>#L10-40`,
 `#sym=name`), trees, repo files at a commit, a tree snapshot or the working tree (`ptr://repo/<path>@<sha|wt>`), refs
-(`ptr://ref/<name>[@<oid>]`) and derived outputs. The tools (deref, peek, grep, ask, diff, put, set_ref) live in
+(`ptr://ref/<name>[@<oid>]`) and derived outputs. The tools (deref, peek, grep, ask, diff, put, set_ref, and report inside a child session) live in
 `rat/ptr/api.py`, a transport-neutral registry that never prints, reads input or exits; the CLI (`python -m rat.ptr`,
 `rat ptr`) and the Ollama lane's `ptr_*` tools are adapters generated from it. `ask` is local-first (Ollama); a cloud
 fallback runs only with `RAT_PTR_ASK_CLOUD=1`. `rat ptr gc` sweeps what no ref, pin or recent use keeps
 (`RAT_PTR_GC_GRACE_DAYS`, `RAT_PTR_DERIVED_MAX_MB`); it never runs by itself. Other settings: `RAT_PTR_MAX_BLOB_MB`,
 `RAT_PTR_WORKDIR`, `RAT_PTR_AGENT` (who wrote an object) and `RAT_PTR_WRITE_NS` (ref prefixes a writer may set).
-With `RAT_PTR=1` the prompt's invariant zone also carries a short fixed hint on how to read pointers.
+With `RAT_PTR=1` the prompt's invariant zone also carries a short fixed hint on how to read pointers. Summaries are a
+derived cache keyed by content, model and prompt (`rat/ptr/summaries.py`); a fallback summary is never stored under a
+model's name. `RAT_PTR_NS` names a child session over its folder binding, and `RAT_PTR_SESSION_TTL_S` drops a binding
+left by a run that died. Metrics go to `<store>/events.jsonl`.
 
 ## Web Desk
 

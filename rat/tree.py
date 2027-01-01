@@ -36,7 +36,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, NoReturn
@@ -51,6 +51,8 @@ from rat.jsonio import atomic_write_json
 from rat.lanes import HAIKU, canonical
 from rat.leaf_space import LeafSpace
 from rat.log import warn
+from rat.ptr import settings as ptr_settings
+from rat.ptr.treelink import link_for
 from rat.quota_screen import quota_floor_reason
 
 if TYPE_CHECKING:
@@ -374,8 +376,9 @@ def diff_stat(patch: str) -> tuple[list[str], str]:
     return files, stat
 
 
-def leaf_prompt(tree: Tree, leaf: Node, space: Path | None = None) -> str:
-    """In a `space`, the project's paths lead there: the agent must not work in the user's folder."""
+def leaf_prompt(tree: Tree, leaf: Node, space: Path | None = None, brief: str = "") -> str:
+    """In a `space`, the project's paths lead there: the agent must not work in the user's folder. A pointer `brief`
+    (RAT_PTR=1) is appended, and its report cards of the dependencies stand in for their diff stats."""
     def here(text: str) -> str:
         return text if space is None else envfile.text_in_space(text, Path(tree.workdir), space)
 
@@ -390,7 +393,7 @@ def leaf_prompt(tree: Tree, leaf: Node, space: Path | None = None) -> str:
         lines.append("Files for this step: " + ", ".join(leaf.files))
     dep_lines = [f"- {d}: {here(_clip(done[d].goal, 120))} -> changed {done[d].diff_stat or 'nothing'}"
                  for d in deps if d in done]
-    if dep_lines:
+    if dep_lines and not brief:
         lines += ["Already done before you:", *dep_lines]
     if leaf.error_lines:
         lines += ["Your last attempt failed with:", *map(here, leaf.error_lines)]
@@ -398,6 +401,8 @@ def leaf_prompt(tree: Tree, leaf: Node, space: Path | None = None) -> str:
         check = leaf.check if space is None else envfile.command_in_space(leaf.check, Path(tree.workdir), space)
         lines.append(f"Done means this command exits 0: {check}")
     lines.append("Do not use `git stash`: its entries are the user's.")
+    if brief:
+        lines.append(brief)
     return "\n".join(lines)
 
 
@@ -484,6 +489,8 @@ class TreeRun:
         self.tree = tree
         self.chats = chats
         self._answers: dict[str, tuple[CallResult, str]] = {}  # a step's last answer and change, for its chat
+        self._last: dict[str, tuple[CallResult, str, str | None]] = {}  # ... and its check output, for its report
+        self._ptr = link_for(tree.id, Path(tree.workdir), events_file(state_dir, tree.id))  # None without RAT_PTR=1
         self.hooks = hooks
         self.state_dir = Path(state_dir)
         self.on_event = on_event or (lambda _e: None)
@@ -597,6 +604,8 @@ class TreeRun:
             except OSError:
                 warn("tree %s could not be saved", t.id)
             raise
+        if self._ptr is not None and t.nodes:
+            self._ptr.root(t.root, [n for n in t.nodes if not n.parent], t.status)
         self.emit("tree_end", detail=t.reason)
         return t
 
@@ -734,6 +743,7 @@ class TreeRun:
             node.changed_files = sorted(set(node.changed_files) | set(files))
             node.diff_stat = stat or node.diff_stat
         self._answers[node.id] = (res, change)
+        self._last[node.id] = (res, change, None)
         if not res.ok:
             node.error_lines = error_lines(res.error or res.text)
             node.result = _clip(res.error or "the agent did not finish", 200)
@@ -773,6 +783,7 @@ class TreeRun:
             leaf_space.put_back(space, files_outside(node, self._changed(node, space)))
             if not out.passed:  # the step is tried again in this space
                 space.by_checks |= set(leaf_space.not_taken(space)) - set(lost)
+        self._last[node.id] = (res, change, out.output)
         if not out.passed and self._cancelled():  # the cancel ended the check
             raise _Stop("cancelled", "cancelled")
         if out.passed:
@@ -1017,6 +1028,8 @@ class TreeRun:
                             self._isolate, leaf.status = False, "waiting"
                         return
                 outcome = self._attempt(leaf, space)
+                if outcome == "stale" and space is not None:
+                    outcome, space = self._rebase(leaf, space)
                 if outcome != "passed" and leaf.replans < MAX_REPLANS_PER_LEAF and \
                         self._replan(leaf, space, in_space, unmerged=outcome == "unmerged"):
                     if leaf.status == "waiting":
@@ -1060,14 +1073,25 @@ class TreeRun:
         reason = str(exc) if known else f"{type(exc).__name__}: {exc}"
         node.error_lines, node.result = error_lines(reason), _clip(reason, 200)
 
-    def _attempt(self, leaf: Node, space: LeafSpace | None) -> str:
-        """passed | failed | unmerged"""
-        prompt = leaf_prompt(self.tree, leaf, space.path if space is not None else None)
-        if not self._run_agent(leaf, prompt, leaf.check, space):
+    def _attempt(self, leaf: Node, space: LeafSpace | None, rebase: bool = True) -> str:
+        """passed | failed | unmerged | stale (RAT_PTR=1: what it read changed in the folder meanwhile; run it again)"""
+        link, report = self._ptr, None
+        brief = link.brief(leaf, space, sorted(_leaf_deps(self.tree.nodes, leaf)), leaf.parent) if link else ""
+        prompt = leaf_prompt(self.tree, leaf, space.path if space is not None else None, brief=brief)
+        with link.session(leaf, space) if link else nullcontext():
+            ran = self._run_agent(leaf, prompt, leaf.check, space)
+        if link is not None:
+            res, change, check = self._last.pop(leaf.id, (None, "", None))
+            report = link.collect(leaf, space, ran, self._cancelled(), prompt, res.text if res else "", change, check)
+        if not ran:
             self._stop_if_cancelled()
             return "failed"
         if space is None:
             return "passed"
+        if link is not None and (sr := link.gate(leaf, report)) is not None and sr.verdict == "stale_relevant":
+            if rebase and ptr_settings.rebase() and leaf.replans < MAX_REPLANS_PER_LEAF and link.prepare_rebase(leaf, sr):
+                return "stale"
+            self.emit("ptr_stale", leaf, f"stale: {', '.join(sr.relevant[:5])} changed after it read them")
         with self._spaces:
             merged, why = leaf_space.merge(space)
         if merged:
@@ -1076,6 +1100,25 @@ class TreeRun:
         leaf.error_lines = ["this step's changes could not be merged into the folder:", *error_lines(why)]
         leaf.result = _clip(f"could not merge into the folder: {why}", 200)
         return "unmerged"
+
+    def _rebase(self, leaf: Node, space: LeafSpace) -> tuple[str, LeafSpace]:
+        """RAT_PTR=1: what the step read changed in the folder while it ran. Run it once more, in a fresh space from the
+        folder now, with the diff and its previous report; then it is merged whatever the check before merging says."""
+        leaf.replans += 1
+        self.emit("ptr_rebase", leaf, leaf.stale)
+        finished = [f for n in self.tree.leaves() if n.status == "done" for f in n.files]
+        with self._spaces:
+            fresh = self.hooks.open_space(leaf, finished) if self.hooks.open_space else None
+        if fresh is None:
+            return self._attempt(leaf, space, rebase=False), space
+        try:
+            leaf_space.close(space)
+        except (OSError, RuntimeError):
+            warn("tree %s: the worktree of step %s could not be removed", self.tree.id, leaf.id)
+        outcome = self._attempt(leaf, fresh, rebase=False)
+        if self._ptr is not None:
+            self._ptr.rebased(leaf, outcome)
+        return outcome, fresh
 
     def _keep_patch(self, leaf: Node, space: LeafSpace) -> None:
         """Save a failed step's changes next to the tree file; its result says where."""
@@ -1098,6 +1141,8 @@ class TreeRun:
                 g.status, g.result = "failed", "a child did not finish"
             else:
                 continue
+            if self._ptr is not None:
+                self._ptr.group(g, kids)
             self.emit("node_end", g, g.result)
 
     def _replan(self, leaf: Node, space: LeafSpace | None, in_space: set[str], unmerged: bool) -> bool:
@@ -1167,6 +1212,8 @@ class TreeRun:
             if self._cancelled():
                 raise _Stop("cancelled", "cancelled")
             out = self.hooks.check(t.root_check)
+            if self._ptr is not None:
+                self._ptr.root_check = out.output
             if not out.passed:
                 self._stop_if_cancelled()
             self.emit("root_check", t.root, ("passed" if out.passed else f"failed (exit {out.exit_code})"))
@@ -1489,6 +1536,20 @@ def format_tree(tree: Tree) -> list[str]:
     rows.append(f"{tree.status} · ${b.spent_usd:.4f} of ${b.max_usd:.2f} · {b.spent_tokens:,} of {b.max_tokens:,} tokens"
                 f" · {b.calls} call(s) · {tree.reason}")
     return rows
+
+
+def pointer_rows(tree: Tree, color: bool | None = None) -> list[str]:
+    """RAT_PTR=1: the tree's reports as a pointer tree (rat.ptr.view), after format_tree; [] otherwise."""
+    if not ptr_settings.enabled() or not tree.root.report:
+        return []
+    from rat.ptr.view import report_tree
+
+    try:
+        return ["", *report_tree(Path(tree.workdir), tree.id, notes={n.id: n.stale for n in tree.nodes},
+                                 color=color, status=tree.status)]
+    except Exception as exc:  # noqa: BLE001 - a view never fails the run it shows
+        warn("tree %s: the pointer view failed: %s", tree.id, exc)
+        return []
 
 
 def run_tree_interruptible(engine, workdir: Path, goal: str | None = None, *, on_cancel=None, **kw) -> Tree:

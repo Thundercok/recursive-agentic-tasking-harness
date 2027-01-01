@@ -305,6 +305,11 @@ class ObjectStore:
             raise
         self._db.execute("COMMIT")
 
+    def ref_names(self, prefix: str = "") -> list[str]:
+        """Ref names starting with prefix, sorted."""
+        rows = self._db.execute("SELECT name FROM refs WHERE substr(name, 1, ?) = ? ORDER BY name", (len(prefix), prefix))
+        return [r[0] for r in rows]
+
     def reflog(self, name: str, limit: int = 20) -> list[dict]:
         rows = self._db.execute("SELECT old, new, at, by FROM reflog WHERE name=? ORDER BY id DESC LIMIT ?",
                                 (name, limit)).fetchall()

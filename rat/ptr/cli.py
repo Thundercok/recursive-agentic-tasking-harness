@@ -71,6 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("ref", help="Print a ref's card, and with --log its history.", parents=[common])
     sp.add_argument("name")
     sp.add_argument("--log", action="store_true")
+    sp = sub.add_parser("tree", help="Show a /tree run's reports as a tree: kind, tokens, age, status, summary.",
+                        parents=[common])
+    sp.add_argument("tree_id")
     sp = sub.add_parser("gc", help="Delete objects nothing refers to (refs, pins, recent use) and trim the derived cache.",
                         parents=[common])
     sp.add_argument("--dry-run", action="store_true", help="report what would go; delete nothing")
@@ -102,6 +105,10 @@ def _run(args: argparse.Namespace, ctx: tools.ToolContext) -> tools.ToolResult:
         return tools.ref_show(ctx, args.name, args.log)
     if args.verb == "gc":
         return _gc(args, ctx)
+    if args.verb == "tree":
+        from rat.ptr.view import report_tree
+
+        return tools.ToolResult(True, "\n".join(report_tree(ctx.workdir, args.tree_id)))
     spec = api.REGISTRY[args.verb.replace("-", "_")]
     values = {k: getattr(args, k) for k in spec.params.get("properties", {}) if getattr(args, k, None) is not None}
     if spec.stdin:

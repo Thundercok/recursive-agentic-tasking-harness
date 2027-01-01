@@ -71,7 +71,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_PREWARM` | `1` loads the local Ollama model and the radar index in the background when the shell starts. | `rat/shell.py` |
 | `RAT_PROJECTS_DIR` | Folders that hold your git projects (`:`-separated). Default `~/Documents/Github` and `~/Projects`. | `rat/config.py`, `server/artifactRoutes.ts` |
 | `RAT_PROJECTS_ROOT` | Web Desk: one more folder whose files preview, download and reveal may open (not the projects folder; that is `RAT_PROJECTS_DIR`). | `server/artifactRoutes.ts` |
-| `RAT_PTR` |  | `rat/ptr/settings.py` |
+| `RAT_PTR` |  | `rat/ptr/settings.py`, `rat/tree.py` |
 | `RAT_PTR_AGENT` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_ASK_CLOUD` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_DEREF_BUDGET` |  | `rat/ptr/settings.py` |
