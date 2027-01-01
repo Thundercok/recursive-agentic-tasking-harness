@@ -1,4 +1,5 @@
 import { memo, useMemo } from 'react';
+import { agentLine } from '../engine/agentLine';
 import { formatShortAge, type WorkNode, type WorkNodeStatus } from '../engine/workGraph';
 
 interface WorkspaceChatListProps {
@@ -34,7 +35,7 @@ function ChatRow({ node, selected, waitingPosition, waitingTotal, onOpen }: { no
       <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: status.color }} aria-hidden="true" />
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ink)]">{node.title}</span>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ink)]">{agentLine(node)}</span>
           <span className="shrink-0 font-mono text-[10px] font-medium uppercase tracking-wide" style={{ color: status.color }}>
             {status.label}{waitingPosition ? ` · ${waitingPosition}/${waitingTotal}` : ''}
           </span>

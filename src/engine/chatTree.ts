@@ -1,5 +1,6 @@
 /** The sidebar: one tree of chats. Projects holds the projects, a project its chats, a chat the smaller ones it opened. */
 
+import { agentLine } from './agentLine';
 import type { WorkNode } from './workGraph';
 
 export type ChatMark = 'waiting' | 'running' | 'failed' | '';
@@ -57,7 +58,7 @@ export function chatItems(chats: readonly TreeChat[], pinned: readonly string[] 
       key: `chat:${node.repoId}:${node.id}`,
       kind: 'chat',
       repoId: node.repoId,
-      label: node.title,
+      label: agentLine(node),
       node,
       ...(pastKey ? { pastKey } : {}),
       inside: parts.map(item),

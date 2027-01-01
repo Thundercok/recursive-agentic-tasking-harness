@@ -33,6 +33,12 @@ export interface LineJob {
   files?: string[];
   /** The chat that opened this one for a part of its job. */
   openedBy?: string;
+  /** The named agent this chat is: its id, the name the user sees, and coordinator or worker. */
+  agentId?: string;
+  agentName?: string;
+  agentRole?: 'coordinator' | 'worker' | 'teammate';
+  /** What the agent is doing now, e.g. "handling the UI". */
+  agentActivity?: string;
   /** The archive key of the chat's log ("rat_state:sessions/…/<chat>.jsonl", "claude:<folder>/<session>.jsonl",
    *  "antigravity:<conversation>/…"): Delete moves that file (an Antigravity conversation's folder) to the Trash. */
   transcriptKey?: string;

@@ -34,6 +34,7 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { TurnActivityTimeline } from './TurnActivityTimeline';
 import { attachmentDisplayName } from '../engine/attachmentName';
 import { OlderTurnsButton } from './OlderTurnsButton';
+import { agentLine } from '../engine/agentLine';
 
 const PINNED_TURNS_KEY = 'rat_pinned_turns_v1';
 
@@ -668,10 +669,10 @@ export const DeepChatSheet = memo(function DeepChatSheet({
           <div className="flex w-full items-center justify-between gap-1.5">
             <div className="min-w-0 flex-1 pr-1">
               <h2
-                title={node.title}
+                title={agentLine(node)}
                 className="truncate text-[14.5px] font-semibold leading-snug text-[var(--ink)]"
               >
-                {node.title}
+                {agentLine(node)}
               </h2>
             </div>
             <div className="flex shrink-0 items-center gap-1">

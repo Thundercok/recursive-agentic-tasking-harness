@@ -21,7 +21,7 @@ describe('familyProgress', () => {
       'c-top'
     )!;
     assert.deepEqual([p.ended, p.total, p.running, p.joining, p.active], [1, 3, ['search'], false, true]);
-    assert.deepEqual(familyLines(p), ['↳ search (2 of 3)…']);
+    assert.deepEqual(familyLines(p), ['search (2 of 3)…']);
   });
 
   it('counts smaller chats opened by a smaller chat, and shows the joining', () => {

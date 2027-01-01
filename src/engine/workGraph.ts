@@ -96,6 +96,11 @@ export interface WorkNode {
   source?: 'claude' | 'antigravity';
   /** The chat that opened this one for a part of its job. */
   openedBy?: string;
+  /** Named agent identity, when the line sent one. */
+  agentId?: string;
+  agentName?: string;
+  agentRole?: 'coordinator' | 'worker' | 'teammate';
+  agentActivity?: string;
   /** What a chat that is not working yet waits for, in RAT's words. */
   queueNote?: string;
   /** Optional canonical archive key when materialized from an external archive entry. */
@@ -1787,6 +1792,10 @@ export function mapLineJobToWorkNode(
     repoId: job.project,
     parentIds: job.openedBy ? [job.openedBy] : [],
     ...(job.openedBy ? { openedBy: job.openedBy } : {}),
+    ...(job.agentId ? { agentId: job.agentId } : {}),
+    ...(job.agentName ? { agentName: job.agentName } : {}),
+    ...(job.agentRole ? { agentRole: job.agentRole } : {}),
+    ...(job.agentActivity ? { agentActivity: job.agentActivity } : {}),
     ...(job.state === 'queued' && job.note ? { queueNote: job.note } : {}),
     title: job.title,
     summary: job.summary || job.note || 'Working in repository.',

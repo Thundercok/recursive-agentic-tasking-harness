@@ -21,6 +21,7 @@ import { agentName } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
 import type { MadeFile } from '../hooks/useChatLogs';
 import { formatTokenCount } from '../engine/uiDisplay';
+import { agentLine } from '../engine/agentLine';
 import { formatNodeStatusLabel, formatShortAge, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import { ChatHealthBars } from './ChatHealthBars';
 import { CosmicDefs } from './CosmicDefs';
@@ -716,7 +717,7 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
                         className="h-1.5 w-1.5 shrink-0 rounded-full"
                         style={{ backgroundColor: TONE_DOT[chatOrbTone(p)] }}
                       />
-                      <span className="min-w-0 flex-1 truncate">{p.title}</span>
+                      <span className="min-w-0 flex-1 truncate">{agentLine(p)}</span>
                       <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">parent</span>
                     </button>
                   ))}
@@ -733,7 +734,7 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
                         className="h-1.5 w-1.5 shrink-0 rounded-full"
                         style={{ backgroundColor: TONE_DOT[chatOrbTone(c)] }}
                       />
-                      <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                      <span className="min-w-0 flex-1 truncate">{agentLine(c)}</span>
                       <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">
                         {formatNodeStatusLabel(c)}
                       </span>

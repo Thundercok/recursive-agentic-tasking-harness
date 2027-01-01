@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, type HTMLAttributes, type MouseEvent } from 'react';
 import { PanelLeftClose } from 'lucide-react';
+import { agentLine } from '../engine/agentLine';
 import { type TreeItem, type TreeRow } from '../engine/chatTree';
 import type { UsagePool } from '../engine/usage';
 import type { ArchiveEntryRecord, WorkNode } from '../engine/workGraph';
@@ -247,7 +248,7 @@ const RailBody = memo(function RailBody({
                     className="flex w-full flex-col rounded-[5px] px-2 py-1 text-left hover:bg-[var(--bg-subtle)] cursor-pointer"
                   >
                     <span className="truncate text-[12.5px] font-medium text-[var(--ink)]">
-                      {node.title}
+                      {agentLine(node)}
                     </span>
                     <span className="truncate font-mono text-[11px] text-[var(--muted)]">
                       {repoId}
@@ -308,7 +309,7 @@ const RailBody = memo(function RailBody({
           <button
             type="button"
             data-testid="rail-waiting-next"
-            title={waitingItems.find((w) => w.node.id === inspectedNodeId)?.node.title ?? waitingItems[0].node.title}
+            title={agentLine(waitingItems.find((w) => w.node.id === inspectedNodeId)?.node ?? waitingItems[0].node)}
             onClick={() => {
               const at = waitingItems.findIndex((w) => w.node.id === inspectedNodeId);
               onOpenTriageItem(waitingItems[at >= 0 ? (at + 1) % waitingItems.length : 0]);
@@ -319,7 +320,7 @@ const RailBody = memo(function RailBody({
             <span className="min-w-0 flex-1">
               <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--warning)]">Needs you · {waitingItems.length} across projects</span>
               <span className="block truncate text-[12px] font-medium text-[var(--ink)]">
-                {waitingItems.find((w) => w.node.id === inspectedNodeId)?.node.title ?? waitingItems[0].node.title}
+                {agentLine(waitingItems.find((w) => w.node.id === inspectedNodeId)?.node ?? waitingItems[0].node)}
               </span>
             </span>
             <span className="shrink-0 text-[var(--warning)]" aria-hidden="true">›</span>

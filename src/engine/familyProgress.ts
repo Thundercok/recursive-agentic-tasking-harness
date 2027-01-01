@@ -3,6 +3,7 @@
  * (/api/rat/line), which lists every smaller chat with the chat that opened it (`openedBy`) and its state. */
 
 import { apiFetch } from './apiToken';
+import { agentLine } from './agentLine';
 import type { LineData, LineJob } from './line';
 
 export interface FamilyProgress {
@@ -17,7 +18,7 @@ export interface FamilyProgress {
   active: boolean;
 }
 
-const nameOf = (job: LineJob): string => job.title.replace(/^↳\s*/, '').trim() || 'smaller chat';
+const nameOf = (job: LineJob): string => agentLine(job) || 'smaller chat';
 
 /** Reads the smaller chats of `chatId` (and of those, and so on) from the line data, or null when it opened none. */
 export function familyProgress(line: Pick<LineData, 'projects'>, chatId: string): FamilyProgress | null {
@@ -46,7 +47,7 @@ export function familyProgress(line: Pick<LineData, 'projects'>, chatId: string)
 
 /** The lines the reply shows for one progress reading, as gui-energy showed them for its `family` events. */
 export function familyLines(p: FamilyProgress): string[] {
-  const lines = p.running.map((name) => `↳ ${name} (${Math.min(p.ended + 1, p.total)} of ${p.total})…`);
+  const lines = p.running.map((name) => `${name} (${Math.min(p.ended + 1, p.total)} of ${p.total})…`);
   if (p.joining) lines.push('↳ joining the parts…');
   return lines;
 }
