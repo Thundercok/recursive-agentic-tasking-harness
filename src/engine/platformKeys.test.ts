@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatShortcutLabel } from './keyboardShortcuts.ts';
+import { formatShortcutLabel, shortcutKeysForDisplay } from './keyboardShortcuts.ts';
 
 test('Windows and Linux see Ctrl and Shift instead of the Mac ⌘ and ⇧ symbols', () => {
   assert.equal(formatShortcutLabel('⌘K', false), 'Ctrl+K');
@@ -13,4 +13,9 @@ test('Windows and Linux see Ctrl and Shift instead of the Mac ⌘ and ⇧ symbol
 
 test('a Mac keeps the symbols', () => {
   assert.equal(formatShortcutLabel('⌘⇧R', true), '⌘⇧R');
+});
+
+test('shortcut keycaps follow the same platform mapping', () => {
+  assert.deepEqual(shortcutKeysForDisplay(['⌘', 'K'], false), ['Ctrl', 'K']);
+  assert.deepEqual(shortcutKeysForDisplay(['⌘', 'Shift', 'Z'], true), ['⌘', 'Shift', 'Z']);
 });

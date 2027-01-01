@@ -1,7 +1,8 @@
-import { Keyboard, X } from 'lucide-react';
+import { Keyboard } from 'lucide-react';
 import { ESCAPE_PRIORITY } from '../engine/escapeStack';
-import { WORKSPACE_SHORTCUT_LIST } from '../engine/keyboardShortcuts';
+import { shortcutKeysForDisplay, WORKSPACE_SHORTCUT_LIST } from '../engine/keyboardShortcuts';
 import { useEscapeLayer } from '../hooks/useEscapeLayer';
+import { DeskKbd } from './deskUi';
 
 export interface ShortcutsModalProps {
   open: boolean;
@@ -26,20 +27,20 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[490px] overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-2xl"
+        className="desk-panel w-full max-w-[490px] overflow-hidden text-[var(--ink)]"
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Keyboard size={16} className="text-[var(--accent)]" />
-            <h2 className="text-[14px] font-semibold text-[var(--ink)]">Keyboard Shortcuts</h2>
+            <h2 className="text-[14px] font-semibold text-[var(--ink)]">Keyboard shortcuts</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close shortcuts"
-            className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+            className="desk-btn desk-btn-secondary px-2.5"
           >
-            <X size={14} />
+            Close
           </button>
         </div>
 
@@ -56,14 +57,9 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
                     className="flex items-center justify-between gap-3 px-3 py-2 text-[12.5px]"
                   >
                     <span className="text-[var(--ink-secondary)]">{row.label}</span>
-                    <span className="flex shrink-0 items-center gap-1">
-                      {row.keys.map((k, idx) => (
-                        <kbd
-                          key={idx}
-                          className="inline-flex min-w-[22px] items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ink)]"
-                        >
-                          {k}
-                        </kbd>
+                    <span className="flex shrink-0 flex-nowrap items-center gap-1 whitespace-nowrap">
+                      {shortcutKeysForDisplay(row.keys).map((k, idx) => (
+                        <DeskKbd key={`${row.label}-${idx}`}>{k}</DeskKbd>
                       ))}
                     </span>
                   </div>

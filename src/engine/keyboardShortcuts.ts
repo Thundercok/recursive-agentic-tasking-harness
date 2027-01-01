@@ -19,6 +19,12 @@ export function formatShortcutLabel(label: string, apple = onApplePlatform()): s
     .replace(/⌥/g, 'Alt+');
 }
 
+/** Keycaps for a shortcut row: Mac keeps ⌘/⇧/⌥, other platforms show Ctrl/Shift/Alt. */
+export function shortcutKeysForDisplay(keys: readonly string[], apple = onApplePlatform()): string[] {
+  if (apple) return [...keys];
+  return keys.map((key) => (key === '⌘' ? 'Ctrl' : key === '⇧' ? 'Shift' : key === '⌥' ? 'Alt' : key));
+}
+
 export function isPrimaryModifier(
   e: { metaKey?: boolean; ctrlKey?: boolean },
   apple = onApplePlatform()
@@ -80,9 +86,9 @@ export interface ShortcutReferenceRow {
 
 export const WORKSPACE_SHORTCUT_LIST: readonly ShortcutReferenceRow[] = [
   { group: 'Navigation', keys: ['⌘', 'K'], label: 'Quick jump across chats, files, docs & commands' },
-  { group: 'Navigation', keys: ['⌘', '1'], label: 'Switch to Chats orbital view' },
-  { group: 'Navigation', keys: ['⌘', '2'], label: 'Switch to Files HexMap view' },
-  { group: 'Navigation', keys: ['⌘', '3'], label: 'Switch to Inbox constellation sky' },
+  { group: 'Navigation', keys: ['⌘', '1'], label: 'Switch to Graph view' },
+  { group: 'Navigation', keys: ['⌘', '2'], label: 'Switch to Files view' },
+  { group: 'Navigation', keys: ['⌘', '3'], label: 'Switch to Inbox' },
   { group: 'Navigation', keys: ['⌘', 'B'], label: 'Hide or show the sidebar' },
   { group: 'Navigation', keys: ['Alt', ']'], label: 'Jump to next chat needing your answer' },
   { group: 'Navigation', keys: ['Alt', '['], label: 'Jump to previous chat needing your answer' },

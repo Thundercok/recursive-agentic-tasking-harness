@@ -239,7 +239,7 @@ export function buildQuickJumpEntries(params: {
       subtitle: `${activeNodes.length} chat${activeNodes.length === 1 ? '' : 's'}`,
       repoId: repo.repoId,
       badge: waitingCount > 0 ? `${waitingCount} needs you` : repo.repoId === activeRepoId ? 'current' : undefined,
-      searchBlob: `${repo.repoId} repo repository`.toLowerCase(),
+      searchBlob: `${repo.repoId} repo repository project`.toLowerCase(),
     });
   }
 
@@ -377,21 +377,21 @@ export function buildQuickJumpEntries(params: {
   }> = [
     {
       commandId: 'view_chats',
-      title: 'Switch to Chats Orbit',
-      subtitle: 'Show active and recent chat planets',
+      title: 'Switch to Graph view',
+      subtitle: 'Show chats as a map of related work',
       badge: '⌘1',
-      keywords: 'chats orbit planets view',
+      keywords: 'chats orbit planets view graph',
     },
     {
       commandId: 'view_files',
-      title: 'Switch to Files HexMap',
-      subtitle: 'Show proportional repository territories and heatmap',
+      title: 'Switch to Files view',
+      subtitle: 'Show folders and files for this project',
       badge: '⌘2',
       keywords: 'files hexmap territories heatmap view',
     },
     {
       commandId: 'view_inbox',
-      title: 'Switch to Inbox Constellation Sky',
+      title: 'Switch to Inbox',
       subtitle: 'Show standalone notes and attached documents',
       badge: '⌘3',
       keywords: 'inbox sky constellations notes docx',
