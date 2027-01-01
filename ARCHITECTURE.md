@@ -64,6 +64,22 @@ Known limits:
 
 Everything RAT records lives in one folder, `~/.local/state/rat` unless `RAT_STATE_DIR` says otherwise. Among it: `wakeup_state.json` (projects, chats, settings), `sessions/`, `runlog.jsonl` (one row per model call), `routing.jsonl`, `router_bandit.json`, quota readings (`claude_limits.json`, `agy_limits.json`), `agy_models_cache.json` (the `agy models` list), `raw/` (each task's raw output), `jobs/` (`rat job` records and logs), `trees/` (each `/tree`: `<id>.json`, its `<id>.events.jsonl`, the `<id>.lock` a live run holds, and `<id>.stop` while a pause or cancel through the Web Desk server's tree route waits for that run), `resets.jsonl` and `fail_streaks.json` (conversation restarts), `proposals/` (`rat evolve --propose`) and `rat.log` (swallowed warnings). A project's check command (`/check`) is kept with its chats under `sessions/`. Settings are environment variables, listed in [docs/CONFIG.md](docs/CONFIG.md).
 
+## Pointers (experimental)
+
+Off unless `RAT_PTR=1`. `rat/ptr/` is a content-addressed store plus pointers to what it holds, so agents can pass
+`[ptr://… · kind · N tok · "summary"]` cards instead of pasting content. There is one store per project, at
+`<main checkout>/.rat/objects` (found through `git rev-parse --git-common-dir`, so every worktree of the repo, /tree leaf
+spaces included, shares it; outside git it is `<workdir>/.rat/objects`; `RAT_PTR_STORE` overrides it). It holds
+`objects/` (zlib-compressed object files named by their sha256), `index.sqlite` (metadata, refs and their log, the
+derived cache), `pins/` (GC roots of live runs) and its own `.gitignore`. Pointers name blobs (`ptr://blob/<oid>#L10-40`,
+`#sym=name`), trees, repo files at a commit, a tree snapshot or the working tree (`ptr://repo/<path>@<sha|wt>`), refs
+(`ptr://ref/<name>[@<oid>]`) and derived outputs. The tools (deref, peek, grep, ask, diff, put, set_ref) live in
+`rat/ptr/api.py`, a transport-neutral registry that never prints, reads input or exits; the CLI (`python -m rat.ptr`,
+`rat ptr`) and the Ollama lane's `ptr_*` tools are adapters generated from it. `ask` is local-first (Ollama); a cloud
+fallback runs only with `RAT_PTR_ASK_CLOUD=1`. Other settings: `RAT_PTR_MAX_BLOB_MB`,
+`RAT_PTR_WORKDIR`, `RAT_PTR_AGENT` (who wrote an object) and `RAT_PTR_WRITE_NS` (ref prefixes a writer may set).
+With `RAT_PTR=1` the prompt's invariant zone also carries a short fixed hint on how to read pointers.
+
 ## Web Desk
 
 The Web Desk is a React/TypeScript client served by the local Express application. Its API bridges supported operations to the Python package. It is an interface to RAT, not a separate orchestration engine.

@@ -132,6 +132,39 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
 READ_ONLY_TOOLS = [t for t in TOOL_SCHEMAS if t["function"]["name"] in ("read_file", "search")]
 
 
+def _ptr_on() -> bool:
+    from rat.ptr.settings import enabled
+
+    return enabled()
+
+
+def offered_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`tools` plus the pointer tools (ptr_deref, ptr_peek, ...) when RAT_PTR=1; next to a read-only list, only the
+    read-only ones. With the flag off the list is returned as it is, so its bytes and prompt caches do not change."""
+    if not _ptr_on():
+        return tools
+    from rat.ptr.api import tool_schemas
+
+    read_only = {t["function"]["name"] for t in tools} <= {t["function"]["name"] for t in READ_ONLY_TOOLS}
+    return [*tools, *tool_schemas(prefix="ptr_", read_only=True if read_only else None, local_model=True)]
+
+
+def _exec_ptr(workdir: Path, call: ToolCall) -> tuple[str, bool, int, int]:
+    """A ptr_* call through rat.ptr.api, against the project's store of `workdir`."""
+    from rat.ptr.api import REGISTRY, call_tool, context_from_env
+
+    name = call.name.removeprefix("ptr_")
+    spec = REGISTRY.get(name)
+    if spec is None or not spec.local_model:
+        return f"error: unknown tool: {call.name}", False, 0, 0
+    ctx = context_from_env(workdir)
+    try:
+        result = call_tool(name, call.arguments, ctx)
+    finally:
+        ctx.store.close()
+    return _clip(result.text), result.ok, 0, 0
+
+
 @dataclass(frozen=True)
 class ToolCall:
     name: str
@@ -625,6 +658,8 @@ def execute_tool(
             return _exec_run_command(workdir, call.arguments, cancel_event=cancel_event, max_seconds=max_seconds)
         if call.name == "search":
             return _exec_search(workdir, call.arguments, cancel_event=cancel_event)
+        if call.name.startswith("ptr_") and _ptr_on():
+            return _exec_ptr(workdir, call)
         return f"error: unknown tool: {call.name}", False, 0, 0
     except Exception as exc:
         return f"error: {exc}", False, 0, 0
@@ -836,7 +871,7 @@ def run_tool_loop(
     cancel_event: threading.Event | None = None,
 ) -> ToolLoopResult:
     """Run a bounded multi-step tool loop using any `ModelCaller`."""
-    tool_defs = TOOL_SCHEMAS if tools is None else tools
+    tool_defs = offered_tools(TOOL_SCHEMAS if tools is None else tools)
     read_roots = attachment_read_roots()
     offered = [t["function"]["name"] for t in tool_defs]
     messages: list[dict[str, Any]] = [

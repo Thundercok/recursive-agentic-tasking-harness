@@ -280,6 +280,21 @@ def load_global_instructions(home: Path | None = None, max_chars: int = 1200) ->
     return f"[GLOBAL INSTRUCTIONS (~/.rat/instructions.md)]\n{text}\n[/GLOBAL INSTRUCTIONS]"
 
 
+# Zone A, only with RAT_PTR=1: fixed bytes (no timestamps), so the cached prefix stays the same turn after turn.
+POINTER_TOOLS_HINT = (
+    'Lines like [ptr://... · kind · N tok · "summary"] are pointers, not content. Before you claim anything about '
+    "what a pointer holds, read it with `python -m rat.ptr deref <ptr>` (ranges: #L10-40), `peek <ptr>`, "
+    "`grep <ptr> <pattern>`, or `ask <ptr> \"<question>\"`. Save a large output with "
+    "`python -m rat.ptr put --kind log --title \"...\" < file` and cite the pointer it prints."
+)
+
+
+def _pointer_hint() -> str:
+    from rat.ptr.settings import enabled
+
+    return POINTER_TOOLS_HINT if enabled() else ""
+
+
 def assemble_cache_stable_prompt(
     *,
     reply_style: str = "",
@@ -292,7 +307,8 @@ def assemble_cache_stable_prompt(
 ) -> str:
     """Assemble prompt in strict 3-zone prefix-cache-friendly order.
 
-    Zone A (Invariant prefix): reply style rules + project instructions (byte-identical across all turns & modes).
+    Zone A (Invariant prefix): reply style rules + project instructions (+ POINTER_TOOLS_HINT with RAT_PTR=1),
+    byte-identical across all turns & modes.
     Zone B (Append-only session core): stable project ledger + earlier turns.
     Zone C (Volatile tail): active mode directive, dynamic Repo Radar, and current user request.
     """
@@ -301,6 +317,8 @@ def assemble_cache_stable_prompt(
         zones.append(f"[REPLY STYLE: {reply_style.strip()}]")
     if project_instructions.strip():
         zones.append(project_instructions.strip())
+    if hint := _pointer_hint():
+        zones.append(hint)
     if state_block.strip():
         zones.append(state_block.strip())
     if history_block.strip():
