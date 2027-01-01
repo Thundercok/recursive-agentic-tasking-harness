@@ -302,13 +302,15 @@ export function normalizeRatCoreDietSavings(raw: unknown): RatCoreDietSavings | 
   };
 }
 
+const DEFAULT_LOCAL_MODEL = 'mesakh123/nemotron-3.5-bolt-abliterated:e4b';
+
 export function normalizeRatCoreStatus(raw: unknown): RatCoreStatus {
   if (!raw || typeof raw !== 'object') {
     return {
       available: false,
       reason: 'rat did not respond',
       auto_triage: true,
-      local_model: 'qwen3:4b-instruct',
+      local_model: DEFAULT_LOCAL_MODEL,
       credits: null,
       lean_mode: true,
       assist_mode: true,
@@ -347,7 +349,7 @@ export function normalizeRatCoreStatus(raw: unknown): RatCoreStatus {
     available: Boolean(obj.available),
     reason: reasonOf(obj) ?? undefined,
     auto_triage: obj.auto_triage !== false,
-    local_model: typeof obj.local_model === 'string' ? obj.local_model : 'qwen3:4b-instruct',
+    local_model: typeof obj.local_model === 'string' ? obj.local_model : DEFAULT_LOCAL_MODEL,
     credits: asNumberOrNull(obj.credits),
     lean_mode: obj.lean_mode !== false,
     assist_mode: obj.assist_mode !== false,

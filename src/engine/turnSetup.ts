@@ -28,7 +28,7 @@ export function modeAfterSend<M extends string>(mode: M): M | 'build' {
 }
 
 export function describeSetup(setup: TurnSetup): SetupText {
-  const agent = setup.agent && setup.agent !== 'auto' ? setup.agent : 'RAT picks the agent';
+  const agent = setup.agent && setup.agent !== 'auto' ? agentName(setup.agent) : 'RAT auto-routes';
   const model = setup.model && setup.model !== 'default' ? setup.model : '';
   const effort = setup.effort === 'auto' ? 'auto effort' : `${setup.effort} effort`;
   const readOnly = READ_ONLY.has(setup.mode);
@@ -42,6 +42,16 @@ export function describeSetup(setup: TurnSetup): SetupText {
 
 /** Run logs carry the adapter's own name (`claude_code`); people know the agent. */
 export function agentName(agent: string): string {
-  const known: Record<string, string> = { claude_code: 'Claude', claude: 'Claude', ollama: 'Ollama', gemini: 'Gemini' };
+  const known: Record<string, string> = {
+    claude_code: 'Claude',
+    claude: 'Claude',
+    codex: 'Codex CLI',
+    ollama: 'Ollama',
+    gemini: 'Gemini CLI',
+    'agy-claude': 'Claude (Antigravity)',
+    'agy-gemini': 'Gemini (Antigravity)',
+    'agy-orch': 'RAT router',
+    'agy-cheap': 'Low-cost route',
+  };
   return known[agent.toLowerCase()] ?? agent;
 }

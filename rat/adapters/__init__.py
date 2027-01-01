@@ -97,6 +97,8 @@ def get_adapter(
         return GeminiAdapter(model=model, approval_mode=approval)
     if cls is OllamaAdapter:
         return OllamaAdapter(model=model, mode=mode) if model is not None else OllamaAdapter(mode=mode)
+    if cls is CodexAdapter:
+        return CodexAdapter(model=model, effort=effort, mode=mode, conversation_id=conversation_id)
     return cls()
 
 

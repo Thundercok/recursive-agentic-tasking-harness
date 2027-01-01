@@ -1,3 +1,5 @@
+import { ESCAPE_PRIORITY } from '../engine/escapeStack';
+import { useEscapeLayer } from '../hooks/useEscapeLayer';
 import {
   lazy,
   memo,
@@ -8,7 +10,7 @@ import {
   useRef,
   useState,
   type DragEvent as ReactDragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
+  useReducer,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { MoreHorizontal, PanelLeftOpen, Upload } from 'lucide-react';
@@ -26,7 +28,8 @@ import { transcriptTrashKey } from '../engine/projectRemoval';
 import { emptyUndoHistory, lastUndoTarget, recordUndo, redoStep, undoStep, type UndoHistory } from '../engine/undoHistory';
 import { buildHarnessDiagnosis, type LineData, type LineJob, type Step } from '../engine/line';
 import { applyTheme, readTheme } from '../engine/look';
-import { describeDockButton } from '../engine/nextAction';
+import { composerButton, composerKey, updateUploads } from '../engine/composer';
+import type { DockButton } from '../engine/nextAction';
 import {
   buildFallbackProjectMap,
   normalizeProjectMapPayload,
@@ -100,11 +103,10 @@ import {
 } from './WorkspaceLeftRail';
 import {
   WorkspacePromptDock,
-  type DockAttachmentItem,
-  type DockButtonState,
   type ExternalDraftUpdate,
   type WorkspacePromptDockHandle,
 } from './WorkspacePromptDock';
+import { WorkspaceChatList } from './WorkspaceChatList';
 
 const ArtifactViewer = lazy(() =>
   import('./ArtifactViewer').then((m) => ({ default: m.ArtifactViewer }))
@@ -191,7 +193,7 @@ export interface WorkGraphWorkspaceProps {
   onOpenSettings: () => void;
 }
 
-type MapViewMode = 'chats' | 'files';
+type MapViewMode = 'list' | 'chats' | 'files';
 
 interface ToastState {
   text: string;
@@ -200,7 +202,7 @@ interface ToastState {
   onUndo?: () => void;
 }
 
-const GRAPH_VIEW_KEY = 'rat_graph_view';
+const GRAPH_VIEW_KEY = 'rat_graph_view_v2';
 const SENT_FROM_KEY = 'rat_sent_from';
 const SIDEBAR_KEY = 'rat-sidebar-collapsed-v1';
 const HIDDEN_REPOS_KEY = 'rat_hidden_repos';
@@ -254,7 +256,9 @@ function readJsonLocal<T>(key: string, fallback: T): T {
 }
 
 function initialMapView(): MapViewMode {
-  return readLocal(GRAPH_VIEW_KEY) === 'files' ? 'files' : 'chats';
+  const saved = readLocal(GRAPH_VIEW_KEY);
+  if (saved === 'files' || saved === 'chats' || saved === 'list') return saved;
+  return 'chats';
 }
 
 const EMPTY_LINE_COUNTS = {
@@ -349,10 +353,9 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   // The overlay as of the last change, read by commitOverlay and undo outside any state updater
   const overlayRef = useRef(overlay);
   useEffect(() => {
-    if (savedOverlay) {
-      overlayRef.current = savedOverlay;
-      setOverlay(savedOverlay);
-    }
+    const next = savedOverlay ?? createEmptyWorkGraphOverlay();
+    overlayRef.current = next;
+    setOverlay(next);
   }, [savedOverlay]);
   const undoHistoryRef = useRef<UndoHistory<WorkGraphOverlay>>(emptyUndoHistory());
 
@@ -363,6 +366,20 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const [openWhenListed, setOpenWhenListed] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readLocal(SIDEBAR_KEY) === '1');
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 768px)');
+    const close = () => { if (media.matches) setMobileRailOpen(false); };
+    media.addEventListener('change', close);
+    return () => media.removeEventListener('change', close);
+  }, []);
+  const closeMobileRail = useCallback(() => {
+    setMobileRailOpen(false);
+    requestAnimationFrame(() => {
+      const button = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Show sidebar"]')).find((el) => el.getClientRects().length > 0);
+      button?.focus({ preventScroll: true });
+    });
+  }, []);
+  useEscapeLayer(mobileRailOpen, ESCAPE_PRIORITY.mobileRail, closeMobileRail);
   const [graphView, setGraphView] = useState<MapViewMode>(initialMapView);
   const [activeRepoId, setActiveRepoId] = useState<string>(() => {
     const saved = readLocal(ACTIVE_REPO_KEY);
@@ -374,6 +391,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const [showQuietPlates, setShowQuietPlates] = useState(false);
   const [showHiddenRepos, setShowHiddenRepos] = useState(false);
   const [showArchivedChats, setShowArchivedChats] = useState(false);
+  const [untanglePreviewOpen, setUntanglePreviewOpen] = useState(false);
+  const handleOpenUntanglePreview = useCallback(() => setUntanglePreviewOpen(true), []);
+  const untangleDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (untanglePreviewOpen) untangleDialog.current?.showModal();
+    else untangleDialog.current?.close();
+  }, [untanglePreviewOpen]);
   const [binnedDrawerOpen, setBinnedDrawerOpen] = useState(false);
   const [hiddenRepos, setHiddenRepos] = useState<string[]>(() =>
     readJsonLocal<string[]>(HIDDEN_REPOS_KEY, [])
@@ -404,6 +428,14 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [projectHandoff, setProjectHandoff] = useState<WorkNode | null>(null);
+  const [handoffDestination, setHandoffDestination] = useState('');
+  const handoffDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = handoffDialog.current;
+    if (projectHandoff && dialog && !dialog.open) dialog.showModal();
+    if (!projectHandoff && dialog?.open) dialog.close();
+  }, [projectHandoff]);
   const [artifactViewer, setArtifactViewer] = useState<ArtifactViewerRequest | null>(null);
   const [reading, setReading] = useState(() => createWikiHistory());
   const [projectMapByRepo, setProjectMapByRepo] = useState<Record<string, ProjectMapPayload>>({});
@@ -441,8 +473,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
   const [cliDrawerTab, setCliDrawerTab] = useState<CliDrawerTab>('session');
   const [cliLogs, setCliLogs] = useState<CliLogItem[]>([]);
-  const [dockImages, setDockImages] = useState<DockAttachmentItem[]>([]);
-  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploads, dispatchUpload] = useReducer(updateUploads, new Map());
   const [externalDraft, setExternalDraft] = useState<ExternalDraftUpdate | null>(null);
   const [dockUndelivered, setDockUndelivered] = useState<{
     key: string;
@@ -451,7 +482,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   } | null>(null);
   const [dockHeight, setDockHeight] = useState(148);
   const [toast, setToast] = useState<ToastState | null>(null);
-  const [confirmingPush, setConfirmingPush] = useState<{ command: string; upstream: string } | null>(null);
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 760 });
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
@@ -637,9 +668,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   );
 
   const hasRealLiveProjects = useMemo(
-    () => lineData.available && lineData.projects.some((p) => p.chosen !== false),
-    [lineData.available, lineData.projects]
+    () => lineData.available && (justPicked.length > 0 || lineData.projects.some((p) => p.chosen !== false)),
+    [justPicked, lineData.available, lineData.projects]
   );
+
+  const unpickedRepoIds = useMemo(() => new Set(
+    effectiveLive ? lineData.projects.filter((p) => p.chosen === false && !p.jobs.length && !justPicked.includes(p.project)).map((p) => p.project) : []
+  ), [effectiveLive, lineData.projects, justPicked]);
 
   const foundProjects = useMemo(
     () => lineData.projects.filter((p) => p.chosen === false && !justPicked.includes(p.project)),
@@ -657,6 +692,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const activeRepo = useMemo<RepoWorkGraph>(() => {
     const found = workspace.repos.find((r) => r.repoId === activeRepoId);
     if (found) return found;
+    if (activeRepoId === 'Github' || activeRepoId === '_inbox') return { repoId: activeRepoId, counts: EMPTY_LINE_COUNTS, nodes: [] };
     return (
       workspace.repos.find((r) => r.repoId !== '_inbox' && r.repoId !== 'Github') ??
       workspace.repos[0] ?? {
@@ -666,6 +702,22 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       }
     );
   }, [activeRepoId, workspace.repos]);
+
+  useEffect(() => {
+    if (!workspace.repos.length || openWhenListed || justPicked.includes(activeRepoId)) return;
+    if (activeRepoId === 'Github' || activeRepoId === '_inbox') return;
+    if (workspace.repos.some((r) => r.repoId === activeRepoId) && (!effectiveLive ||
+      lineData.projects.some((p) => p.project === activeRepoId && (p.chosen !== false || p.jobs.length > 0)))) return;
+    const first = effectiveLive
+      ? lineData.projects.find((p) => p.chosen !== false && p.project !== 'Github' && p.project !== '_inbox')?.project
+      : workspace.repos.find((r) => r.repoId !== '_inbox' && r.repoId !== 'Github')?.repoId;
+    if (first && first !== activeRepoId) {
+      setActiveRepoId(first);
+      setSelectedIds([]);
+      setInspectedNodeId(null);
+      setInspectedShelvedKey(null);
+    }
+  }, [activeRepoId, effectiveLive, justPicked, lineData.projects, openWhenListed, workspace.repos]);
 
   const activeRepoName = formatRepoDisplayName(activeRepo.repoId, plateTitles);
   useEffect(() => {
@@ -818,7 +870,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const homeChat = activeRepo.home ?? null;
   const toHomeChat =
-    homeChat && !inspectedNode && selectedNodes.length === 0 && newChatIn !== activeRepo.repoId
+    homeChat && activeRepoId !== 'Github' && !inspectedNode && selectedNodes.length === 0 && newChatIn !== activeRepo.repoId
       ? homeChat
       : null;
 
@@ -987,7 +1039,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   useEffect(() => {
     if (!inspectedShelvedItem) return;
     if (inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]) return;
-    if (!liveAvailable) return;
+    if (!effectiveLive) return;
     const targetKey = inspectedShelvedItem.key;
     const src = inspectedShelvedItem.source;
     const id = inspectedShelvedItem.entryId;
@@ -1017,7 +1069,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         setLoadedArchiveText((prev) => ({ ...prev, [targetKey]: { content: '', loading: false } }));
       }
     })();
-  }, [inspectedShelvedItem, liveAvailable, loadedArchiveText]);
+  }, [inspectedShelvedItem, effectiveLive, loadedArchiveText]);
 
   // --- Draft injection & navigation helpers ---
   const pushExternalDraft = useCallback((text: string, append = false) => {
@@ -1036,10 +1088,29 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     });
   }, [activeRepo.repoId, undelivered]);
 
-  const draftKey = inspectedNode ? inspectedNode.id : activeRepo.repoId;
+  const replyTarget = inspectedNode ?? singleSelectedNeedsYou ?? toHomeChat;
+  const destination = composerKey(activeRepo.repoId, replyTarget?.id, validSelectedIds);
+  const draftKey = effectiveLive ? destination : `sample:${destination}`;
+  const dockImages = uploads.get(draftKey)?.files ?? [];
+  const uploadingImage = Boolean(uploads.get(draftKey)?.pending);
+  const clearDockImages = useCallback(() => dispatchUpload({ key: draftKey, type: 'clear' }), [draftKey]);
+  const confirmingPush = nextAction?.kind === 'push' && nextAction.key === confirmingKey &&
+    nextAction.repo === activeRepo.repoId && !inspectedNode && !validSelectedIds.length ? nextAction : null;
+
+  useEffect(() => {
+    setConfirmingKey(null);
+  }, [draftKey, nextAction?.key, uploadingImage, picking]);
 
   const handleSelectRepo = useCallback((repoId: string) => {
     setMobileRailOpen(false);
+    setPicking(false);
+    setSearchQuery('');
+    setReading(createWikiHistory());
+    setContextMenu(null);
+    setSplitDrafts(null);
+    setCheckpointFor(null);
+    setConfirmingKey(null);
+    setArtifactViewer(null);
     setInspectedNodeId(null);
     setInspectedShelvedKey(null);
     setSelectedIds([]);
@@ -1052,18 +1123,17 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   }, []);
 
   const startNewChat = useCallback((repoId: string) => {
-    setActiveRepoId(repoId);
-    setInspectedNodeId(null);
-    setInspectedShelvedKey(null);
-    setSelectedIds([]);
+    handleSelectRepo(repoId);
     setNewChatIn(repoId);
-    dockHandleRef.current?.focus();
-  }, []);
+    requestAnimationFrame(() => dockHandleRef.current?.focus());
+  }, [handleSelectRepo]);
 
   const switchMapView = useCallback(
     (next: MapViewMode) => {
       if (next === graphView) return;
-      void goCloser(canvasHostRef.current, next);
+      if (next !== 'list' && graphView !== 'list') {
+        void goCloser(canvasHostRef.current, next === 'files' ? 'files' : 'chats');
+      }
       setGraphView(next);
       writeLocal(GRAPH_VIEW_KEY, next);
     },
@@ -1072,7 +1142,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const laneSettings = useMemo(
     () => ({
-      ...(selectedAgent !== 'auto' ? { agent: selectedAgent } : {}),
+      agent: selectedAgent,
       ...(selectedModel ? { model: selectedModel } : {}),
       mode: selectedMode,
       effort: selectedEffort,
@@ -1081,12 +1151,10 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   );
 
   const handleOpenTriageItem = useCallback((item: WaitingQueueItem) => {
-    setMobileRailOpen(false);
-    setInspectedShelvedKey(null);
-    setActiveRepoId(item.repoId);
+    handleSelectRepo(item.repoId);
     setSelectedIds([item.node.id]);
     setInspectedNodeId(item.node.id);
-  }, []);
+  }, [handleSelectRepo]);
 
   const handleOpenSplitForNode = useCallback((node: WorkNode) => {
     setInspectedNodeId(node.id);
@@ -1196,7 +1264,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     singleSelectedNeedsYou,
     toHomeChat,
     mapPartLabel,
-    reachable,
+    reachable: reachable && effectiveLive,
     selectedAgent,
     setSelectedAgent,
     selectedModel,
@@ -1207,7 +1275,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     setSelectedEffort,
     laneSettings,
     dockImages,
-    setDockImages,
+    clearDockImages,
     loadedLogs,
     keptTurns,
     assistBusy,
@@ -1254,7 +1322,9 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     workspace,
     activeRepoId: activeRepo.repoId,
     inspectedNode,
+    inspectedShelvedKey,
     isHomeOpen,
+    unpickedRepoIds,
     classifiedByRepo,
     liveAvailable,
     hiddenRepos,
@@ -1288,6 +1358,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     moveNodeToTrash,
     handleRunSlashCommand,
     handleSmartHandoff,
+    onSendToProject: (node) => { setHandoffDestination(''); setProjectHandoff(node); },
     showToast,
   });
 
@@ -1319,8 +1390,9 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         const lower = (f.name || '').toLowerCase();
         return f.type.startsWith('image/') || ALLOWED_DOC_EXTS.some((ext) => lower.endsWith(ext));
       });
+      if (accepted.length !== files.length) showToast('Unsupported attachment. Choose an image or document.');
       if (accepted.length === 0) return;
-      setUploadingImage(true);
+      dispatchUpload({ type: 'start', key: draftKey });
       try {
         for (const file of accepted) {
           const isImg = file.type.startsWith('image/');
@@ -1340,23 +1412,23 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             showToast(data.error || 'Could not attach file.');
             continue;
           }
-          setDockImages((prev) => [
-            ...prev,
-            { path: data.path!, name: data.name || file.name || 'file', preview: isImg ? dataUrl : '' },
-          ]);
+          dispatchUpload({
+            type: 'add', key: draftKey,
+            file: { path: data.path, name: data.name || file.name || 'file', preview: isImg ? dataUrl : '' },
+          });
         }
       } catch {
         showToast('Could not attach file.');
       } finally {
-        setUploadingImage(false);
+        dispatchUpload({ type: 'finish', key: draftKey });
       }
     },
-    [showToast]
+    [draftKey, showToast]
   );
 
-  const handleRemoveAttachment = useCallback((idx: number) => {
-    setDockImages((prev) => prev.filter((_, i) => i !== idx));
-  }, []);
+  const handleRemoveAttachment = useCallback((index: number) => {
+    dispatchUpload({ type: 'remove', key: draftKey, index });
+  }, [draftKey]);
 
   // --- Map Chat & Archive Lists ---
   const mapChats = useMemo(() => {
@@ -1367,27 +1439,14 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     return [...activeEntries, ...recentPast];
   }, [repoAntiClutter.allShelvedItems, visibleRepoNodes]);
 
-  const olderArchiveEntries = useMemo(() => {
-    const scoped =
-      workspace.source !== 'sample'
-        ? (activeRepo.repoId === 'Github'
-            ? [...allShelvedAcrossRepos.values()]
-            : repoAntiClutter.allShelvedItems
-          )
-            .filter((item) => item.node)
-            .sort((a, b) => a.updatedMinutesAgo - b.updatedMinutesAgo)
-        : activeRepo.repoId === 'Github'
-          ? effectiveArchiveEntries
-          : effectiveArchiveEntries.filter((e) => !e.repo || e.repo === activeRepo.repoId);
-    return scoped.filter((item) => !chatTree.pastKeys.has(item.key));
-  }, [
-    activeRepo.repoId,
-    allShelvedAcrossRepos,
-    chatTree.pastKeys,
-    effectiveArchiveEntries,
-    repoAntiClutter.allShelvedItems,
-    workspace.source,
-  ]);
+  // The sidebar is a cross-project navigator. Its archive follows the same rule,
+  // and only shows records that can actually be opened by the archive viewer.
+  const olderArchiveEntries = useMemo(() =>
+    [...allShelvedAcrossRepos.values()]
+      .filter((item) => !chatTree.pastKeys.has(item.key))
+      .sort((a, b) => a.updatedMinutesAgo - b.updatedMinutesAgo),
+    [allShelvedAcrossRepos, chatTree.pastKeys]
+  );
 
   // --- Search ---
   const searchResults = useMemo(
@@ -1416,16 +1475,17 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   // --- View Display Flags ---
   const showPicker = picking || (!hasRealLiveProjects && !previewSample && effectiveLive);
-  const showUniverse = activeRepo.repoId === 'Github' && !inspectedNode && !showPicker;
-  const showInboxSky = activeRepo.repoId === '_inbox' && !inspectedNode && !showPicker;
+  const chatOpen = Boolean(inspectedNode || inspectedShelvedItem);
+  const showUniverse = activeRepoId === 'Github' && !chatOpen && !showPicker;
+  const showInboxSky = activeRepoId === '_inbox' && !showPicker;
   const showMap =
-    activeRepo.repoId !== 'Github' &&
-    activeRepo.repoId !== '_inbox' &&
-    !inspectedNode &&
+    activeRepoId !== 'Github' &&
+    activeRepoId !== '_inbox' &&
     !showPicker;
-  const starsOnly = Boolean(inspectedNode);
+  const chatGraphBackdrop = Boolean(inspectedNode && showMap);
+  const starsOnly = Boolean(inspectedNode && !showMap && (!showInboxSky || graphView !== 'chats'));
   const showFirstTask =
-    showMap && graphView === 'chats' && visibleRepoNodes.length === 0 && !activeRepo.home?.summary;
+    showMap && graphView === 'list' && visibleRepoNodes.length === 0 && !activeRepo.home?.summary;
   const chatIsNarrow = canvasSize.width < 960;
   const deepChatStage = useMemo<DeepChatStageLayout>(() => {
     const rightInset = RIGHT_RAIL_INSET;
@@ -1443,21 +1503,22 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   // --- Full-Window Drag & Drop File Overlay handlers ---
   const handleWindowDragEnter = useCallback(
     (e: ReactDragEvent<HTMLDivElement>) => {
-      if (showPicker || !hasDraggedFiles(e)) return;
+      if (!hasDraggedFiles(e)) return;
       e.preventDefault();
+      if (!dockRef.current || !effectiveLive || !reachable) return;
       dragCounterRef.current += 1;
       setIsDraggingFiles(true);
     },
-    [showPicker]
+    [effectiveLive, reachable]
   );
 
   const handleWindowDragOver = useCallback(
     (e: ReactDragEvent<HTMLDivElement>) => {
-      if (showPicker || !hasDraggedFiles(e)) return;
+      if (!hasDraggedFiles(e)) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
+      e.dataTransfer.dropEffect = dockRef.current && effectiveLive && reachable ? 'copy' : 'none';
     },
-    [showPicker]
+    [effectiveLive, reachable]
   );
 
   const handleWindowDragLeave = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
@@ -1470,56 +1531,59 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     (e: ReactDragEvent<HTMLDivElement>) => {
       dragCounterRef.current = 0;
       setIsDraggingFiles(false);
-      if (showPicker) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
       if (files.length === 0) return;
       e.preventDefault();
+      if (!dockRef.current || !effectiveLive || !reachable) {
+        showToast('Open a connected project to attach files.');
+        return;
+      }
       void handleAttachDockImages(files);
     },
-    [handleAttachDockImages, showPicker]
+    [effectiveLive, handleAttachDockImages, reachable, showToast]
   );
 
   // --- Dock button & keydown ---
-  const getDockButtonState = useCallback(
-    (draft: string): DockButtonState => {
-      const d = describeDockButton({
-        draft,
-        action: nextAction,
-        busy: nextActionHook.busy,
-        questionNodeId: answeredNode?.id ?? null,
-        targetNodeId: inspectedNode?.id ?? null,
-        activeRepoId: activeRepo.repoId,
-        selectedIds: validSelectedIds,
-        confirmingKey: confirmingPush ? nextAction?.key ?? null : null,
+  const actionTarget = nextAction?.chatId ? visibleNodesMap.get(nextAction.chatId) : undefined;
+  const stoppableNode = replyTarget;
+  const running = stoppableNode?.status === 'running';
+  const getDockButtonState = (draft: string): DockButton => selectedAgent === 'codex' && selectedMode !== 'build' && (draft.trim() || dockImages.length) && !draft.startsWith('/')
+    ? { label: 'Build mode required', title: 'Codex currently supports Build only. Select Build or another agent for read-only work.', disabled: true, click: 'none' }
+    : composerButton({
+    draft,
+    action: nextAction,
+    busy: nextActionHook.busy,
+    questionNodeId: answeredNode?.id ?? null,
+    targetNodeId: actionTarget?.id ?? null,
+    activeRepoId: activeRepo.repoId,
+    selectedIds: validSelectedIds,
+    confirmingKey: confirmingPush?.key ?? null,
+    replying: Boolean(inspectedNode),
+    toHome: Boolean(toHomeChat),
+    attached: dockImages.length > 0,
+    uploading: uploadingImage,
+    reachable,
+    live: effectiveLive,
+    running,
+  });
+
+  const handlePressDockButtonWhenEmpty = (keyboard: boolean) => {
+    if (!nextAction || (keyboard && !nextActionHook.settled())) return;
+    const { click } = getDockButtonState('');
+    if (click === 'go' && actionTarget) {
+      setSelectedIds([actionTarget.id]);
+      if (nextAction.kind === 'answer') setInspectedNodeId(actionTarget.id);
+      else showToast(`Selected “${actionTarget.title}”. Review it before continuing.`);
+    } else if (click === 'ask') {
+      setConfirmingKey(nextAction.key);
+      dockHandleRef.current?.focus();
+    } else if (click === 'do') {
+      setConfirmingKey(null);
+      void nextActionHook.run(nextAction).then((res) => {
+        if (res.message) showToast(res.message);
       });
-      return { label: d.label, title: d.title || d.label, disabled: d.disabled };
-    },
-    [activeRepo.repoId, answeredNode?.id, confirmingPush, inspectedNode?.id, nextAction, nextActionHook.busy, validSelectedIds]
-  );
-
-  const handlePressDockButtonWhenEmpty = useCallback(() => {
-    if (!nextAction) return;
-    if (nextAction.kind === 'push' && !confirmingPush) {
-      setConfirmingPush({ command: nextAction.command, upstream: nextAction.upstream });
-      return;
     }
-    setConfirmingPush(null);
-    void nextActionHook.run(nextAction).then((res) => {
-      if (res.message) showToast(res.message);
-    });
-  }, [confirmingPush, nextAction, nextActionHook, showToast]);
-
-  const handleDockExtraKeyDown = useCallback(
-    (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-      if (confirmingPush && e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        handlePressDockButtonWhenEmpty();
-        return true;
-      }
-      return false;
-    },
-    [confirmingPush, handlePressDockButtonWhenEmpty]
-  );
+  };
 
   const mentionCandidatesPool = useMemo<MentionCandidate[]>(() => {
     const out: MentionCandidate[] = [];
@@ -1591,7 +1655,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [resolvedCollisionPair, resolvedPendingMerge, showPicker]);
+  }, [resolvedCollisionPair, resolvedPendingMerge, showPicker, showUniverse]);
 
   // --- Project Map fetch only for Quick Switcher ---
   const effectiveProjectMap = useMemo<ProjectMapPayload>(() => {
@@ -1631,15 +1695,14 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       setMobileRailOpen(false);
       if (entry.kind === 'command') {
         if (entry.commandId === 'view_chats') {
-          setInspectedNodeId(null);
+          handleSelectRepo(activeRepo.repoId);
           if (activeRepo.repoId === '_inbox' || activeRepo.repoId === 'Github') {
             const first = workspace.repos.find((r) => r.repoId !== '_inbox' && r.repoId !== 'Github');
             if (first) setActiveRepoId(first.repoId);
           }
           switchMapView('chats');
         } else if (entry.commandId === 'view_files') {
-          setInspectedNodeId(null);
-          setSelectedIds([]);
+          handleSelectRepo(activeRepo.repoId);
           setPickedFilePath(null);
           setPickedPartId(null);
           setHexResetTick((n) => n + 1);
@@ -1666,15 +1729,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         return;
       }
       if (entry.kind === 'file' && entry.collision) {
-        if (entry.repoId !== activeRepo.repoId) setActiveRepoId(entry.repoId);
+        handleSelectRepo(entry.repoId);
         handleOpenCollision(entry.collision);
         return;
       }
       if (entry.nodeId) {
-        setInspectedShelvedKey(null);
-        setActiveCollision(null);
+        handleSelectRepo(entry.repoId);
         setSelectedIds([entry.nodeId]);
-        if (entry.repoId !== activeRepo.repoId) setActiveRepoId(entry.repoId);
         setInspectedNodeId(entry.nodeId);
       }
     },
@@ -1690,13 +1751,34 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     });
   }, []);
 
+  const openSidebar = useCallback(() => {
+    if (window.innerWidth < 768) setMobileRailOpen(true);
+    else setSidebarCollapsed(false);
+    if (window.innerWidth >= 768) writeLocal(SIDEBAR_KEY, '0');
+  }, []);
+  const closeChat = useCallback(() => {
+    const id = inspectedNodeId;
+    setInspectedNodeId(null);
+    setInspectedShelvedKey(null);
+    setSelectedIds([]);
+    setSplitDrafts(null);
+    setCheckpointFor(null);
+    setConfirmingKey(null);
+    requestAnimationFrame(() => {
+      const root = workspaceContainerRef.current;
+      const candidates = root?.querySelectorAll<HTMLElement>('[data-testid]');
+      const match = Array.from(candidates ?? []).find((el) =>
+        (el.dataset.testid === `workspace-list-chat-${id}` || el.dataset.testid === `rail-chat-${id}`) && el.getClientRects().length > 0 && !el.closest('[inert]') && getComputedStyle(el).visibility !== 'hidden');
+      (match ?? root?.querySelector<HTMLElement>('[data-testid="canvas-breadcrumb-projects"]'))?.focus({ preventScroll: true });
+    });
+  }, [inspectedNodeId]);
   const readTarget = currentWikiTarget(reading);
   const stopReading = useCallback(() => setReading(createWikiHistory()), []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Handled already (the composer's @ or / list took the Esc), or still composing (Vietnamese and other IMEs)
-      if (e.defaultPrevented || e.isComposing) return;
+      if (e.defaultPrevented || e.isComposing || untanglePreviewOpen) return;
       const target = e.target as HTMLElement | null;
       const inTextInput =
         Boolean(target) &&
@@ -1707,7 +1789,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
         e.preventDefault();
-        toggleSidebar();
+        if (window.innerWidth < 768) setMobileRailOpen((v) => !v);
+        else toggleSidebar();
         return;
       }
 
@@ -1735,7 +1818,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         e.preventDefault();
         if (graphKey.kind === 'undo') undoLastChange();
         else if (graphKey.kind === 'redo') redoLastChange();
-        else if (graphKey.kind === 'untangle') handleUntangleGraph();
+        else if (graphKey.kind === 'untangle') handleOpenUntanglePreview();
         else if (graphKey.kind === 'answer') {
           if (answeredNode?.id === graphKey.nodeId) handleResolveNeedsYou(answeredNode, graphKey.prompt);
         } else if (graphKey.kind === 'trash') {
@@ -1763,11 +1846,19 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         setQuickSwitcherOpen((v) => !v);
       } else if (action === 'view_chats') {
         e.preventDefault();
-        setInspectedNodeId(null);
+        closeChat();
+        if (activeRepoId === 'Github') {
+          const first = workspace.repos.find((r) => r.repoId !== 'Github' && r.repoId !== '_inbox');
+          if (first) handleSelectRepo(first.repoId);
+        }
         switchMapView('chats');
       } else if (action === 'view_files') {
         e.preventDefault();
-        setInspectedNodeId(null);
+        closeChat();
+        if (activeRepoId === 'Github' || activeRepoId === '_inbox') {
+          const first = workspace.repos.find((r) => r.repoId !== 'Github' && r.repoId !== '_inbox');
+          if (first) handleSelectRepo(first.repoId);
+        }
         switchMapView('files');
       } else if (action === 'view_inbox') {
         e.preventDefault();
@@ -1778,6 +1869,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       } else if (action === 'escape') {
         if (artifactViewer) setArtifactViewer(null);
         else if (mobileOverflowOpen) setMobileOverflowOpen(false);
+        else if (mobileRailOpen) setMobileRailOpen(false);
         else if (contextMenu) setContextMenu(null);
         else if (quickSwitcherOpen) setQuickSwitcherOpen(false);
         else if (shortcutsOpen) setShortcutsOpen(false);
@@ -1785,27 +1877,28 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         else if (readTarget) stopReading();
         else if (pendingMergePair) setPendingMergePair(null);
         else if (activeCollision) setActiveCollision(null);
-        else if (inspectedShelvedKey) setInspectedShelvedKey(null);
-        else if (inspectedNodeId) {
-          setInspectedNodeId(null);
-          setSplitDrafts(null);
-        }
+        else if (inspectedShelvedKey || inspectedNodeId) { e.preventDefault(); closeChat(); }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    untanglePreviewOpen,
+    mobileRailOpen,
     activeCollision,
     activeRepo.home?.id,
+    activeRepoId,
+    workspace.repos,
     answeredNode,
     handleResolveNeedsYou,
-    handleUntangleGraph,
+    handleOpenUntanglePreview,
     hardDeleteNode,
     redoLastChange,
     selectedNodes,
     undoLastChange,
     artifactViewer,
     cliDrawerOpen,
+    closeChat,
     contextMenu,
     handleOpenTriageItem,
     handleSelectRepo,
@@ -1861,26 +1954,26 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   );
 
   const handleOpenControls = useCallback(() => {
+    setMobileRailOpen(false);
     setCliDrawerTab('session');
     setCliDrawerOpen(true);
   }, []);
   const handleOpenProjectPicker = useCallback(() => {
+    closeChat();
     setPicking(true);
     setMobileRailOpen(false);
-  }, []);
+  }, [closeChat]);
   const handleSelectActiveSearchHit = useCallback((repoId: string, nodeId: string) => {
     setSearchQuery('');
-    setInspectedShelvedKey(null);
-    setActiveRepoId(repoId);
+    handleSelectRepo(repoId);
     setSelectedIds([nodeId]);
     setInspectedNodeId(nodeId);
-  }, []);
+  }, [handleSelectRepo]);
   const handleSelectArchiveSearchHit = useCallback((repoId: string, key: string) => {
     setSearchQuery('');
-    setActiveRepoId(repoId);
-    setInspectedNodeId(null);
+    handleSelectRepo(repoId);
     setInspectedShelvedKey(key);
-  }, []);
+  }, [handleSelectRepo]);
   const handleRestoreSearchHit = useCallback(
     (key: string) => {
       setSearchQuery('');
@@ -1889,22 +1982,22 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     [handleRestoreShelvedKey]
   );
   const handleExitSamplePreview = useCallback(() => setPreviewSample(false), []);
-  const handleOpenQuickSwitcher = useCallback(() => setQuickSwitcherOpen(true), []);
+  const handleOpenQuickSwitcher = useCallback(() => { setMobileRailOpen(false); setQuickSwitcherOpen(true); }, []);
   const handleSelectInbox = useCallback(() => handleSelectRepo('_inbox'), [handleSelectRepo]);
   const handleToggleQuietPlates = useCallback(() => setShowQuietPlates((v) => !v), []);
   const handleToggleHiddenRepos = useCallback(() => setShowHiddenRepos((v) => !v), []);
   const handleToggleArchivedChats = useCallback(() => setShowArchivedChats((v) => !v), []);
   const handleOpenArchivedEntry = useCallback((key: string) => {
-    setInspectedNodeId(null);
+    handleSelectRepo(allShelvedAcrossRepos.get(key)?.repoId ?? activeRepo.repoId);
     setInspectedShelvedKey(key);
-  }, []);
+  }, [allShelvedAcrossRepos, activeRepo.repoId, handleSelectRepo]);
   const handleToggleBinnedDrawer = useCallback(() => setBinnedDrawerOpen((v) => !v), []);
   const handleCloseBinnedDrawer = useCallback(() => setBinnedDrawerOpen(false), []);
 
   const railSharedProps = useMemo(
     () => ({
       isSample: workspace.source === 'sample',
-      hasRealLiveProjects,
+      hasRealLiveProjects: liveAvailable && hasRealLiveProjects,
       onExitSamplePreview: handleExitSamplePreview,
       onToggleSidebar: toggleSidebar,
       searchQuery,
@@ -1918,7 +2011,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       waitingItems,
       inspectedNodeId,
       onOpenTriageItem: handleOpenTriageItem,
-      onUntangleGraph: handleUntangleGraph,
+      onUntangleGraph: handleOpenUntanglePreview,
       showInboxRow,
       inboxActive: activeRepo.repoId === '_inbox',
       inboxDisplayName: plateTitles['_inbox'] || 'Inbox',
@@ -1957,7 +2050,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       noWorkYet: workspace.totalCounts.turns === 0 && visibleRepoNodes.length === 0,
       totalTurns: workspace.totalCounts.turns,
       onOpenControls: handleOpenControls,
-      onOpenSettings,
+      onOpenSettings: () => { setMobileRailOpen(false); onOpenSettings(); },
     }),
     [
       activeRepo.repoId,
@@ -1967,6 +2060,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       deepArchiveSearchHits,
       effectiveLive,
       handleCloseBinnedDrawer,
+      hasRealLiveProjects,
       handleExitSamplePreview,
       handleInboxContextMenu,
       handleOpenArchivedEntry,
@@ -1975,6 +2069,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       handleOpenQuickSwitcher,
       handleOpenTreeItem,
       handleOpenTriageItem,
+      handleOpenUntanglePreview,
       handleRestoreSearchHit,
       handleSelectActiveSearchHit,
       handleSelectArchiveSearchHit,
@@ -1986,8 +2081,6 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       handleToggleQuietPlates,
       handleToggleTreeRow,
       handleUnbinItem,
-      handleUntangleGraph,
-      hasRealLiveProjects,
       hiddenProjectsCount,
       hiddenRepos,
       inboxCount,
@@ -2040,7 +2133,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     [handleResolveSharedFile]
   );
   const handleConsumeUndelivered = useCallback(() => setDockUndelivered(null), []);
-  const handleCancelConfirmingPush = useCallback(() => setConfirmingPush(null), []);
+  const handleCancelConfirmingPush = useCallback(() => setConfirmingKey(null), []);
+  const handleConsumeExternalDraft = useCallback(() => setExternalDraft(null), []);
   const handleOpenAnsweredChat = useCallback((n: WorkNode) => {
     setInspectedShelvedKey(null);
     setInspectedNodeId(n.id);
@@ -2051,16 +2145,15 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
     setCheckpointFor(n.id);
   }, []);
   const handleCloseInspectedOrSelection = useCallback(() => {
-    if (inspectedNodeRef.current) {
-      setInspectedNodeId(null);
-      setSplitDrafts(null);
-    } else {
-      setSelectedIds([]);
-    }
-  }, []);
+    if (inspectedNodeRef.current) closeChat();
+    else setSelectedIds([]);
+  }, [closeChat]);
   const handleNoopClearDomain = useCallback(() => {}, []);
   const handleClearSelection = useCallback(() => setSelectedIds([]), []);
-  const handleOpenNodeChat = useCallback((n: WorkNode) => setInspectedNodeId(n.id), []);
+  const handleOpenNodeChat = useCallback((n: WorkNode) => {
+    setSelectedIds([n.id]);
+    setInspectedNodeId(n.id);
+  }, []);
   const handleInspectNode = useCallback((n: WorkNode) => {
     setInspectedNodeId(n.id);
     setCheckpointFor(n.id);
@@ -2083,10 +2176,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   const handleToggleModelPicker = useCallback(() => setModelPickerOpen((v) => !v), []);
   const handleCloseModelPicker = useCallback(() => setModelPickerOpen(false), []);
   const handleToggleChatExpanded = useCallback(() => setChatExpanded((v) => !v), []);
-  const handleCloseDeepChat = useCallback(() => {
-    setInspectedNodeId(null);
-    setSplitDrafts(null);
-  }, []);
+  const handleCloseDeepChat = closeChat;
   const handleFreshDeepChat = useCallback(() => {
     if (inspectedNodeRef.current) void handleSmartHandoff(inspectedNodeRef.current);
   }, [handleSmartHandoff]);
@@ -2145,7 +2235,11 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   );
 
   const handleOpenChatFromMap = useCallback((chatId: string, pastKey?: string) => {
+    setNewChatIn(null);
+    setSplitDrafts(null);
+    setCheckpointFor(null);
     if (pastKey) {
+      setSelectedIds([]);
       setInspectedNodeId(null);
       setInspectedShelvedKey(pastKey);
       return;
@@ -2225,14 +2319,8 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
   const handleCloseSplit = useCallback(() => setSplitDrafts(null), []);
 
-  const stoppableNode =
-    inspectedNode?.status === 'running'
-      ? inspectedNode
-      : selectedNodes.length === 1 && selectedNodes[0].status === 'running'
-        ? selectedNodes[0]
-        : null;
-  stoppableNodeIdRef.current = stoppableNode?.id ?? null;
-  const fullViewportWidth = canvasSize.width + (sidebarCollapsed ? 0 : RAIL_W);
+  stoppableNodeIdRef.current = running ? stoppableNode.id : null;
+  const fullViewportWidth = workspaceContainerRef.current?.clientWidth || canvasSize.width;
   const showPinnedRightRail =
     fullViewportWidth >= 768 && (!chatExpanded ? canvasSize.width >= 960 : fullViewportWidth >= 1460);
   const repoRunningCount = useMemo(
@@ -2245,16 +2333,15 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   );
   const dockStyle = useMemo(() => {
     if (!inspectedNode || fullViewportWidth < 768) return undefined;
-    const leftOffset = sidebarCollapsed ? 0 : RAIL_W;
     const reservedRight = showPinnedRightRail ? DEEP_CHAT_CARD_W + RIGHT_RAIL_INSET * 2 : 0;
-    const avail = Math.max(320, fullViewportWidth - leftOffset - reservedRight);
+    const avail = Math.max(320, canvasSize.width - reservedRight);
     return {
-      left: `${leftOffset}px`,
+      left: 0,
       width: `${avail}px`,
       right: 'auto',
       paddingInline: '24px',
     };
-  }, [fullViewportWidth, inspectedNode, showPinnedRightRail, sidebarCollapsed]);
+  }, [fullViewportWidth, canvasSize.width, inspectedNode, showPinnedRightRail]);
 
   return (
     <div
@@ -2289,12 +2376,12 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         <WorkspaceLeftRail
           {...railSharedProps}
           mobileOpen
-          onCloseMobile={() => setMobileRailOpen(false)}
+          onCloseMobile={closeMobileRail}
         />
       )}
 
       {/* Main Canvas Area */}
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div inert={mobileRailOpen} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         <div
           ref={canvasHostRef}
           className="relative min-h-0 flex-1 overflow-hidden bg-[var(--bg)]"
@@ -2305,20 +2392,17 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
           }}
         >
           {/* Floating Sidebar Toggle */}
-          <button
+          {(!chatOpen || Boolean(inspectedShelvedItem)) && <button
             type="button"
             aria-label="Show sidebar"
             data-testid="sidebar-expand-btn"
-            onClick={() => {
-              if (window.innerWidth < 768) setMobileRailOpen(true);
-              else toggleSidebar();
-            }}
-            className={`absolute top-3.5 left-4 z-30 flex h-8 w-8 items-center justify-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer ${
+            onClick={openSidebar}
+            className={`absolute top-3.5 left-4 z-[45] flex h-8 w-8 items-center justify-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer ${
               sidebarCollapsed ? 'flex' : 'md:hidden'
             }`}
           >
             <PanelLeftOpen className="h-4 w-4" />
-          </button>
+          </button>}
 
           {/* Top-Left Project Breadcrumb */}
           {!inspectedNode && !inspectedShelvedItem && !showPicker && (showMap || showInboxSky) && (
@@ -2326,7 +2410,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
               aria-label="Project breadcrumb"
               data-testid="canvas-project-breadcrumb"
               onPointerDown={(e) => e.stopPropagation()}
-              className={`pointer-events-auto absolute top-3.5 ${UI_LAYER.chrome} flex h-8 max-w-[calc(100%-218px)] items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)] md:max-w-[min(360px,calc(100%-240px))] ${
+              className={`pointer-events-auto absolute top-3.5 ${UI_LAYER.chrome} flex h-8 max-w-[calc(100%-270px)] items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)] md:max-w-[min(360px,calc(100%-330px))] ${
                 sidebarCollapsed ? 'left-14' : 'left-14 md:left-4'
               }`}
             >
@@ -2346,7 +2430,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
               {repoRunningCount > 0 && (
                 <span
                   title={`${repoRunningCount} running`}
-                  className="ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--accent)] tabular-nums"
+                  className="ml-0.5 hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)]/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--accent)] tabular-nums"
                 >
                   <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse" />
                   {repoRunningCount}
@@ -2355,7 +2439,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
               {repoNeedsYouCount > 0 && (
                 <span
                   title={`${repoNeedsYouCount} need your answer`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--warning)]/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--warning)] tabular-nums"
+                  className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--warning)]/15 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--warning)] tabular-nums"
                 >
                   ?{repoNeedsYouCount}
                 </span>
@@ -2372,10 +2456,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                   room={mapRoom}
                   onEnter={(proj) => handleSelectRepo(proj.repoId)}
                   onOpenChat={(chat) => {
-                    if (chat.node) {
-                      setActiveRepoId(chat.repoId);
-                      handleOpenChatFromMap(chat.node.id, chat.pastKey);
-                    }
+                    handleOpenTreeItem(chat);
                   }}
                   onOpenFiles={(proj) => {
                     setActiveRepoId(proj.repoId);
@@ -2390,8 +2471,18 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
           {/* PROJECT MAP (Lazy-loaded ChatOrbitView & HexMap) */}
           {showMap && (
-            <div className="absolute inset-0 cursor-default">
-              {graphView === 'files' ? (
+            <div inert={chatOpen} className={`absolute inset-0 cursor-default ${chatOpen ? (chatGraphBackdrop && graphView === 'chats' ? 'rat-chat-graph-backdrop' : 'invisible') : ''}`}>
+              {showFirstTask ? null : graphView === 'list' ? (
+                <WorkspaceChatList
+                  key={activeRepo.repoId}
+                  dockHeight={dockHeight}
+                  project={activeRepoName}
+                  nodes={visibleRepoNodes}
+                  selectedId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                  waitingOrderIds={waitingItems.map((item) => item.node.id)}
+                  onOpenChat={(id) => handleOpenChatFromMap(id)}
+                />
+              ) : graphView === 'files' ? (
                 <ErrorBoundary compact scopeLabel="Files map">
                   <Suspense fallback={null}>
                     <HexMap
@@ -2419,6 +2510,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                 <ErrorBoundary compact scopeLabel="Chats map">
                   <Suspense fallback={null}>
                     <ChatOrbitView
+                      key={activeRepo.repoId}
                       project={activeRepo.repoId}
                       version={activeVersionSig}
                       chats={mapChats}
@@ -2442,22 +2534,62 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             </div>
           )}
 
-          {/* INBOX SKY */}
-          {showInboxSky && (
-            <div className="absolute inset-0 cursor-default">
-              <ErrorBoundary compact scopeLabel="Inbox">
+          {chatGraphBackdrop && graphView !== 'chats' && (
+            <div inert className="rat-chat-graph-backdrop absolute inset-0 pointer-events-none">
+              <ErrorBoundary compact scopeLabel="Chat graph backdrop">
                 <Suspense fallback={null}>
-                  <InboxConstellation
+                  <ChatOrbitView
+                    key={activeRepo.repoId}
+                    project={activeRepo.repoId}
+                    version={activeVersionSig}
                     chats={mapChats}
-                    pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                    pickedChatId={inspectedNode?.id ?? null}
+                    liveAvailable={effectiveLive}
                     room={mapRoom}
                     onOpenChat={handleOpenChatFromMap}
-                    onPreviewArtifact={(fp, _chatId, diffText) =>
-                      setArtifactViewer({ filePath: fp, project: activeRepo.repoId, diffText })
-                    }
+                    onMenu={handleOrbitMenu}
+                    menuOpen={false}
+                    onOpenFiles={handleOpenFilesFromOrbit}
+                    onOpenTerritory={handleOpenTerritoryFromOrbit}
+                    onOpenFile={handleOpenFileFromOrbit}
+                    onPreviewFile={handleOrbitPreviewFile}
+                    onForkChat={handleOrbitFork}
+                    onStopChat={handleOrbitStop}
+                    onResolveConflict={handleOrbitResolveConflict}
                   />
                 </Suspense>
               </ErrorBoundary>
+            </div>
+          )}
+
+          {/* INBOX SKY */}
+          {showInboxSky && (
+            <div inert={chatOpen} className={`absolute inset-0 cursor-default ${chatOpen ? (graphView === 'chats' ? 'rat-chat-graph-backdrop' : 'invisible') : ''}`}>
+              {graphView === 'chats' ? (
+                <ErrorBoundary compact scopeLabel="Inbox map">
+                  <Suspense fallback={null}>
+                    <InboxConstellation
+                      chats={mapChats}
+                      pickedChatId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                      room={mapRoom}
+                      onOpenChat={handleOpenChatFromMap}
+                      onPreviewArtifact={(fp, _chatId, diffText) =>
+                        setArtifactViewer({ filePath: fp, project: activeRepo.repoId, diffText })
+                      }
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              ) : (
+                <WorkspaceChatList
+                  key={activeRepo.repoId}
+                  dockHeight={dockHeight}
+                  project="Inbox"
+                  nodes={visibleRepoNodes}
+                  selectedId={validSelectedIds.length === 1 ? validSelectedIds[0] : null}
+                  waitingOrderIds={waitingItems.map((item) => item.node.id)}
+                  onOpenChat={(id) => handleOpenChatFromMap(id)}
+                />
+              )}
             </div>
           )}
 
@@ -2475,7 +2607,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
           )}
 
           {/* First Task Card */}
-          {showFirstTask && (
+          {showFirstTask && !chatOpen && (
             <Suspense fallback={null}>
               <FirstTaskCard
                 project={activeRepo.repoId}
@@ -2515,14 +2647,28 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
               onPointerDown={(e) => e.stopPropagation()}
               className={`pointer-events-auto absolute top-3.5 right-4 ${UI_LAYER.chrome} flex items-center gap-2`}
             >
-              <NowPlayingPill />
-              {showMap && (
+              <div className="hidden xl:contents"><NowPlayingPill /></div>
+              {(showMap || showInboxSky) && (
                 <div
                   role="tablist"
-                  aria-label="Map mode"
+                  aria-label="Workspace view"
                   data-testid="map-mode-switcher"
                   className="flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[12.5px] shadow-[0_1px_2px_rgba(20,20,19,0.05)]"
                 >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={graphView === 'list' || (showInboxSky && graphView === 'files')}
+                    data-testid="view-list-btn"
+                    onClick={() => switchMapView('list')}
+                    className={`rounded-[6px] px-2.5 py-1 whitespace-nowrap transition-colors cursor-pointer ${
+                      graphView === 'list' || (showInboxSky && graphView === 'files')
+                        ? 'bg-[var(--bg-hover)] font-medium text-[var(--ink)]'
+                        : 'text-[var(--muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    List
+                  </button>
                   <button
                     type="button"
                     role="tab"
@@ -2535,9 +2681,9 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                         : 'text-[var(--muted)] hover:text-[var(--ink)]'
                     }`}
                   >
-                    Chats
+                    Graph
                   </button>
-                  <button
+                  {showMap && <button
                     type="button"
                     role="tab"
                     aria-selected={graphView === 'files'}
@@ -2551,7 +2697,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                     }`}
                   >
                     Files
-                  </button>
+                  </button>}
                 </div>
               )}
 
@@ -2586,7 +2732,10 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
                   aria-label="More workspace actions"
                   aria-expanded={mobileOverflowOpen}
                   data-testid="mobile-canvas-more-btn"
-                  onClick={() => setMobileOverflowOpen((v) => !v)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMobileOverflowOpen((v) => !v);
+                  }}
                   className="flex h-8 w-8 items-center justify-center rounded-[7px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   <MoreHorizontal className="h-4 w-4" />
@@ -2686,7 +2835,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
           )}
 
           {/* Universal Floating Bottom Prompt Dock */}
-          {!resolvedCollisionPair && !resolvedPendingMerge && !showPicker && (
+          {!resolvedCollisionPair && !resolvedPendingMerge && !showPicker && !inspectedShelvedItem && (
             <WorkspacePromptDock
               ref={dockHandleRef}
               draftKey={draftKey}
@@ -2736,10 +2885,17 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
               onRemoveAttachment={handleRemoveAttachment}
               dryNotice={dryNotice}
               mentionCandidatesPool={mentionCandidatesPool}
-              reachable={reachable}
-              stoppable={Boolean(stoppableNode && onStopTurn)}
+              reachable={reachable && effectiveLive}
+              stoppable={Boolean(running && onStopTurn && effectiveLive)}
               onStopTurn={handleStopActiveTurn}
               onSubmitDraft={handleSubmitDraft}
+              projectTargets={showUniverse ? workspace.repos.filter((r) => r.repoId !== 'Github' && r.repoId !== '_inbox' && !unpickedRepoIds.has(r.repoId)).map((r) => ({ id: r.repoId, name: formatRepoDisplayName(r.repoId) })) : undefined}
+              onChooseProject={(id) => {
+                const draft = dockHandleRef.current?.getDraft() ?? '';
+                if (dockImages.length || uploadingImage) { showToast('Remove attachments before switching the destination.'); return; }
+                startNewChat(id);
+                if (draft.trim()) pushExternalDraft('\n\n' + draft, true);
+              }}
               onRunSlashCommand={handleRunSlashCommand}
               onPinNote={handlePinNote}
               onPressDockButtonWhenEmpty={handlePressDockButtonWhenEmpty}
@@ -2754,7 +2910,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
               modelPickerOpen={modelPickerOpen}
               onToggleModelPicker={handleToggleModelPicker}
               onCloseModelPicker={handleCloseModelPicker}
-              onExtraKeyDown={handleDockExtraKeyDown}
+              onConsumeExternalDraft={handleConsumeExternalDraft}
             />
           )}
         </div>
@@ -2762,8 +2918,14 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
       {/* Deep Chat Sheet */}
       {inspectedNode && (
-        <Suspense fallback={null}>
+        <ErrorBoundary compact scopeLabel="Chat">
+        <Suspense fallback={<div className="absolute inset-y-0 right-0 z-30 flex items-center justify-center bg-[var(--bg)] text-[var(--muted)]" style={{left: fullViewportWidth >= 768 && !sidebarCollapsed ? RAIL_W : 0}}>
+          <div className="space-y-3 text-center text-sm"><p>Opening chat…</p><button type="button" onClick={closeChat} className="rounded border border-[var(--border)] px-3 py-2">Back to project</button></div>
+        </div>}>
           <DeepChatSheet
+            key={inspectedNode.id}
+            onOpenSidebar={openSidebar}
+            inactive={mobileRailOpen}
             node={inspectedNode}
             repoId={activeRepo.repoId}
             repoLabel={activeRepoName}
@@ -2808,7 +2970,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             onClose={handleCloseDeepChat}
             onFreshChat={handleFreshDeepChat}
             onForkFromTurn={handleForkFromTurn}
-            onStopTurn={onStopTurn}
+            onStopTurn={effectiveLive && reachable ? onStopTurn : undefined}
             onApplyGraphActions={applyGraphChatActions}
             onOpenArtifact={handleOpenArtifactTarget}
             onJumpToNode={handleJumpToNode}
@@ -2822,6 +2984,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             onResolveConflict={handleResolveConflictCb}
           />
         </Suspense>
+        </ErrorBoundary>
       )}
 
       {/* Collision Resolver Panel */}
@@ -2872,14 +3035,16 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
       {inspectedShelvedItem && (
         <Suspense fallback={null}>
           <PastChatView
+            inactive={mobileRailOpen}
+            style={{ left: fullViewportWidth >= 768 && !sidebarCollapsed ? `calc(50% + ${RAIL_W / 2}px)` : '50%', maxWidth: `min(960px, calc(100% - ${fullViewportWidth >= 768 && !sidebarCollapsed ? RAIL_W + 32 : 32}px))` }}
             title={inspectedShelvedItem.title || inspectedShelvedItem.entryId}
             about={`${inspectedShelvedItem.source} · ${inspectedShelvedItem.repoId}`}
             messages={loadedArchiveText[inspectedShelvedItem.key]?.messages ?? []}
             text={inspectedShelvedItem.content || loadedArchiveText[inspectedShelvedItem.key]?.content || ''}
             empty={loadedArchiveText[inspectedShelvedItem.key]?.loading ? 'Loading chat…' : 'No transcript stored.'}
             agent={inspectedShelvedItem.source}
-            files={inspectedShelvedItem.node?.files.map((f) => f.path) ?? []}
-            onClose={() => setInspectedShelvedKey(null)}
+            files={inspectedShelvedItem.files}
+            onClose={closeChat}
             actions={
               <>
                 <button
@@ -2908,6 +3073,51 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
         </Suspense>
       )}
 
+      <dialog
+        ref={untangleDialog}
+        aria-labelledby="untangle-preview-title"
+        aria-describedby="untangle-preview-description"
+        onCancel={() => setUntanglePreviewOpen(false)}
+        onMouseDown={(e) => { if (e.target === e.currentTarget) setUntanglePreviewOpen(false); }}
+        className="m-auto w-[calc(100%-2rem)] max-w-[520px] rounded-[14px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-2xl backdrop:bg-black/45 backdrop:backdrop-blur-[2px]"
+      >
+          <section className="p-5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--warning)]">Triage preview</p>
+            <h2 id="untangle-preview-title" className="mt-1 text-[17px] font-semibold text-[var(--ink)]">Ask RAT to help prioritize</h2>
+            <p id="untangle-preview-description" className="mt-1 text-[12.5px] text-[var(--muted)]">This puts a draft in the composer. Nothing runs until you review it and press Run.</p>
+            <div className="mt-4 max-h-[36vh] space-y-2 overflow-y-auto rounded-[9px] border border-[var(--border)] bg-[var(--bg-subtle)] p-3">
+              {waitingItems.length > 0 ? waitingItems.map((item, i) => (
+                <div key={`${item.repoId}:${item.node.id}`} className="flex gap-2 text-[12px]">
+                  <span className="w-5 shrink-0 font-mono text-[var(--warning)]">{i + 1}.</span>
+                  <span className="min-w-0">
+                    <span className="block font-medium text-[var(--ink)]">{item.node.title}</span>
+                    <span className="mt-0.5 block text-[var(--muted)]">{item.node.needsYouQuestion || 'Waiting for your direction.'}</span>
+                  </span>
+                </div>
+              )) : <p className="text-[12px] text-[var(--muted)]">No questions are waiting right now.</p>}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setUntanglePreviewOpen(false)} className="rounded-[7px] border border-[var(--border)] px-3 py-1.5 text-[12.5px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer">Cancel</button>
+              <button type="button" disabled={waitingItems.length === 0} onClick={() => { setUntanglePreviewOpen(false); handleUntangleGraph(); }} className="rounded-[7px] bg-[var(--btn-primary)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] enabled:hover:opacity-90 disabled:opacity-50 cursor-pointer">Load draft</button>
+            </div>
+          </section>
+      </dialog>
+
+      <dialog ref={handoffDialog} onCancel={() => setProjectHandoff(null)} onClick={(e) => { if (e.target === e.currentTarget) setProjectHandoff(null); }} aria-labelledby="project-handoff-title" className="m-auto w-[calc(100%-2rem)] max-w-[440px] rounded-xl border border-[var(--border)] bg-[var(--bg)] p-5 text-[var(--ink)] shadow-2xl backdrop:bg-black/50">
+        {projectHandoff && <>
+          <h2 id="project-handoff-title" className="text-base font-semibold">Continue in another project</h2>
+          <p className="mt-2 text-sm text-[var(--muted)]">Start a new chat with context from “{projectHandoff.title}”. The original conversation and files stay where they are.</p>
+          <label htmlFor="handoff-project" className="mt-4 block text-xs font-medium">Destination project</label>
+          <select id="handoff-project" value={handoffDestination} onChange={(e) => setHandoffDestination(e.target.value)} className="mt-1 w-full rounded border border-[var(--border)] bg-[var(--bg)] p-2 text-sm"><option value="">Choose a project</option>{workspace.repos.filter((r) => r.repoId !== projectHandoff.repoId && r.repoId !== 'Github' && r.repoId !== '_inbox' && !unpickedRepoIds.has(r.repoId)).map((r) => <option key={r.repoId} value={r.repoId}>{formatRepoDisplayName(r.repoId)}</option>)}</select>
+          <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setProjectHandoff(null)} className="rounded border border-[var(--border)] px-3 py-2 text-sm">Cancel</button><button type="button" disabled={!handoffDestination} onClick={() => {
+            const node = projectHandoff;
+            const recent = [...(loadedLogs[node.id]?.messages ?? []), ...(node.rawLog ?? [])].slice(-8).map((m) => m.role + ': ' + m.content.slice(0, 2400)).join('\n\n');
+            startNewChat(handoffDestination);
+            pushExternalDraft('\n\nContinue from ' + node.repoId + ' / ' + node.title + ':\n' + (node.summary || '') + (recent ? '\n\nRecent context:\n' + recent : '') + '\n\nNext step: ', true);
+            setProjectHandoff(null);
+          }} className="rounded bg-[var(--btn-primary)] px-3 py-2 text-sm font-medium text-[var(--btn-primary-ink)] disabled:opacity-40">Review draft</button></div>
+        </>}
+      </dialog>
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
 
       {quickSwitcherOpen && (
@@ -3002,7 +3212,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             }}
             onRunSlashCommand={handleRunSlashCommand}
             onLaunchRace={handleLaunchRace}
-            onUntangle={handleUntangleGraph}
+            onUntangle={handleOpenUntanglePreview}
           />
         </Suspense>
       )}

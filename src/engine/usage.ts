@@ -143,17 +143,28 @@ export interface OutOfTurns {
   other: { agent: 'claude' | 'agy-gemini' | 'agy-claude'; name: string } | null;
 }
 
-/** What to say before a message goes to an agent whose limit is empty; null when it can take it, or nobody knows. */
+/** Warn before a pinned lane with little or no quota; null when it is healthy or its pool is unknown. */
 export function outOfTurns(pools: readonly UsagePool[] | null, agent: string, now: Date): OutOfTurns | null {
   const isEmpty = (p: UsagePool) => p.status === 'blocked' || (p.nowPct !== null && p.nowPct <= 0);
   const mine = (pools ?? []).find((p) => p.pool === LANE_POOL[agent]);
-  if (!mine || !isEmpty(mine)) return null;
+  const blocked = mine ? isEmpty(mine) : false;
+  const low = Boolean(mine && (mine.status === 'low' || (mine.nowPct !== null && mine.nowPct < 15)));
+  if (!mine || (!blocked && !low)) return null;
+  const knownPcts = [mine.nowPct, mine.fiveHourPct, mine.weekPct].filter((pct): pct is number => pct !== null);
+  const lowestPct = knownPcts.length > 0 ? Math.min(...knownPcts) : null;
+  const lowDetail = mine.nowTurns !== null && mine.nowTurns <= 10
+    ? `${mine.nowTurns} turns left`
+    : lowestPct === null
+      ? 'limited quota'
+      : `${Math.round(lowestPct)}% left in its tightest window`;
   const free = (pools ?? [])
     .filter((p) => p.pool !== mine.pool && p.nowPct !== null && !isEmpty(p))
     .sort((a, b) => (b.nowPct ?? 0) - (a.nowPct ?? 0))[0];
   const back = mine.refillAt === null ? '' : ` · back at ${refillText(mine.refillAt, now)}`;
   return {
-    text: `${POOL_NAMES[mine.pool]} is out of turns${back}`,
+    text: blocked
+      ? `${POOL_NAMES[mine.pool]} is out of turns${back}`
+      : `${POOL_NAMES[mine.pool]} is low · ${lowDetail}${back}`,
     other: free ? { agent: free.pool as 'claude' | 'agy-gemini' | 'agy-claude', name: POOL_NAMES[free.pool] } : null,
   };
 }

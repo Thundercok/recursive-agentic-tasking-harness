@@ -22,6 +22,7 @@ import { isStubModeEnabled, registerStubModeRoutes, stubModeEnvProblem } from '.
 import { requestGuard } from './server/requestGuard.ts';
 import { apiTokenFromEnv, apiTokenGuard, exposureNotice, openBindRefusal } from './server/apiToken.ts';
 import { killAllGroups } from './server/childGroups.ts';
+import { backendRevision } from './server/buildRevision.ts';
 import { APP_VERSION } from './server/appVersion.ts';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -88,10 +89,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<{
     if (probe.ok === false && pythonRunner) console.warn(`rat bridge: ${probe.error}`);
   });
 
+  const startedBackendRevision = backendRevision(ROOT_DIR);
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       version: APP_VERSION,
+      backendRevision: startedBackendRevision,
       hasGeminiKey: Boolean(getGeminiApiKey()),
       geminiKeySource: geminiKeySource(),
       hasPythonBridge: Boolean(pythonRunner) && pythonBridge.ok !== false,

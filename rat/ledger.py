@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from rat.lanes import DEFAULT_LOCAL_MODEL
+
 EventType = Literal["decision", "constraint", "file_touched", "task_open", "task_done", "fact"]
 EventSource = Literal["diff", "user", "ollama", "handoff", "watch"]
 
@@ -217,7 +219,7 @@ def extract_ollama_events(
     prompt: str,
     response: str,
     turn: int,
-    local_model: str = "qwen3:4b-instruct",
+    local_model: str = DEFAULT_LOCAL_MODEL,
     timeout: float = 10.0,
 ) -> list[StateEvent]:
     """Zero-cloud-quota structured state event extraction via local Ollama."""

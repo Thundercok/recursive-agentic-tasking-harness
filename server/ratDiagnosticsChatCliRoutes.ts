@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_EFFORTS, ALLOWED_RAT_MODES, MODEL } from './env.ts';
+import { ALLOWED_RAT_CORE_AGENTS, ALLOWED_RAT_EFFORTS, ALLOWED_RAT_MODES, MODEL, localOllamaModel } from './env.ts';
 import { secretRefusal } from './secretGuard.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { isStubModeEnabled, streamStubTurn } from './stubMode.ts';
@@ -140,7 +140,7 @@ export function registerRatDiagnosticsChatCliRoutes(
         const r = await fetch('http://127.0.0.1:11434/api/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: 'qwen2.5-coder:7b', prompt, stream: false, format: 'json' }),
+          body: JSON.stringify({ model: localOllamaModel(), prompt, stream: false, format: 'json', think: false }),
           signal: ctl.signal,
         });
         clearTimeout(t);
@@ -307,7 +307,7 @@ export function registerRatDiagnosticsChatCliRoutes(
     const title = typeof body.title === 'string' ? body.title.trim().slice(0, 120) : '';
     const rawAgent = typeof body.agent === 'string' ? body.agent.trim().toLowerCase() : '';
     const pinnedAgent =
-      rawAgent && rawAgent !== 'auto' && ALLOWED_RAT_CORE_AGENTS.has(rawAgent) ? rawAgent : null;
+      rawAgent === 'auto' || ALLOWED_RAT_CORE_AGENTS.has(rawAgent) ? rawAgent : null;
     const rawMode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : '';
     const mode = ALLOWED_RAT_MODES.has(rawMode) ? rawMode : null;
     const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 80) : null;
@@ -317,6 +317,10 @@ export function registerRatDiagnosticsChatCliRoutes(
       ? body.beside.filter((c): c is string => typeof c === 'string').slice(0, 20)
       : [];
 
+    if (rawAgent && !pinnedAgent) {
+      res.status(400).json({ ok: false, error: `Unknown agent: ${rawAgent}.` });
+      return;
+    }
     if (!project) {
       res.status(400).json({ ok: false, error: 'project is required.' });
       return;

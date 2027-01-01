@@ -38,12 +38,20 @@ const waits = (n: WorkNode) => n.status === 'needs_you';
 
 /** Chats in the order they are listed, each with the smaller ones it opened inside it. */
 export function chatItems(chats: readonly TreeChat[], pinned: readonly string[] = []): TreeItem[] {
-  const ids = new Set(chats.map((c) => c.node.id));
+  // During archive refresh the same chat can be returned by both sources.
+  // Prefer the live node and ensure every key appears only once in the sidebar.
+  const byId = new Map<string, TreeChat>();
+  for (const chat of chats) {
+    const prev = byId.get(chat.node.id);
+    if (!prev || (prev.pastKey && !chat.pastKey)) byId.set(chat.node.id, chat);
+  }
+  const unique = [...byId.values()];
+  const ids = new Set(byId.keys());
   const placed = new Set<string>();
   const item = ({ node, pastKey }: TreeChat): TreeItem => {
     placed.add(node.id);
     // The chats come newest first; the parts of one job read in the order they were given
-    const parts = [...chats].reverse().filter((c) => c.node.openedBy === node.id && !placed.has(c.node.id));
+    const parts = [...unique].reverse().filter((c) => c.node.openedBy === node.id && !placed.has(c.node.id));
     parts.forEach((c) => placed.add(c.node.id));
     return {
       key: `chat:${node.repoId}:${node.id}`,
@@ -55,8 +63,8 @@ export function chatItems(chats: readonly TreeChat[], pinned: readonly string[] 
       inside: parts.map(item),
     };
   };
-  const rank = ({ node }: TreeChat) => (pinned.includes(node.id) ? 0 : waits(node) ? 1 : 2);
-  const sorted = [...chats].sort((a, b) => rank(a) - rank(b) || a.node.updatedMinutesAgo - b.node.updatedMinutesAgo);
+  const rank = ({ node }: TreeChat) => (pinned.includes(node.id) ? 0 : waits(node) ? 1 : node.status === 'running' || node.status === 'queued' ? 2 : 3);
+  const sorted = [...unique].sort((a, b) => rank(a) - rank(b) || a.node.updatedMinutesAgo - b.node.updatedMinutesAgo);
   const top = sorted.filter((c) => !c.node.openedBy || !ids.has(c.node.openedBy)).map(item);
   // Two chats that each name the other as their opener would be in no list at all
   return [...top, ...sorted.flatMap((c) => (placed.has(c.node.id) ? [] : [item(c)]))];
@@ -96,4 +104,14 @@ export function treeRows(root: TreeItem, flipped: ReadonlySet<string>, showAll: 
   };
   add(root, 0);
   return rows;
+}
+
+/** A folded ancestor remains selected if it contains the actual open chat. */
+export function findTreeItem(root: TreeItem, predicate: (item: TreeItem) => boolean): TreeItem | null {
+  if (predicate(root)) return root;
+  for (const child of root.inside) {
+    const match = findTreeItem(child, predicate);
+    if (match) return match;
+  }
+  return null;
 }

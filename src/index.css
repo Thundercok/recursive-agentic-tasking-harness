@@ -272,8 +272,8 @@ button:active:not(:disabled) {
 .hex-mini-map text { font-size: 12px; fill: var(--muted); }
 .hex-mini-map.here text { fill: var(--ink); }
 .hex-here { fill: none; stroke: var(--ink); stroke-width: 1.4; }
-.hex-link-path { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-dasharray: 3 4; stroke-linecap: round; transition: stroke .16s ease, stroke-opacity .16s ease, stroke-width .16s ease; }
-.hex-link-dot { fill: var(--ink); fill-opacity: .22; transition: fill .16s ease, fill-opacity .16s ease; }
+.hex-link-path { fill: none; stroke: var(--ink); stroke-opacity: .32; stroke-dasharray: none; stroke-linecap: round; transition: stroke .16s ease, stroke-opacity .16s ease, stroke-width .16s ease; }
+.hex-link-dot { fill: var(--ink); fill-opacity: .55; transition: fill .16s ease, fill-opacity .16s ease; }
 .hex-link.is-dim .hex-link-path { stroke-opacity: .03; }
 .hex-link.is-dim .hex-link-dot { fill-opacity: .04; }
 .hex-link.is-out .hex-link-path { stroke: var(--accent); stroke-opacity: .88; stroke-dasharray: none; }
@@ -298,8 +298,8 @@ button:active:not(:disabled) {
 .hex-map .hex-peg text { font-size: 11px; font-weight: 700; fill: #1a1917; stroke: none; text-anchor: middle; }
 .hex-picked .hex-mine, .hex-picked .hex-bar, .hex-picked .hex-peg { opacity: .16; }
 .hex-picked .hex-on, .hex-picked .hex-peg:hover { opacity: 1; }
-.hex-has-chats .hex-link:not(.is-out, .is-in) .hex-link-path { stroke-opacity: .07; }
-.hex-has-chats .hex-link:not(.is-out, .is-in) .hex-link-dot { fill-opacity: .1; }
+.hex-has-chats .hex-link:not(.is-out, .is-in) .hex-link-path { stroke-opacity: .24; }
+.hex-has-chats .hex-link:not(.is-out, .is-in) .hex-link-dot { fill-opacity: .38; }
 .hex-chat-pin { cursor: pointer; outline: none; }
 .hex-chat-pin .hex-pin-core { transition: stroke-width .15s ease, stroke .15s ease; }
 .hex-chat-pin.lit .hex-pin-core, .hex-chat-pin:hover .hex-pin-core { stroke: var(--ink); stroke-width: 2; }
@@ -380,6 +380,8 @@ button:active:not(:disabled) {
 .orbit-label-moon { text-anchor: middle; font-size: 11px; font-weight: 600; fill: var(--ink); }
 .orbit-label-about { text-anchor: middle; font-size: 11px; fill: var(--ink-secondary); }
 .orbit-label-age { text-anchor: middle; font-size: 11px; fill: var(--muted); }
+.orbit-label-context { text-anchor: middle; font-size: 10px; fill: var(--muted); }
+.orbit-label-context.is-waiting { fill: var(--warning); font-weight: 600; }
 .orbit-loop-track { fill: none; stroke: var(--ink); stroke-opacity: .12; stroke-width: 2.6; }
 .orbit-ring-select { fill: none; stroke: var(--ink); stroke-opacity: .55; stroke-width: 1.2; stroke-dasharray: 3 3; }
 
@@ -470,3 +472,16 @@ button:active:not(:disabled) {
 .rat-thin-scroll::-webkit-scrollbar-thumb:hover {
   background-color: var(--muted);
 }
+
+/* Keep the cosmos visible while reading; only the reading surfaces need contrast. */
+.rat-chat-graph-backdrop { opacity: .48; pointer-events: none; }
+.rat-chat-graph-backdrop :is(.orbit-pulse,.orbit-ring-attn-pulse,.orbit-leading-dot,.sky-twinkle) { animation-play-state: paused; }
+.rat-chat-header { background: color-mix(in srgb, var(--bg) 86%, transparent); border: 1px solid var(--border); border-radius: 12px; }
+.rat-chat-transcript { isolation: isolate; }
+@media (min-width: 768px) {
+  .rat-chat-header { margin-top: 12px; width: calc(100% - 32px); padding-bottom: 10px; }
+}
+
+.rat-files-toolbar { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in srgb, var(--bg) 93%, transparent); }
+
+.rat-chat-graph-backdrop :is([data-testid="orbit-conflict-radar"], [data-testid="orbit-filter"], [data-testid="orbit-interactive-popover"]) { display: none; }

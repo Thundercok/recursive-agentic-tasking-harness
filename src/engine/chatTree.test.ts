@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chatItems, treeRows, type TreeItem } from './chatTree';
+import { chatItems, findTreeItem, treeRows, type TreeItem } from './chatTree';
 import { emptyCounts, hasChat, type LineJob } from './line';
 import { buildWorkGraphWorkspace, formatNodeStatusLabel, getWaitingNodesAcrossRepos, type WorkNode } from './workGraph';
 
@@ -30,10 +30,11 @@ test('the parts of a job read in the order they were given', () => {
   assert.deepEqual(job.inside.map((i) => i.label), ['first', 'second']);
 });
 
-test('six chats, then a row for the others that does not hide a running one', () => {
+test('running chats are promoted ahead of settled chats before truncation', () => {
   const chats = Array.from({ length: 8 }, (_, i) => chat(`c${i}`, i, i === 7 ? { status: 'running' } : {}));
   const root = project(chatItems(chats));
-  assert.deepEqual(show(root).slice(-2), ['  c5', '  +2 (running)']);
+  assert.ok(show(root).includes('  c7 (running)'));
+  assert.deepEqual(show(root).slice(-2), ['  c4', '  +2']);
   assert.equal(show(root, [], ['project:app']).length, 9);
 });
 
@@ -74,4 +75,20 @@ test('the talk of another chat in the project is not taken for the home chat', (
 test("the project's own chat counts as a chat RAT has, also before anything was said in it", () => {
   const line = { available: true, projects: [{ project: 'app', counts: emptyCounts(), jobs: [job('c-1', 'Fix it')], home: job('home-app', 'app', { empty: true }) }] };
   assert.deepEqual(['home-app', 'c-1', 'c-2'].map((id) => hasChat(line, id)), [true, true, false]);
+});
+
+test('a live and archived copy of the same chat make one row with a live destination', () => {
+  const live = chat('same', 0, { status: 'running' });
+  const past = { ...chat('same', 50), pastKey: 'archive:same' };
+  assert.deepEqual(chatItems([past, live]), chatItems([live]));
+  assert.deepEqual(chatItems([live, past]), chatItems([live]));
+});
+
+test('finds an archived chat inside a folded parent for active row identification', () => {
+  const root = projects(project(chatItems([
+    chat('parent'),
+    { ...chat('child', 2, {openedBy: 'parent'}), pastKey: 'archive:child' },
+  ])));
+  assert.equal(findTreeItem(root, (item) => item.pastKey === 'archive:child')?.key, 'chat:app:child');
+  assert.equal(findTreeItem(root, (item) => item.pastKey === 'archive:missing'), null);
 });

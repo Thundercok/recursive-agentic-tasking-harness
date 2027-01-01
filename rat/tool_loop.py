@@ -474,20 +474,64 @@ def _call_model_interruptibly(call_model: ModelCaller, messages, tools, cancel_e
     return box["reply"]
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    low = raw.strip().lower()
+    if low in {"1", "true", "yes", "on"}:
+        return True
+    if low in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def _env_pos_int(name: str) -> int | None:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        return None
+    return val if val > 0 else None
+
+
 def ollama_chat_caller(
     model: str,
     *,
     endpoint: str = "http://127.0.0.1:11434/api/chat",
     timeout: float = 120.0,
+    think: bool | None = None,
+    num_ctx: int | None = None,
+    num_predict: int | None = None,
 ) -> ModelCaller:
-    """Create a `ModelCaller` backed by Ollama's native `/api/chat` JSON tool-calling API."""
+    """Create a `ModelCaller` backed by Ollama's native `/api/chat` JSON tool-calling API.
+
+    Defaults `think` to False (override with `RAT_OLLAMA_THINK=1`) so hybrid reasoning models
+    (Gemma 4 Heretic, Nemotron 3.5 Bolt) do not stall for 20-120s per tool turn.
+    Optional `num_ctx` and `num_predict` are read from `RAT_OLLAMA_NUM_CTX` / `RAT_OLLAMA_NUM_PREDICT`.
+    """
+    eff_think = _env_bool("RAT_OLLAMA_THINK", False) if think is None else think
+    eff_ctx = _env_pos_int("RAT_OLLAMA_NUM_CTX") if num_ctx is None else num_ctx
+    eff_pred = _env_pos_int("RAT_OLLAMA_NUM_PREDICT") if num_predict is None else num_predict
+    options: dict[str, int] = {}
+    if eff_ctx is not None:
+        options["num_ctx"] = eff_ctx
+    if eff_pred is not None:
+        options["num_predict"] = eff_pred
+
     def _call(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ModelReply:
-        payload = json.dumps({
+        body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "tools": tools,
             "stream": False,
-        }).encode("utf-8")
+            "think": eff_think,
+        }
+        if options:
+            body["options"] = options
+        payload = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(
             endpoint,
             data=payload,

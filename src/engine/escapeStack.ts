@@ -11,6 +11,7 @@ export const ESCAPE_PRIORITY = {
   inspectorDrawer: 40,
   fieldNoteDrawer: 45,
   cliDrawer: 50,
+  mobileRail: 55,
   quickSwitcher: 60,
   shortcutsModal: 65,
   artifactViewer: 70,

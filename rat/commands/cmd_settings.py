@@ -403,7 +403,7 @@ def _cmd_mode_shortcut(line: str, ctx: CommandContext) -> CommandResult | None:
     return CommandResult(inline_prompt=rest.strip() or None)
 
 
-_NO_EFFORT_LANES = ("codex", "gemini", "ollama")  # their CLI takes no effort level
+_NO_EFFORT_LANES = ("gemini", "ollama")
 
 
 def _effort_view(ctx: CommandContext) -> str:

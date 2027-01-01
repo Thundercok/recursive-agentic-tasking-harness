@@ -18,6 +18,14 @@ class Lane:
     pickable: bool = True                   # offered in the /agent list
 
 
+DEFAULT_LOCAL_MODEL = "mesakh123/nemotron-3.5-bolt-abliterated:e4b"
+LOCAL_MODEL_SUGGESTIONS: tuple[str, ...] = (
+    DEFAULT_LOCAL_MODEL,
+    "igorls/gemma-4-E4B-it-heretic-GGUF:Q4_K_M",
+    "kiwi_kiwi/qwen3.8-abliterated-9b:q4k",
+    "igorls/gemma-4-12B-it-heretic-GGUF:Q4_K_M",
+)
+
 LANES: tuple[Lane, ...] = (
     Lane("agy-cheap", "agy", "gemini-4-hydrogen-low", ("claude-sonnet-5-5-low",)),
     Lane("agy-claude", "agy", "claude-sonnet-5-5-medium", ("claude-sonnet-5-5-low",)),
@@ -25,7 +33,7 @@ LANES: tuple[Lane, ...] = (
     Lane("agy-orch", "agy", "gemini-pro-orchestrator-neon"),
     Lane("claude", "claude", "haiku", ("sonnet", "opus")),
     Lane("codex", "codex"),
-    Lane("ollama", "ollama", None, ("qwen3:4b-instruct", "gemma4:e4b", "qwen3:4b", "qwen2.5:1.5b")),
+    Lane("ollama", "ollama", None, LOCAL_MODEL_SUGGESTIONS),
     Lane("gemini", "gemini"),
 )
 

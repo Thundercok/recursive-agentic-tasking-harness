@@ -1,5 +1,5 @@
 """First run with no usable agent CLI: the shell turn reports the routing error instead of crashing, the message
-names CLIs found but not routed, and the codex placeholder is never shown ready or pinned."""
+names CLIs found but not routed, and reports Codex when it is available."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -47,12 +47,9 @@ def test_no_route_names_found_but_unrouted_lane(tmp_path: Path):
     assert "gemini" in msg and "No agent CLI found" not in msg
 
 
-def test_codex_placeholder_is_not_ready(tmp_path: Path, monkeypatch):
+def test_codex_is_ready_when_installed(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(probe.shutil, "which", lambda b: f"/usr/bin/{b}" if b == "codex" else None)
     eng = WakeupEngine(WakeupConfig(state_dir=tmp_path / "s"))
     st = {r.name: r for r in eng.probe_runtimes()}["codex"]
-    assert not st.available
-    assert "not supported" in st.note
-    with pytest.raises(RuntimeError) as ei:
-        eng.choose_agent("hi", preferred="codex")
-    assert "not supported" in str(ei.value)
+    assert st.available and st.healthy
+    assert eng.choose_agent("hi", preferred="codex").agent == "codex"

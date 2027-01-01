@@ -203,3 +203,15 @@ test('the count on the sun breaks where it would run over the edge', () => {
   assert.deepEqual(wrapStats(['29 chats', '2 running', '27 done'], 40), ['29 chats · 2 running · 27 done']);
   assert.deepEqual(wrapStats(['29 chats', '2 running', '27 done'], 21), ['29 chats · 2 running', '27 done']);
 });
+
+test('orbit totals distinguish queued and failed tasks from running chats and questions', () => {
+  const statuses = ['queued', 'red', 'running', 'needs_you', 'proven'] as const;
+  const chats = statuses.map((s) => ({ node: makeChat(s, s, s, 1) }));
+  const { counts, core } = computeChatOrbitLayout('app', chats, 1280, 800, {
+    left: 20, top: 64, right: 20, bottom: 160,
+  });
+  assert.deepEqual(counts, { total: 5, running: 1, queued: 1, failed: 1, needsYou: 1, done: 1 });
+  for (const label of ['1 running', '1 queued', '1 failed', '1 needs you', '1 done']) {
+    assert.ok(core.statsLines.join(' ').includes(label), label);
+  }
+});

@@ -22,7 +22,7 @@ The Python package is named `rat`. The earlier `rat_core` name and the native Ag
 5. The verifier evaluates candidate results. Accepted output and execution metadata are recorded. A chat turn goes through the turn graph below.
 
 Adapters depend on the corresponding agent CLI being installed and configured. RAT does not bundle those external agents.
-Routed automatically: `agy` (Antigravity lanes), `claude`, `ollama`, in the order of `RAT_ORDER`. The `gemini` lane runs only when pinned, and `codex` is a placeholder adapter.
+The default `RAT_ORDER` routes to `agy` (Antigravity lanes), `claude` and `ollama`. Codex may be pinned or added to `RAT_ORDER`; Gemini may also be pinned. The Codex adapter reads JSONL events and resumes by thread ID. It currently supports build turns only, using the CLI's existing configuration.
 
 ## The turn graph
 

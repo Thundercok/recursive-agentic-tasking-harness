@@ -124,7 +124,7 @@ def get_rat_core_models(payload: dict) -> None:
     cfg = load_config()
     def items(a): return [{"slug": s, "label": l} for s, l in models_for_agent(a, cfg.state_dir)]
     if agent == "all":
-        groups = [{"agent": a, "models": items(a)} for a in ("claude", "agy-gemini", "agy-claude", "agy-orch", "ollama")]
+        groups = [{"agent": a, "models": items(a)} for a in ("claude", "codex", "agy-gemini", "agy-claude", "agy-orch", "ollama", "agy-cheap", "gemini")]
         print(json.dumps({"ok": True, "available": True, "agent": agent, "groups": groups}, ensure_ascii=False))
     else:
         print(json.dumps({"ok": True, "available": True, "agent": agent, "models": items(agent)}, ensure_ascii=False))

@@ -28,8 +28,8 @@ export const WORK_GRAPH_CLI_COMMANDS: readonly WorkGraphCliCommandDef[] = [
   { name: 'race', category: 'run', usage: '/race <lane1> <lane2> <prompt>', summary: 'Race 2 lanes side-by-side on the same task' },
   { name: 'retry', aliases: ['r'], category: 'run', usage: '/retry', summary: 'Retry the active or failed node', nodeScoped: true },
   { name: 'cancel', aliases: ['stop', 'x'], category: 'run', usage: '/cancel', summary: 'Cancel the currently running request' },
-  { name: 'steer', category: 'run', usage: '/steer <instruction>', summary: 'Send a live steering instruction to the focused node', nodeScoped: true },
-  { name: 'queue', category: 'run', usage: '/queue <prompt>', summary: 'Queue a follow-up step behind the focused node', nodeScoped: true },
+  { name: 'steer', category: 'run', usage: '/steer <instruction>', summary: 'Send a follow-up instruction after the current turn', nodeScoped: true },
+  { name: 'queue', category: 'run', usage: '/queue <prompt>', summary: 'Queue a follow-up message in the focused chat', nodeScoped: true },
   { name: 'check', category: 'run', usage: '/check', summary: 'Run or inspect project check command & verdict' },
   { name: 'diff', aliases: ['d'], category: 'run', usage: '/diff', summary: 'Open expandable file diffs for the focused node', nodeScoped: true },
   { name: 'undo', aliases: ['u'], category: 'run', usage: '/undo [apply]', summary: 'Check or apply non-destructive reverse-patch undo' },
@@ -49,7 +49,7 @@ export const WORK_GRAPH_CLI_COMMANDS: readonly WorkGraphCliCommandDef[] = [
   { name: 'pin', category: 'session', usage: '/pin', summary: 'Mark the focused node as pinned/settled', nodeScoped: true },
 
   // Routing & Models
-  { name: 'agent', aliases: ['a', 'lane'], category: 'routing', usage: '/agent <auto|claude|agy-claude|agy-gemini|agy-orch|agy-cheap|gemini|ollama>', summary: 'Switch execution lane / backend agent' },
+  { name: 'agent', aliases: ['a', 'lane'], category: 'routing', usage: '/agent <auto|claude|codex|agy-claude|agy-gemini|agy-orch|agy-cheap|gemini|ollama>', summary: 'Switch execution lane / backend agent' },
   { name: 'model', aliases: ['m'], category: 'routing', usage: '/model <slug>', summary: 'Pin a specific model from the live catalog' },
   { name: 'router', category: 'routing', usage: '/router', summary: 'Inspect adaptive routing policy & lane selection' },
   { name: 'ladder', category: 'routing', usage: '/ladder', summary: 'Show model fallback ladder & runtime availability' },
@@ -78,6 +78,7 @@ export const WORK_GRAPH_CLI_COMMANDS: readonly WorkGraphCliCommandDef[] = [
 export const CLI_LANES = [
   'auto',
   'claude',
+  'codex',
   'agy-claude',
   'agy-gemini',
   'agy-orch',

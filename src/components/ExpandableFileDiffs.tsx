@@ -49,22 +49,7 @@ function pathMatchesHighlight(filePath: string, highlightPaths?: readonly string
   });
 }
 
-export const ExpandableFileDiffs = memo(function ExpandableFileDiffs({
-  nodeId,
-  files,
-  diff,
-  autoExpandFirst = false,
-  highlightPaths,
-  onPreviewFile,
-  onOpenFileInMap,
-  rowTestIdPrefix,
-}: ExpandableFileDiffsProps) {
-  const sections = useMemo(
-    () => splitUnifiedDiffByFile(diff || '', files[0]?.path || 'Changes'),
-    [diff, files]
-  );
-
-  const merged = useMemo<MergedFileEntry[]>(() => {
+export function mergeFileDiffs(files: readonly TouchedFileStat[], sections: readonly DiffFileSection[]): MergedFileEntry[] {
     const byPath = new Map<string, DiffFileSection>();
     for (const sec of sections) {
       byPath.set(sec.path, sec);
@@ -104,7 +89,24 @@ export const ExpandableFileDiffs = memo(function ExpandableFileDiffs({
     }
 
     return list;
-  }, [files, sections]);
+}
+
+export const ExpandableFileDiffs = memo(function ExpandableFileDiffs({
+  nodeId,
+  files,
+  diff,
+  autoExpandFirst = false,
+  highlightPaths,
+  onPreviewFile,
+  onOpenFileInMap,
+  rowTestIdPrefix,
+}: ExpandableFileDiffsProps) {
+  const sections = useMemo(
+    () => splitUnifiedDiffByFile(diff || '', files[0]?.path || 'Changes'),
+    [diff, files]
+  );
+
+  const merged = useMemo(() => mergeFileDiffs(files, sections), [files, sections]);
 
   const highlightKey = highlightPaths ? highlightPaths.join('|') : '';
   const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({});

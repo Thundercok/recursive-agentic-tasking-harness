@@ -12,6 +12,7 @@ from rat.config import RUNTIME_BINARIES, WakeupConfig
 from rat.outcomes import RuntimeStatus
 from rat.quota_screen import used_up_note
 from rat.resource_policy import quota_trust
+from rat.runtime_binary import resolve_binary
 from rat.store import WorkspaceStore
 
 
@@ -44,13 +45,9 @@ def probe_runtimes(cfg: WakeupConfig, store: WorkspaceStore) -> tuple[RuntimeSta
     out: list[RuntimeStatus] = []
 
     for name, bin_name in RUNTIME_BINARIES.items():
-        path = shutil.which(bin_name)
+        path = resolve_binary(bin_name)
         if not path:
             out.append(RuntimeStatus(name, False, None, False, "not installed"))
-            continue
-
-        if name == "codex":  # rat/adapters/codex.py is a placeholder: the CLI being installed does not make it usable
-            out.append(RuntimeStatus(name, False, path, False, "found on PATH, not supported by rat yet"))
             continue
 
         healthy = True

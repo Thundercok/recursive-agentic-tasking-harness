@@ -1,11 +1,11 @@
-import { useId, useMemo } from 'react';
+import { memo, useId, useMemo } from 'react';
 
 /**
  * Shared cosmic SVG gradients & subtle deterministic starfield used by both
  * `ChatOrbitView` (project chats on orbits) and `InboxConstellation` (Inbox starry sky)
  * so every screen speaks the exact same visual language.
  */
-export function CosmicDefs() {
+export const CosmicDefs = memo(function CosmicDefs() {
   return (
     <defs>
       {/* Rich velvety sienna-terracotta Core Sun matching the cosmic mockup */}
@@ -81,10 +81,10 @@ export function CosmicDefs() {
       </radialGradient>
     </defs>
   );
-}
+});
 
 /** Deterministic twinkling starfield seeded once per canvas seed. */
-export function CosmicStarfield({
+export const CosmicStarfield = memo(function CosmicStarfield({
   width,
   height,
   count = 150,
@@ -146,7 +146,7 @@ export function CosmicStarfield({
       </g>
     </g>
   );
-}
+});
 
 /** Pointy-top mini hexagon SVG path for tiny file/artifact indicators. */
 export const miniHexPath = (x: number, y: number, r: number): string =>

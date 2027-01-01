@@ -33,7 +33,7 @@ import {
 import { buildForkedTurnNode } from '../engine/workGraphFocus';
 import { pickNextAfterResolve, type WaitingQueueItem } from '../engine/workGraphTriage';
 import type { CliDrawerTab } from '../components/CliControlDrawer';
-import type { DockAttachmentItem } from '../components/WorkspacePromptDock';
+import type { DockAttachmentItem } from '../engine/composer';
 import type { ChatLog } from './useChatLogs';
 
 export interface DispatchWorkStepInput {
@@ -102,7 +102,7 @@ export interface UseWorkspaceSlashAndActionsOptions {
   setSelectedEffort: Dispatch<SetStateAction<CliEffort>>;
   laneSettings: Pick<RepoTurnRequest, 'agent' | 'mode' | 'effort' | 'model'>;
   dockImages: readonly DockAttachmentItem[];
-  setDockImages: Dispatch<SetStateAction<DockAttachmentItem[]>>;
+  clearDockImages: () => void;
   loadedLogs: Record<string, ChatLog>;
   keptTurns: Record<string, readonly RawLogEntry[]>;
   assistBusy: 'split' | 'handoff' | null;
@@ -165,7 +165,7 @@ export function useWorkspaceSlashAndActions({
   setSelectedEffort,
   laneSettings,
   dockImages,
-  setDockImages,
+  clearDockImages,
   loadedLogs,
   keptTurns,
   assistBusy,
@@ -455,8 +455,7 @@ export function useWorkspaceSlashAndActions({
           appendCliLog(rawInput, `Active lane set to ${target}`, `lane = ${target}`);
           showToast(`Agent: ${target}.`);
         } else {
-          setCliDrawerTab('routing');
-          setCliDrawerOpen(true);
+          setModelPickerOpen(true);
         }
         return;
       }
@@ -554,37 +553,18 @@ export function useWorkspaceSlashAndActions({
         );
         return;
       }
-      if (command === 'steer') {
+      if (command === 'steer' || command === 'queue') {
         if (!focusedNode || !rawArg) {
-          showToast('Pick a chat, then: /steer <instruction>');
+          showToast(`Pick a chat, then: /${command} <instruction>`);
           return;
         }
-        sendToNode(focusedNode, `[STEER] ${rawArg}`, laneSettings);
+        const convId = sendToNode(focusedNode, rawArg, laneSettings);
+        commitOverlay((prev) => patchWorkNodeInOverlay(prev, focusedNode.id, {
+          status: 'running', step: 'do', needsYouQuestion: null, conversationId: convId, updatedMinutesAgo: 0,
+        }), undefined, false);
+        setInspectedNodeId(focusedNode.id);
         setSelectedMode((m) => modeAfterSend(m));
-        showToast(`Steered "${focusedNode.title}".`);
-        return;
-      }
-      if (command === 'queue') {
-        if (!focusedNode || !rawArg) {
-          showToast('Pick a chat, then: /queue <prompt>');
-          return;
-        }
-        const newId = newChatId();
-        const queuedNode: WorkNode = {
-          id: newId,
-          repoId: activeRepo.repoId,
-          parentIds: [focusedNode.id],
-          title: deriveCleanNodeTitle(rawArg),
-          summary: `Queued behind "${focusedNode.title}": ${deriveDistilledSummary(rawArg) || rawArg}`,
-          status: 'queued',
-          step: 'do',
-          agent: selectedAgent,
-          files: [],
-          rawInput: rawArg,
-          updatedMinutesAgo: 0,
-          createdOrder: activeRepo.nodes.length + 1,
-        };
-        commitOverlay((prev) => addWorkNodeInOverlay(prev, queuedNode), `Queued "${queuedNode.title}".`, true);
+        showToast(focusedNode.status === 'running' ? 'Follow-up queued for this chat.' : 'Follow-up submitted.');
         return;
       }
       if (command === 'diff') {
@@ -807,14 +787,14 @@ export function useWorkspaceSlashAndActions({
           undefined,
           false
         );
-        setDockImages([]);
+        clearDockImages();
         setSelectedMode((m) => modeAfterSend(m));
         return;
       }
 
       if (singleSelectedNeedsYou) {
         handleResolveNeedsYou(singleSelectedNeedsYou, raw);
-        setDockImages([]);
+        clearDockImages();
         return;
       }
 
@@ -856,7 +836,7 @@ export function useWorkspaceSlashAndActions({
       };
       commitOverlay((prev) => addWorkNodeInOverlay(prev, nextNode), undefined, false);
       onRecordSentFrom?.(newId);
-      setDockImages([]);
+      clearDockImages();
       setNewChatIn(null);
       setSelectedIds([newId]);
       setInspectedNodeId(newId);
@@ -878,7 +858,7 @@ export function useWorkspaceSlashAndActions({
       selectedAgent,
       selectedNodes,
       sendToNode,
-      setDockImages,
+      clearDockImages,
       setInspectedNodeId,
       setNewChatIn,
       setSelectedIds,

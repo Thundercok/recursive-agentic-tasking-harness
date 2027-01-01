@@ -30,7 +30,7 @@ export const SlashCommandMenu = memo(function SlashCommandMenu({
     >
       <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-1.5 font-mono text-[11px] text-[var(--muted)]">
         <span>RAT CLI commands</span>
-        <span>↑↓ navigate · Tab fill · Enter run</span>
+        <span>↑↓ navigate · Tab fill · Enter confirm</span>
       </div>
       <div className="py-1">
         {commands.map((cmd, idx) => {
@@ -43,11 +43,8 @@ export const SlashCommandMenu = memo(function SlashCommandMenu({
               aria-selected={isActive}
               data-testid={`slash-cmd-${cmd.name}`}
               onMouseEnter={() => onHover?.(idx)}
-              onMouseDown={(e) => {
-                // Prevent textarea blur before selection
-                e.preventDefault();
-                onSelect(cmd);
-              }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onSelect(cmd)}
               className={`flex w-full items-baseline justify-between gap-3 px-3 py-1.5 text-left transition-colors cursor-pointer ${
                 isActive ? 'bg-[var(--bg-hover)] text-[var(--ink)]' : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)]'
               }`}

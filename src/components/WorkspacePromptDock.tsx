@@ -20,6 +20,8 @@ import {
   type CliLane,
   type CliMode,
 } from '../engine/workGraphCli';
+import type { DockButton } from '../engine/nextAction';
+import type { DockAttachmentItem } from '../engine/composer';
 import type { WorkNode } from '../engine/workGraph';
 import type { WaitingQueueItem } from '../engine/workGraphTriage';
 import { AnswerChoices } from './AnswerChoices';
@@ -139,18 +141,6 @@ function pushPromptHistory(prev: string[], raw: string): string[] {
   return next;
 }
 
-export interface DockAttachmentItem {
-  path: string;
-  name: string;
-  preview?: string;
-}
-
-export interface DockButtonState {
-  label: string;
-  title: string;
-  disabled: boolean;
-}
-
 export interface ExternalDraftUpdate {
   token: number;
   text: string;
@@ -183,6 +173,8 @@ export interface WorkspacePromptDockProps {
   /** Active context */
   activeRepoId: string;
   activeRepoName: string;
+  projectTargets?: { id: string; name: string }[];
+  onChooseProject?: (id: string) => void;
   hereName: string;
   homeChat: boolean;
   toHomeChat: boolean;
@@ -237,8 +229,8 @@ export interface WorkspacePromptDockProps {
   onSubmitDraft: (draft: string) => void;
   onRunSlashCommand: (rawCmd: string) => void | Promise<void>;
   onPinNote: (draft: string) => void;
-  onPressDockButtonWhenEmpty?: () => void;
-  getDockButtonState: (draft: string) => DockButtonState;
+  onPressDockButtonWhenEmpty: (keyboard: boolean) => void;
+  getDockButtonState: (draft: string) => DockButton;
 
   /** Setup / Model picker */
   selectedAgent: CliLane;
@@ -252,9 +244,8 @@ export interface WorkspacePromptDockProps {
   onToggleModelPicker: () => void;
   onCloseModelPicker: () => void;
 
-  /** Optional keyboard callback for shortcuts (Escape, ArrowUp history, etc.) */
+  onConsumeExternalDraft: () => void;
   onDraftChanged?: (isEmpty: boolean) => void;
-  onExtraKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>, draft: string, setDraft: (v: string) => void) => boolean;
 }
 
 const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, WorkspacePromptDockProps>(
@@ -271,6 +262,8 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       isReplyingInDeepChat,
       activeRepoId,
       activeRepoName,
+      projectTargets,
+      onChooseProject,
       hereName,
       homeChat,
       toHomeChat,
@@ -326,7 +319,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       onToggleModelPicker,
       onCloseModelPicker,
       onDraftChanged,
-      onExtraKeyDown,
+      onConsumeExternalDraft,
     },
     ref
   ) {
@@ -413,13 +406,21 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       }, DRAFT_SAVE_DEBOUNCE_MS);
     }, []);
 
-    useEffect(() => {
-      return () => {
-        if (persistTimerRef.current !== null) {
-          window.clearTimeout(persistTimerRef.current);
-        }
-      };
+    const flushDraft = useCallback(() => {
+      if (persistTimerRef.current === null) return;
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+      const key = lastDraftKeyRef.current;
+      writeStoredDraft(key, draftsByKeyRef.current.get(key) ?? '');
     }, []);
+
+    useEffect(() => {
+      window.addEventListener('pagehide', flushDraft);
+      return () => {
+        window.removeEventListener('pagehide', flushDraft);
+        flushDraft();
+      };
+    }, [flushDraft]);
 
     const setDraft = useCallback(
       (next: string) => {
@@ -432,18 +433,12 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       [onDraftChanged, schedulePersistDraft]
     );
 
-    // Sync local draft when switching active chat/repo draftKey.
-    useEffect(() => {
+    // Switch before paint so a new destination never displays the previous prompt.
+    useLayoutEffect(() => {
       if (lastDraftKeyRef.current === draftKey) return;
-      // Flush current draft immediately before switching key so nothing is lost.
-      const prevKey = lastDraftKeyRef.current;
-      const prevVal = draftsByKeyRef.current.get(prevKey) ?? '';
-      if (persistTimerRef.current !== null) {
-        window.clearTimeout(persistTimerRef.current);
-        persistTimerRef.current = null;
-      }
-      writeStoredDraft(prevKey, prevVal);
-
+      flushDraft();
+      historyCursorRef.current = -1;
+      historyDraftBackupRef.current = '';
       lastDraftKeyRef.current = draftKey;
       const savedMem = draftsByKeyRef.current.get(draftKey);
       const saved = savedMem !== undefined ? savedMem : readStoredDraft(draftKey);
@@ -453,7 +448,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       setMentionIndex(0);
       setDismissedMenuForDraft(null);
       onDraftChanged?.(saved.trim().length === 0);
-    }, [draftKey, onDraftChanged]);
+    }, [draftKey, flushDraft, onDraftChanged]);
 
     // Auto-expand textarea smoothly across all browsers (including Safari) & modes.
     useLayoutEffect(() => {
@@ -486,17 +481,25 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
     useEffect(() => {
       if (!externalDraft || externalDraft.token === lastExternalTokenRef.current) return;
       lastExternalTokenRef.current = externalDraft.token;
+      onConsumeExternalDraft();
       const next = externalDraft.append
         ? `${draftsByKeyRef.current.get(lastDraftKeyRef.current) ?? ''}${externalDraft.text}`
         : externalDraft.text;
       setDraft(next);
       textareaRef.current?.focus();
-    }, [externalDraft, setDraft]);
+    }, [externalDraft, onConsumeExternalDraft, setDraft]);
 
     // Restore undelivered text cleanly into the corresponding draft bucket.
     useEffect(() => {
       if (!undelivered || undelivered.token === lastUndeliveredTokenRef.current) return;
       lastUndeliveredTokenRef.current = undelivered.token;
+      // A late failure must not replace a follow-up the user is already writing.
+      const current = draftsByKeyRef.current.get(undelivered.key) ?? readStoredDraft(undelivered.key);
+      if (current && current !== undelivered.text) {
+        recordHistory(undelivered.text);
+        onConsumeUndelivered?.();
+        return;
+      }
       draftsByKeyRef.current.set(undelivered.key, undelivered.text);
       writeStoredDraft(undelivered.key, undelivered.text);
       if (lastDraftKeyRef.current === undelivered.key) {
@@ -504,7 +507,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         onDraftChanged?.(undelivered.text.trim().length === 0);
       }
       onConsumeUndelivered?.();
-    }, [onConsumeUndelivered, onDraftChanged, undelivered]);
+    }, [onConsumeUndelivered, onDraftChanged, recordHistory, undelivered]);
 
     useImperativeHandle(
       ref,
@@ -544,7 +547,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
     }, [activeMention, mentionCandidatesPool]);
 
     const menuDismissed = dismissedMenuForDraft === localDraft;
-    const slashMenuVisible = localDraft.startsWith('/') && slashSuggestions.length > 0 && !menuDismissed;
+    const slashMenuVisible = reachable && !/\s/.test(localDraft) && !attachments.length && !uploadingImage && localDraft.startsWith('/') && slashSuggestions.length > 0 && !menuDismissed;
     const mentionMenuVisible = Boolean(activeMention) && mentionCandidates.length > 0 && !menuDismissed;
 
     const handleSelectMention = useCallback(
@@ -565,29 +568,30 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
       return localDraft.replace(/\r\n/g, '\n').split('\n').length;
     }, [localDraft]);
 
-    const dockButton = useMemo(() => getDockButtonState(localDraft), [getDockButtonState, localDraft]);
+    const dockButton = getDockButtonState(localDraft);
 
-    const triggerSubmit = useCallback(() => {
-      const current = localDraft;
-      if (isReplyingInDeepChat) {
-        if (!current.trim() && attachments.length === 0) return;
-        if (current.trim()) recordHistory(current);
-        setDraft('');
-        onSubmitDraft(current);
+    useEffect(() => {
+      if (confirmingPush && (localDraft.trim() || attachments.length)) onCancelConfirmingPush?.();
+    }, [attachments.length, confirmingPush, localDraft, onCancelConfirmingPush]);
+
+    const triggerSubmit = useCallback((keyboard: boolean) => {
+      if (dockButton.disabled) return;
+      if (dockButton.click !== 'send') {
+        onPressDockButtonWhenEmpty(keyboard);
         return;
       }
-      if (!current.trim() && attachments.length === 0 && onPressDockButtonWhenEmpty) {
-        onPressDockButtonWhenEmpty();
-        return;
-      }
-      if (!current.trim() && attachments.length === 0) return;
-      if (current.trim()) recordHistory(current);
+      if (localDraft.trim()) recordHistory(localDraft);
+      onSubmitDraft(localDraft);
       setDraft('');
-      onSubmitDraft(current);
-    }, [attachments.length, isReplyingInDeepChat, localDraft, onPressDockButtonWhenEmpty, onSubmitDraft, recordHistory, setDraft]);
+    }, [dockButton, localDraft, onPressDockButtonWhenEmpty, onSubmitDraft, recordHistory, setDraft]);
 
     const handleKeyDown = useCallback(
       (e: KeyboardEvent<HTMLTextAreaElement>) => {
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+        if (e.key === 'Enter' && e.repeat) {
+          e.preventDefault();
+          return;
+        }
         // Layered Escape: dismiss top-most popup without closing DeepChatSheet underneath.
         if (e.key === 'Escape') {
           if (modelPickerOpen) {
@@ -609,8 +613,6 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
             return;
           }
         }
-
-        if (onExtraKeyDown && onExtraKeyDown(e, localDraft, setDraft)) return;
 
         // @mention navigation
         if (mentionMenuVisible) {
@@ -644,9 +646,15 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
             setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
             return;
           }
-          if (e.key === 'Tab') {
-            e.preventDefault();
+          if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
             const cmd = slashSuggestions[Math.min(slashIndex, slashSuggestions.length - 1)];
+            const typed = localDraft.slice(1).toLowerCase();
+            if (e.key === 'Enter' && cmd && (typed === cmd.name || cmd.aliases?.includes(typed))) {
+              e.preventDefault();
+              triggerSubmit(true);
+              return;
+            }
+            e.preventDefault();
             if (cmd) {
               setDraft(`/${cmd.name} `);
               setDismissedMenuForDraft(null);
@@ -667,10 +675,8 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
           if (e.key === 'ArrowUp') {
             const history = getHistory();
             if (history.length > 0) {
-              const el = e.currentTarget;
-              const onFirstLine = !el.value.slice(0, el.selectionStart ?? 0).includes('\n');
               const browsing = historyCursorRef.current >= 0;
-              if (browsing || localDraft.length === 0 || onFirstLine) {
+              if (browsing || localDraft.length === 0) {
                 const nextIdx = Math.min(history.length - 1, historyCursorRef.current + 1);
                 if (!browsing) historyDraftBackupRef.current = localDraft;
                 if (nextIdx !== historyCursorRef.current) {
@@ -719,15 +725,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
           (!e.shiftKey || e.metaKey || e.ctrlKey);
         if (isSubmitEnter) {
           e.preventDefault();
-          if (localDraft.startsWith('/')) {
-            const cmd = localDraft.trim();
-            recordHistory(cmd);
-            setDraft('');
-            void onRunSlashCommand(cmd);
-            return;
-          }
-          if (!reachable) return;
-          triggerSubmit();
+          triggerSubmit(true);
         }
       },
       [
@@ -742,10 +740,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
         modelPickerOpen,
         onCancelConfirmingPush,
         onCloseModelPicker,
-        onExtraKeyDown,
         onPinNote,
-        onRunSlashCommand,
-        reachable,
         recordHistory,
         setDraft,
         singleSelectedNeedsYou,
@@ -769,7 +764,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
               : `New chat in ${activeRepoName}`;
 
     const placeholder = inspectedNode
-      ? 'Reply…'
+      ? stoppable ? 'Add a follow-up (runs after this turn)…' : 'Reply…'
       : confirmingPush
         ? `${confirmingPush.command} → ${confirmingPush.upstream} · Enter runs it, Esc cancels`
         : singleSelectedNeedsYou
@@ -784,15 +779,17 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 ? 'Next step, paste notes, or type / for CLI commands…'
                 : 'Describe a task, paste notes, or type / for RAT CLI…';
 
-    const desktopLeftOffsetClass = sidebarCollapsed ? 'md:left-0' : 'md:left-[220px]';
-    const dockMaxWidthClass = wideReading && inspectedNode ? 'max-w-[920px]' : 'max-w-[680px]';
+
+    // Keep one composer footprint across task, chat reply, and answer modes.
+    const dockMaxWidthClass = wideReading ? 'max-w-[920px]' : 'max-w-[680px]';
 
     return (
       <div
         onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
         style={positionedStyle}
-        className={`pointer-events-none fixed bottom-4 z-40 flex justify-center ${
-          isReplyingInDeepChat && positionedStyle ? 'px-0' : `inset-x-0 px-3 sm:px-5 ${desktopLeftOffsetClass}`
+        className={`pointer-events-none absolute bottom-4 z-40 flex justify-center ${
+          isReplyingInDeepChat && positionedStyle ? 'px-0' : `inset-x-0 px-3 sm:px-5 `
         }`}
       >
         <div
@@ -819,8 +816,8 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
             />
           )}
 
-          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5">
-            {/* Context Header Strip inside top of dock */}
+          <div className="rounded-[14px] border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.18)]">
+            {/* One composer; the context chip names what this input will do. */}
             {answeredNode?.status === 'needs_you' ? (
               <AnswerChoices
                 node={answeredNode}
@@ -829,6 +826,8 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 prevItem={triagePrev}
                 nextItem={triageNext}
                 onJumpToItem={onJumpToTriageItem}
+                disabled={!reachable || uploadingImage}
+                compactActions={Boolean(inspectedNode)}
                 onAnswer={onResolveNeedsYou}
               >
                 {!inspectedNode && (
@@ -855,22 +854,29 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                   type="button"
                   aria-label={inspectedNode ? 'Close chat' : 'Clear selection'}
                   onClick={onCloseInspectedOrSelection}
-                  className="hover:text-[var(--ink)] cursor-pointer"
+                  className="-my-1 grid h-7 w-7 place-items-center rounded text-[16px] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
                 >
                   ×
                 </button>
               </AnswerChoices>
-            ) : inspectedNode ? null : (
+            ) : inspectedNode ? (
+              <div className="mb-2 flex min-w-0 items-center gap-2 border-b border-[var(--border)]/70 pb-2 text-[12px]">
+                <span className="shrink-0 rounded-full bg-[var(--bg-hover)] px-2 py-0.5 font-medium text-[var(--ink-secondary)]">Reply</span>
+                <span className="min-w-0 flex-1 truncate text-[var(--muted)]">{inspectedNode.title}</span>
+                <button type="button" aria-label="Close chat" onClick={onCloseInspectedOrSelection} className="grid h-7 w-7 shrink-0 place-items-center rounded text-[16px] text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer">×</button>
+              </div>
+            ) : (
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2 text-[12.5px]">
                 {mapPartLabel && selectedNodes.length === 0 ? (
-                  <span className="min-w-0 truncate text-[var(--muted)]">
-                    New task in <span className="font-medium text-[var(--ink)]">{mapPartLabel}</span>
+                  <span className="flex min-w-0 items-center gap-2 truncate text-[var(--muted)]">
+                    <span className="shrink-0 rounded-full bg-[var(--bg-hover)] px-2 py-0.5 font-medium text-[var(--ink-secondary)]">Task</span>
+                    <span className="min-w-0 truncate font-medium text-[var(--ink)]">{mapPartLabel}</span>
                   </span>
                 ) : selectedDomainLabel ? (
                   <>
-                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
-                      <span className="text-[var(--muted)]">New step in</span>{' '}
-                      <span className="font-medium text-[var(--ink)]">{selectedDomainLabel}</span>
+                    <span className="flex min-w-0 items-center gap-2 truncate text-[var(--muted)]">
+                      <span className="shrink-0 rounded-full bg-[var(--bg-hover)] px-2 py-0.5 font-medium text-[var(--ink-secondary)]">Task</span>
+                      <span className="min-w-0 truncate font-medium text-[var(--ink)]">{selectedDomainLabel}</span>
                     </span>
                     <button
                       type="button"
@@ -883,11 +889,11 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                   </>
                 ) : selectedNodes.length >= 2 ? (
                   <>
-                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
-                      <span className="font-medium text-[var(--ink)]">
-                        {selectedNodes.length} branches selected:
-                      </span>{' '}
-                      {selectedNodes.map((n) => n.title).join(' + ')}
+                    <span className="flex min-w-0 items-center gap-2 truncate text-[var(--muted)]">
+                      <span className="shrink-0 rounded-full bg-[var(--bg-hover)] px-2 py-0.5 font-medium text-[var(--ink-secondary)]">Task</span>
+                      <span className="min-w-0 truncate font-medium text-[var(--ink)]">
+                        {selectedNodes.length} branches · {selectedNodes.map((n) => n.title).join(' + ')}
+                      </span>
                     </span>
                     <div className="flex shrink-0 items-center gap-2">
                       {selectedNodes.length === 2 && (
@@ -912,9 +918,9 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                   </>
                 ) : selectedNodes.length === 1 ? (
                   <>
-                    <span className="min-w-0 truncate text-[var(--ink-secondary)]">
-                      <span className="text-[var(--muted)]">From:</span>{' '}
-                      <span className="font-medium text-[var(--ink)]">{selectedNodes[0].title}</span>
+                    <span className="flex min-w-0 items-center gap-2 truncate text-[var(--muted)]">
+                      <span className="shrink-0 rounded-full bg-[var(--bg-hover)] px-2 py-0.5 font-medium text-[var(--ink-secondary)]">Task</span>
+                      <span className="min-w-0 truncate font-medium text-[var(--ink)]">From {selectedNodes[0].title}</span>
                     </span>
                     <div className="flex shrink-0 items-center gap-2.5">
                       <button
@@ -953,9 +959,9 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                   </>
                 ) : (
                   <>
-                    <span className="min-w-0 truncate text-[var(--muted)]">
-                      {toHomeChat ? 'To' : homeChat ? 'New chat in' : 'New task in'}{' '}
-                      <span className="font-medium text-[var(--ink)]">{hereName}</span>
+                    <span className="flex min-w-0 items-center gap-2 truncate text-[var(--muted)]">
+                      <span className="shrink-0 rounded-full bg-[var(--bg-hover)] px-2 py-0.5 font-medium text-[var(--ink-secondary)]">{toHomeChat ? 'Chat' : 'Task'}</span>
+                      <span className="min-w-0 truncate font-medium text-[var(--ink)]">{hereName}</span>
                       {hasVisibleRepoNodes && activeRepoId !== 'Github' && (
                         <span className="ml-2 hidden sm:inline text-[11px]">
                           · Click a chat to go on from it
@@ -991,7 +997,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
             )}
 
             {attachments.length > 0 && (
-              <div data-testid="dock-image-strip" className="flex flex-wrap items-center gap-2 pb-1">
+              <div data-testid="dock-image-strip" className="flex max-h-28 flex-wrap items-center gap-2 overflow-y-auto pb-1">
                 {attachments.map((img, idx) => (
                   <div
                     key={`${img.path}-${idx}`}
@@ -1056,7 +1062,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
               <button
                 type="button"
                 data-testid="dock-image-btn"
-                disabled={uploadingImage}
+                disabled={uploadingImage || !reachable}
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach file or image (Cmd+V)"
                 aria-label="Attach file or image"
@@ -1072,12 +1078,15 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 data-testid="dock-prompt-input"
                 value={localDraft}
                 onChange={(e) => {
+                  setSlashIndex(0);
+                  setMentionIndex(0);
                   historyCursorRef.current = -1;
                   setDismissedMenuForDraft(null);
                   setDraft(e.target.value);
                 }}
                 onKeyDown={handleKeyDown}
                 onPaste={(e) => {
+                  if (!reachable) return;
                   const files: File[] = [];
                   for (const item of Array.from(e.clipboardData?.items ?? [])) {
                     if (item.type.startsWith('image/')) {
@@ -1085,18 +1094,6 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                       if (f) files.push(f);
                     }
                   }
-                  if (files.length > 0) {
-                    e.preventDefault();
-                    void onAttachFiles(files);
-                  }
-                }}
-                onDragOver={(e) => {
-                  if (Array.from(e.dataTransfer?.items ?? []).some((i) => i.kind === 'file')) {
-                    e.preventDefault();
-                  }
-                }}
-                onDrop={(e) => {
-                  const files = Array.from(e.dataTransfer?.files ?? []);
                   if (files.length > 0) {
                     e.preventDefault();
                     void onAttachFiles(files);
@@ -1112,7 +1109,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 </span>
               )}
 
-              {stoppable ? (
+              {stoppable && dockButton.click !== 'send' ? (
                 <button
                   type="button"
                   data-testid="dock-stop-btn"
@@ -1126,21 +1123,17 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                 <button
                   type="button"
                   data-testid="dock-send-btn"
-                  disabled={
-                    !reachable ||
-                    (isReplyingInDeepChat
-                      ? !localDraft.trim() && attachments.length === 0
-                      : dockButton.disabled)
-                  }
-                  title={isReplyingInDeepChat ? 'Send message (Enter)' : dockButton.title}
-                  onClick={triggerSubmit}
-                  className="max-w-[240px] shrink-0 truncate rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] enabled:hover:opacity-90 disabled:bg-[var(--bg-subtle)] disabled:text-[var(--muted)] whitespace-nowrap cursor-pointer"
+                  disabled={dockButton.disabled}
+                  title={dockButton.title ?? dockButton.label}
+                  onClick={() => triggerSubmit(false)}
+                  className="max-w-[45%] shrink-0 truncate sm:max-w-[240px] rounded-[7px] bg-[var(--btn-primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--btn-primary-ink)] enabled:hover:opacity-90 disabled:bg-[var(--bg-subtle)] disabled:text-[var(--muted)] whitespace-nowrap cursor-pointer"
                 >
-                  {isReplyingInDeepChat ? 'Send' : dockButton.label}
+                  {dockButton.label}
                 </button>
               )}
             </div>
 
+            {projectTargets && <div className="mb-1 flex items-center gap-2 text-xs text-[var(--muted)]"><label htmlFor="dock-project-target">Run in</label><select id="dock-project-target" value="Github" onChange={(e) => onChooseProject?.(e.target.value)} className="min-w-0 max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[var(--ink)]"><option value="Github">Projects (across repositories)</option>{projectTargets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
             <div className="flex items-center justify-between gap-2">
               <div className="relative min-w-0">
                 <SetupLine
@@ -1153,7 +1146,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                   onNextMode={() =>
                     onChangeMode(CLI_MODES[(CLI_MODES.indexOf(selectedMode) + 1) % CLI_MODES.length])
                   }
-                  onChange={onOpenLoadout}
+                  onChange={onToggleModelPicker}
                   onPickModel={onToggleModelPicker}
                 />
                 {modelPickerOpen && (
@@ -1162,6 +1155,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
                     model={selectedModel}
                     effort={selectedEffort}
                     onClose={onCloseModelPicker}
+                    onOpenDrawer={onOpenLoadout}
                     onPick={(next, done) => {
                       onChangeSetup(next);
                       if (!done) return;

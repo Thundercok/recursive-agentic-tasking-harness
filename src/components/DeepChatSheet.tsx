@@ -5,11 +5,12 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type MouseEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Check, ChevronDown, ChevronUp, Copy, FileText, PanelRight, Pin, Search, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, FileText, PanelLeftOpen, PanelRight, Pin, Search, X } from 'lucide-react';
 import { chatMessages, ownWords } from '../engine/chatLog';
 import {
   openGraphActions,
@@ -21,8 +22,9 @@ import {
 import { ESCAPE_PRIORITY } from '../engine/escapeStack';
 import { agentName } from '../engine/turnSetup';
 import { formatTokenCount } from '../engine/uiDisplay';
-import { deriveCleanNodeTitle, type RawLogEntry, type WorkNode } from '../engine/workGraph';
+import { deriveCleanNodeTitle, withoutNameLine, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import type { ChatLog } from '../hooks/useChatLogs';
+import { getStreamingReply, subscribeToStreamingReply } from '../hooks/streamingReplyStore';
 import { useEscapeLayer } from '../hooks/useEscapeLayer';
 import { ChatHealthBars } from './ChatHealthBars';
 import { CosmicChatInspectorRail, extractAttachedDocs } from './CosmicChatInspectorRail';
@@ -95,6 +97,8 @@ export interface DeepChatSheetProps {
   onOpenMoreMenu: (e: MouseEvent<HTMLButtonElement>, node: WorkNode) => void;
   onToggleExpanded: () => void;
   onClose: () => void;
+  onOpenSidebar: () => void;
+  inactive?: boolean;
   onFreshChat: () => void;
   onForkFromTurn: (node: WorkNode, entry: RawLogEntry) => void;
   onStopTurn?: (chatId: string) => void;
@@ -163,7 +167,7 @@ function getStatusPill(status: WorkNode['status']): { label: string; className: 
       };
     case 'proven':
       return {
-        label: 'Proven',
+        label: 'Tests confirm it',
         className: 'border-[var(--ok)]/45 bg-[var(--ok)]/12 text-[var(--ok)]',
       };
     case 'done':
@@ -211,6 +215,8 @@ export const DeepChatSheet = memo(function DeepChatSheet({
   onOpenMoreMenu,
   onToggleExpanded,
   onClose,
+  onOpenSidebar,
+  inactive,
   onFreshChat,
   onForkFromTurn,
   onStopTurn,
@@ -224,9 +230,36 @@ export const DeepChatSheet = memo(function DeepChatSheet({
   onRevealFile,
   onResolveConflict,
 }: DeepChatSheetProps) {
+  const streamingReplyId = useMemo(() => {
+    const log = node.rawLog ?? [];
+    for (let i = log.length - 1; i >= 0; i--) {
+      if (log[i].role === 'assistant' && getStreamingReply(log[i].id) !== undefined && log[i].content !== 'Waiting for another step to finish…') return log[i].id;
+    }
+    return [...log].reverse().find((entry) => entry.role === 'assistant')?.id ?? null;
+  }, [node.rawLog]);
+  const subscribeToReply = useCallback(
+    (listener: () => void) => subscribeToStreamingReply(streamingReplyId, listener),
+    [streamingReplyId]
+  );
+  const getReplySnapshot = useCallback(
+    () => getStreamingReply(streamingReplyId),
+    [streamingReplyId]
+  );
+  const streamingText = useSyncExternalStore(subscribeToReply, getReplySnapshot, () => undefined);
+  const chatNode = useMemo(() => {
+    if (!streamingReplyId || streamingText === undefined) return node;
+    const rawLog = [...(node.rawLog ?? [])];
+    const replyIndex = rawLog.findIndex((entry) => entry.id === streamingReplyId);
+    if (replyIndex < 0) return node;
+    rawLog[replyIndex] = {
+      ...rawLog[replyIndex],
+      content: withoutNameLine(streamingText),
+    };
+    return { ...node, rawLog };
+  }, [node, streamingReplyId, streamingText]);
   const messages = useMemo(
-    () => chatMessages(node, cachedLog?.messages ?? [], keptTurns),
-    [cachedLog?.messages, keptTurns, node]
+    () => chatMessages(chatNode, cachedLog?.messages ?? [], keptTurns),
+    [cachedLog?.messages, chatNode, keptTurns]
   );
   const effectiveDiff = node.diff || cachedLog?.latestDiff;
   const hasPerMessageDiff = useMemo(
@@ -535,14 +568,14 @@ export const DeepChatSheet = memo(function DeepChatSheet({
   const mainPaneStyle = useMemo(() => {
     const isDesktop = viewportWidth >= 768;
     if (!isDesktop) {
-      return { background: 'var(--bg)' };
+      return { background: 'color-mix(in srgb, var(--bg) 96%, transparent)', backdropFilter: 'blur(10px)' };
     }
     const reservedRight = showPinnedRail ? railWidthPx + stage.rightInset * 2 : 0;
     const avail = Math.max(320, viewportWidth - leftRailOffset - reservedRight);
     return {
       left: `${leftRailOffset}px`,
       width: `${avail}px`,
-      background: 'var(--bg)',
+      background: 'transparent',
     };
   }, [leftRailOffset, railWidthPx, showPinnedRail, stage.rightInset, viewportWidth]);
 
@@ -551,18 +584,22 @@ export const DeepChatSheet = memo(function DeepChatSheet({
       key={node.id}
       ref={setMergedAsideRef}
       aria-label="Chat"
+      inert={inactive}
       data-testid="node-inspector-sheet"
-      className="rat-zoom-in pointer-events-none fixed inset-0 z-30 flex items-stretch justify-center text-[var(--ink)] md:justify-start"
+      className={`rat-zoom-in pointer-events-none absolute inset-0 ${inspectorDrawerOpen ? 'z-[45]' : 'z-30'} flex items-stretch justify-center text-[var(--ink)] md:justify-start`}
     >
       <div
-        className="pointer-events-auto relative flex h-full min-h-0 w-full flex-col overflow-hidden transition-[left,width] duration-200 md:fixed md:inset-y-0"
+        className="pointer-events-auto relative flex h-full min-h-0 w-full flex-col overflow-hidden transition-[left,width] duration-200 md:absolute md:inset-y-0"
         style={mainPaneStyle}
       >
         {/* Header with Back-to-Map breadcrumb & Status Pill */}
         <div
-          className={`mx-auto flex w-full ${readingMaxWidthClass} shrink-0 flex-col gap-1 px-4 sm:px-6 pt-3 pb-2 transition-[max-width] duration-200`}
+          className={`rat-chat-header mx-auto flex w-full ${readingMaxWidthClass} shrink-0 flex-col gap-1 px-4 sm:px-6 pt-3 pb-2 transition-[max-width] duration-200`}
         >
           <div className="flex items-center gap-2">
+            <button type="button" aria-label="Show sidebar" onClick={onOpenSidebar} className={`h-8 w-8 shrink-0 items-center justify-center rounded-[6px] hover:bg-[var(--bg-hover)] ${sidebarCollapsed ? 'flex' : 'flex md:hidden'}`}>
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
             <button
               type="button"
               data-testid="chat-back-to-map-btn"
@@ -665,7 +702,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
               </button>
               <button
                 type="button"
-                aria-label="Close inspector"
+                aria-label="Close chat" title="Close chat (Esc)"
                 data-testid="inspector-close-btn"
                 onClick={onClose}
                 className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[16px] leading-none text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
@@ -803,7 +840,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
             className="rat-thin-scroll min-h-0 flex-1 overflow-y-auto px-4 sm:px-6 pt-3 text-[14px] leading-relaxed"
             style={{ paddingBottom: dockHeight + 52 }}
           >
-            <div className={`mx-auto w-full ${readingMaxWidthClass} space-y-2.5 transition-[max-width] duration-200`}>
+            <div className={`rat-chat-transcript mx-auto w-full ${readingMaxWidthClass} space-y-2.5 transition-[max-width] duration-200`}>
               {cachedLog?.loading && messages.length === 0 ? (
                 <p className="text-[12.5px] text-[var(--muted)]">
                   Loading conversation from terminal logs…
@@ -851,7 +888,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                           <div
                             key={entry.id}
                             ref={(el) => setTurnRef(entry.id, el)}
-                            className={`group/turn ml-auto flex max-w-[82%] flex-col items-end gap-1.5 rounded-[16px] py-0.5 ${matchRingClass}`}
+                            className={`group/turn ml-auto flex w-[min(82%,680px)] flex-col items-end gap-1.5 rounded-[16px] py-0.5 ${matchRingClass}`}
                           >
                             {attachedFiles.length > 0 && (
                               <div className="flex flex-wrap justify-end gap-1.5">
@@ -956,7 +993,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                         <div
                           key={entry.id}
                           ref={(el) => setTurnRef(entry.id, el)}
-                          className={`group/turn mr-auto flex max-w-[88%] items-start gap-2 rounded-[16px] py-0.5 text-[var(--ink)] ${matchRingClass}`}
+                          className={`group/turn mr-auto flex w-[min(82%,680px)] items-start gap-2 rounded-[16px] py-0.5 text-[var(--ink)] ${matchRingClass}`}
                         >
                           <span
                             className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/12 font-mono text-[11px] font-bold text-[var(--accent)]"
@@ -966,7 +1003,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                           </span>
                           <div
                             className={`min-w-0 flex-1 rounded-[14px] rounded-tl-[4px] border bg-[var(--bg)] px-3 py-2 shadow-sm space-y-1.5 ${
-                              isPinnedTurn ? 'border-[var(--accent)]/70' : 'border-[var(--accent)]/30'
+                              isPinnedTurn ? 'border-[var(--accent)]/70' : 'border-[var(--border)]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -976,23 +1013,29 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                                     {agentName(entry.agent || node.agent)}
                                   </span>
                                   {formatTokenCount(entry.tokens) ? <span>· {formatTokenCount(entry.tokens)}</span> : null}
-                                  {entry.checkPassed === true && (
-                                    <span className="text-[var(--ok)]">· ✓</span>
+                                  {(typeof entry.checkPassed === 'boolean' || diffLines > 0) && (
+                                    <span className="ml-auto normal-case tracking-normal text-[var(--ink-secondary)]">Run details</span>
                                   )}
-                                  {entry.checkPassed === false && (
-                                    <span className="text-[var(--danger)]">· ✕</span>
-                                  )}
-                                  {diffLines > 0 && <span>· diff {diffLines}L</span>}
                                 </summary>
-                                {diffLines > 0 && entry.diff && (
-                                  <div className="mt-2">
-                                    <ExpandableFileDiffs
-                                      nodeId={`${node.id}-${entry.id}`}
-                                      files={[]}
-                                      diff={entry.diff}
-                                      autoExpandFirst={true}
-                                      onPreviewFile={handlePreviewFile}
-                                    />
+                                {(typeof entry.checkPassed === 'boolean' || diffLines > 0) && (
+                                  <div className="mt-2 space-y-2 border-t border-[var(--border)] pt-2 text-[11.5px]">
+                                    {typeof entry.checkPassed === 'boolean' && (
+                                      <p className={entry.checkPassed ? 'text-[var(--ok)]' : 'text-[var(--danger)]'}>
+                                        Verification · {entry.checkPassed ? 'passed' : 'failed'}
+                                      </p>
+                                    )}
+                                    {diffLines > 0 && entry.diff && (
+                                      <div>
+                                        <p className="mb-1 font-medium text-[var(--ink-secondary)]">Diff &amp; files · {diffLines} lines</p>
+                                        <ExpandableFileDiffs
+                                          nodeId={`${node.id}-${entry.id}`}
+                                          files={[]}
+                                          diff={entry.diff}
+                                          autoExpandFirst={true}
+                                          onPreviewFile={handlePreviewFile}
+                                        />
+                                      </div>
+                                    )}
                                   </div>
                                 )}
                               </details>
@@ -1126,10 +1169,10 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                   ) : (
                     <div className="rounded-[12px] border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-5 py-6 text-center">
                       <p className="font-editorial text-[18px] text-[var(--ink-secondary)]">
-                        Ready to begin
+                        {node.status === 'running' ? 'Agent is working' : node.status === 'queued' ? 'Waiting to start' : 'Ready to begin'}
                       </p>
                       <p className="mt-1 text-[12.5px] text-[var(--muted)]">
-                        Describe the next step below, drop a file, or type <span className="font-mono text-[var(--ink-secondary)]">/</span> for CLI commands.
+                        {node.status === 'running' ? 'The response will appear here as it becomes available.' : node.status === 'queued' ? 'This task will start when the folder is free.' : <>Describe the next step below, drop a file, or type <span className="font-mono text-[var(--ink-secondary)]">/</span> for CLI commands.</>}
                       </p>
                     </div>
                   )}
@@ -1166,7 +1209,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                     </p>
                   )}
 
-                  {effectiveDiff && !node.logIsCopy && !hasPerMessageDiff && (
+                  {effectiveDiff && !node.logIsCopy && !hasPerMessageDiff && !showPinnedRail && (
                     <div className="pt-2">
                       <ExpandableFileDiffs
                         nodeId={`${node.id}-chat-diff`}
@@ -1199,7 +1242,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 bottom-0 h-12"
             style={{
-              background: 'linear-gradient(to bottom, transparent, var(--bg))',
+              background: 'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg) 35%, transparent))',
             }}
           />
         </div>
@@ -1211,7 +1254,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
           aria-hidden="true"
           data-testid="inspector-drawer-backdrop"
           onClick={() => setInspectorDrawerOpen(false)}
-          className="pointer-events-auto fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]"
+          className="pointer-events-auto absolute inset-0 z-40 bg-black/45 backdrop-blur-[1px]"
         />
       )}
 

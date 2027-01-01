@@ -41,9 +41,11 @@ RAT does **not** bundle any agent. Install at least one CLI below and sign in us
 | `claude` | `claude` (Claude Code) | Auto | Default unpinned model is `haiku`; live steering via `stream-json`; `PreToolUse` context guard |
 | `ollama` | `ollama` | Auto | Local, `0` quota; pull first: `ollama pull qwen3:4b-instruct` |
 | `gemini` | `gemini` (Gemini CLI) | Manual pin | Needs `GEMINI_API_KEY`; use `rat run --agent gemini ...` |
-| `codex` | `codex` | — | Placeholder adapter, not implemented yet |
+| `codex` | `codex` | Manual pin or `RAT_ORDER` | Build turns, JSONL progress and session resume; uses the CLI's existing configuration |
 
 Default routing order (`RAT_ORDER`): `agy-claude,agy-gemini,agy-orch,claude,ollama`. A Thompson-sampling bandit (`rat/learned_router.py`) logs outcomes in `shadow` mode by default; turn it on with `rat router learned` (or `RAT_ROUTER=learned`).
+
+To select Codex, use `rat run --agent codex "your task"` or `/agent codex` in the shell. Codex can also be included in `RAT_ORDER`. The adapter currently supports build mode; ask, plan and architect modes return an explicit error. The CLI's own configuration determines whether it can edit the working directory. RAT's `max` effort maps to Codex's `xhigh`.
 
 ---
 

@@ -372,11 +372,28 @@ def evidence_log(stdout: str, agent_name: str = "", agent_version: str = "") -> 
 
     Ollama CLI (`ollama run`) has no tool-calling loop, so all of its stdout is model-generated text and is dropped.
     `ollama-api` runs emit real tool-trace output from `rat/tool_loop.py` (separate from model prose) and are kept.
-    Other plain-text lanes (e.g. codex) keep plain-text lines.
+    Codex emits JSONL; only completed command output is evidence.
     A one-object JSON reply (agy or Claude without streaming) is all agent text and is dropped.
     """
     if agent_name == "ollama" and not agent_version.startswith("ollama-api"):
         return ""
+    if agent_name == "codex":
+        commands: list[str] = []
+        for line in jsonl_lines(stdout):
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict) or event.get("type") != "item.completed":
+                continue
+            item = event.get("item")
+            if isinstance(item, dict) and item.get("type") == "command_execution":
+                output = item.get("aggregated_output")
+                if isinstance(output, str):
+                    commands.append(output)
+                if isinstance(item.get("exit_code"), int):
+                    commands.append(f"exit={item['exit_code']}")
+        return "\n".join(commands)
     kept: list[str] = []
     for ln in jsonl_lines(stdout):
         s = ln.strip()

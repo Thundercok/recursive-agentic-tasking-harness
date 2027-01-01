@@ -52,7 +52,7 @@ def _short_cwd() -> str:
         return str(cwd)
 
 
-_PRODUCT = {"agy": "Antigravity", "claude": "Claude Code", "ollama": "Ollama", "gemini": "Gemini CLI"}
+_PRODUCT = {"agy": "Antigravity", "claude": "Claude Code", "ollama": "Ollama", "gemini": "Gemini CLI", "codex": "Codex CLI"}
 
 
 def _install_hint(engine: WakeupEngine, runtimes=None) -> str:
@@ -61,7 +61,7 @@ def _install_hint(engine: WakeupEngine, runtimes=None) -> str:
     routed = [n for n in engine.cfg.default_order if n in binary]
     bins: list[str] = []
     for n in routed:
-        if binary[n] != "codex" and binary[n] not in bins:  # codex is a placeholder: installing it does not help
+        if binary[n] not in bins:
             bins.append(binary[n])
     shown = ", ".join(f"{b} ({_PRODUCT.get(b, b)})" for b in (bins or ["agy", "claude", "ollama"]))
     msg = f"no agent CLI that rat routes to is on PATH. Install one of: {shown}, then run `rat status`."
@@ -125,7 +125,7 @@ def cmd_status(engine: WakeupEngine) -> int:
                 glyph, state = _c("✕", C_ERROR), "blocked"
             else:
                 glyph, state = _c("◐", C_WARN), ("no key" if r.name == "gemini" else "low")
-        elif r.binary:  # on PATH, but rat cannot run it (the codex placeholder)
+        elif r.binary:
             glyph, state = _c("○", C_MUTED), "unsupported"
         else:
             glyph, state = _c("○", C_MUTED), "off"
@@ -803,7 +803,7 @@ def _main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--agent", default=None, help=f"pin a lane instead of routing: {lanes}")
     p_run.add_argument("--race", default=None, help="run 2+ lanes side by side and keep the verified winner, e.g. claude,ollama")
     p_run.add_argument("--local", action="store_true", help="route to the local model (ollama) only")
-    p_run.add_argument("--model", default=None, help="model for the lane, e.g. sonnet or qwen3:4b-instruct")
+    p_run.add_argument("--model", default=None, help="model for the lane, e.g. sonnet or mesakh123/nemotron-3.5-bolt-abliterated:e4b")
     p_run.add_argument("--timeout", type=_positive_seconds, default=300.0, help="stop the agent after this many seconds (default 300)")
     p_run.add_argument("--workdir", default=".", help="folder to run in (default: the current one)")
     p_run.add_argument("--no-worktree", action="store_true", help="edit the folder directly instead of a git worktree")

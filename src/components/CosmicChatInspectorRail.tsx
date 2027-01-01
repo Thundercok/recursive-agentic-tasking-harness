@@ -24,7 +24,8 @@ import { formatTokenCount } from '../engine/uiDisplay';
 import { formatNodeStatusLabel, formatShortAge, type RawLogEntry, type WorkNode } from '../engine/workGraph';
 import { ChatHealthBars } from './ChatHealthBars';
 import { CosmicDefs } from './CosmicDefs';
-import { ExpandableFileDiffs } from './ExpandableFileDiffs';
+import { splitUnifiedDiffByFile } from '../engine/diffView';
+import { ExpandableFileDiffs, mergeFileDiffs } from './ExpandableFileDiffs';
 
 export interface AttachedDocument {
   path: string;
@@ -202,7 +203,8 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
     return { passed, failed };
   }, [messages]);
 
-  const totalArtifacts = node.files.length + attachedDocs.length + made.length;
+  const changedFileCount = useMemo(() => mergeFileDiffs(node.files, splitUnifiedDiffByFile(effectiveDiff || '', node.files[0]?.path || 'Changes')).length, [effectiveDiff, node.files]);
+  const totalArtifacts = changedFileCount + attachedDocs.length + made.length;
   // What RAT wrote itself is not a turn of the user's
   const turns = messages.filter((m) => m.role === 'user' && m.by !== 'rat').length;
   const usedText = formatTokenCount(tokens) || '—';
@@ -278,9 +280,9 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
         right: `${asDrawer ? 12 : rightInsetPx}px`,
         width: `${asDrawer ? Math.min(widthPx, 320) : widthPx}px`,
         maxWidth: asDrawer ? 'calc(100vw - 24px)' : undefined,
-        maxHeight: asDrawer ? 'calc(100dvh - 24px)' : 'calc(100dvh - 68px)',
+        maxHeight: asDrawer ? 'calc(100% - 24px)' : 'calc(100% - 68px)',
       }}
-      className={`pointer-events-auto fixed flex flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)] text-[12.5px] ${
+      className={`pointer-events-auto absolute flex flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)] text-[12.5px] ${
         asDrawer
           ? 'z-50 shadow-[0_12px_40px_rgba(0,0,0,0.42)]'
           : 'z-40 shadow-[0_8px_24px_rgba(0,0,0,0.22)]'
@@ -590,7 +592,7 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
               ) : null}
 
               {/* Generated Outputs & Changed Files with Expandable Inline Diffs */}
-              {node.files.length > 0 ? (
+              {changedFileCount > 0 ? (
                 <div className="space-y-2">
                   <ExpandableFileDiffs
                     nodeId={node.id}

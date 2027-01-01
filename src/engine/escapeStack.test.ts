@@ -52,3 +52,13 @@ test('EscapeStackController unregister removes the exact layer cleanly', () => {
   offDocs();
   assert.equal(stack.size, 0);
 });
+
+test('Escape closes mobile navigation before an underlying chat inspector or archive', () => {
+  const stack = new EscapeStackController();
+  const closed: string[] = [];
+  stack.register(ESCAPE_PRIORITY.mobileRail, () => closed.push('sidebar'));
+  stack.register(ESCAPE_PRIORITY.inspectorDrawer, () => closed.push('inspector'));
+  stack.register(ESCAPE_PRIORITY.pastChat, () => closed.push('archive'));
+  assert.ok(stack.dispatchTop());
+  assert.deepEqual(closed, ['sidebar']);
+});

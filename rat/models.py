@@ -8,9 +8,10 @@ import shutil
 import subprocess
 import threading
 import time
+import tomllib
 from pathlib import Path
 
-from rat.lanes import lane_name
+from rat.lanes import DEFAULT_LOCAL_MODEL, lane_name
 
 BUILTIN_AGY_MODELS: tuple[tuple[str, str], ...] = (
     ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
@@ -147,13 +148,55 @@ def list_ollama_models() -> list[str]:
         return []
 
 
+def codex_model_catalog(home: Path | None = None) -> list[tuple[str, str]]:
+    """Use the CLI's configured catalog, or its own model cache. No auth files or network calls."""
+    home = home or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+    config: dict = {}
+    try:
+        config = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+
+    configured = config.get("model_catalog_json")
+    catalogs = []
+    if isinstance(configured, str) and configured:
+        path = Path(configured).expanduser()
+        catalogs.append(path if path.is_absolute() else home / path)
+    catalogs.extend([home / "models_cache.json", home / "models_cache.codex_work_desktop.json"])
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for path in catalogs:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            models = raw.get("models", []) if isinstance(raw, dict) else []
+            if not isinstance(models, list):
+                continue
+            for model in models:
+                if not isinstance(model, dict) or model.get("visibility", "list") != "list":
+                    continue
+                slug = model.get("slug")
+                if not isinstance(slug, str) or not slug.strip() or slug in seen:
+                    continue
+                label = model.get("display_name")
+                out.append((slug, label if isinstance(label, str) and label else slug))
+                seen.add(slug)
+            if out:
+                break  # configured catalog is authoritative for this CLI
+        except (OSError, ValueError, TypeError):
+            continue
+    selected = config.get("model")
+    if isinstance(selected, str) and selected.strip() and selected not in seen:
+        out.insert(0, (selected, f"{selected} (configured)"))
+    return out
+
+
 def models_for_agent(
     agent: str,
     state_dir: Path | None = None,
     recent: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """Return `(slug, label)` options for an agent lane."""
-    cat = get_agy_catalog(state_dir)
+    cat = get_agy_catalog(state_dir) if agent.startswith("agy-") else []
     out: list[tuple[str, str]] = [("default", "default (lane standard)")]
     seen: set[str] = {"default"}
 
@@ -185,8 +228,11 @@ def models_for_agent(
             ("haiku", "Claude Haiku (fast)"),
         ):
             _add(s, lbl)
+    elif agent == "codex":
+        for slug, label in codex_model_catalog():
+            _add(slug, label)
     elif agent == "ollama":
-        installed = list_ollama_models() or ["qwen3:4b-instruct"]
+        installed = list_ollama_models() or [DEFAULT_LOCAL_MODEL]
         for m in installed:
             _add(m, f"{m} (local)")
 

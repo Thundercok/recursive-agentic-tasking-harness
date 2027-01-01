@@ -79,10 +79,8 @@ export function ComposerMentionPopover({
             type="button"
             role="option"
             aria-selected={active}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              onSelect(item);
-            }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onSelect(item)}
             className={`flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-left text-[12.5px] cursor-pointer ${
               active
                 ? 'bg-[var(--accent)]/15 text-[var(--ink)]'

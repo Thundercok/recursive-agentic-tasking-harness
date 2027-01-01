@@ -266,3 +266,26 @@ def test_stopping_a_chat_of_a_project_rat_does_not_know_says_so(tmp_path, monkey
     dt.main_stop()
     out = json.loads(capsys.readouterr().out.strip())
     assert out["ok"] is False and "nope" in out["error"]
+
+
+def test_web_turn_is_visible_while_running_and_removed_on_finish(desk, monkeypatch):
+    from rat.turn_spec import live_turns
+    # The test only verifies turn registration, not platform process inspection.
+    monkeypatch.setattr("rat.lifeline.start_token", lambda _: "test-process")
+
+    app = desk.folder("app")
+    turns_dir = desk.store.cfg.state_dir / "turns"
+    def during():
+        turns = list(live_turns(turns_dir))
+        assert any(t.chat_id == "c-live" and t.project_dir == str(app) and t.config["agent"] == "codex" for t in turns)
+    desk.during = during
+    desk.send(project="app", chatId="c-live", agent="codex")
+    assert not list(live_turns(turns_dir))
+
+
+def test_explicit_auto_does_not_keep_old_pinned_agent(desk):
+    app = desk.folder("app")
+    SessionManager(desk.store).set_config(app, "c-1", SessionConfig("claude", "opus", "build", "high"))
+    desk.send(project="app", chatId="c-1", agent="auto")
+    assert desk.ran[-1].pinned_agent is None
+    assert desk.ran[-1].model is None

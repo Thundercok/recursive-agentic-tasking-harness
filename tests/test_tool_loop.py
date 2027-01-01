@@ -277,3 +277,39 @@ def test_search_in_a_path_that_does_not_exist_says_so(tmp_path: Path) -> None:
     for path in ("nope", "*.py"):
         out, ok, _, _ = execute_tool(ToolCall("search", {"pattern": "one", "path": path}), tmp_path)
         assert (out, ok) == (f"error: path not found: {path}", False)
+
+
+def test_ollama_chat_caller_payload_options(monkeypatch) -> None:
+    import io
+    import json
+    from rat.tool_loop import ollama_chat_caller
+
+    captured: list[dict] = []
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=0):
+        captured.append(json.loads(req.data.decode("utf-8")))
+        return _FakeResp(json.dumps({"message": {"content": "ok"}, "prompt_eval_count": 3, "eval_count": 2}).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    monkeypatch.delenv("RAT_OLLAMA_THINK", raising=False)
+    monkeypatch.delenv("RAT_OLLAMA_NUM_CTX", raising=False)
+    monkeypatch.delenv("RAT_OLLAMA_NUM_PREDICT", raising=False)
+
+    reply = ollama_chat_caller("m")([{"role": "user", "content": "hi"}], [])
+    assert reply.text == "ok" and reply.tokens == 5
+    assert captured[-1]["think"] is False
+    assert "options" not in captured[-1]
+
+    monkeypatch.setenv("RAT_OLLAMA_THINK", "1")
+    monkeypatch.setenv("RAT_OLLAMA_NUM_CTX", "4096")
+    monkeypatch.setenv("RAT_OLLAMA_NUM_PREDICT", "512")
+    ollama_chat_caller("m")([{"role": "user", "content": "hi"}], [])
+    assert captured[-1]["think"] is True
+    assert captured[-1]["options"] == {"num_ctx": 4096, "num_predict": 512}
