@@ -16,7 +16,7 @@ import {
 import { chatOrbTone, type ChatOrbTone } from '../engine/chatOrbitLayout';
 import { ownWords } from '../engine/chatLog';
 import { loopOf } from '../engine/hexMap';
-import { buildPlanetWrapRing } from '../engine/planetRingGeometry';
+import { PlanetOrbitMoons } from './PlanetOrbitMoons';
 import { agentName } from '../engine/turnSetup';
 import type { ChatHealth } from '../engine/usage';
 import type { MadeFile } from '../hooks/useChatLogs';
@@ -90,13 +90,6 @@ const TONE_DOT: Record<ChatOrbTone, string> = {
   bad: 'var(--danger)',
   done: 'var(--ok)',
   calm: 'var(--muted)',
-};
-
-const RING_STROKE = {
-  ok: '#6FB592',
-  bad: '#E06C65',
-  now: 'var(--ink)',
-  attn: '#D97757',
 };
 
 const NO_FILES: readonly MadeFile[] = [];
@@ -177,16 +170,6 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
   const isInbox = repoId === '_inbox';
   const tone = chatOrbTone(node);
   const { loop, round } = useMemo(() => loopOf(node.loopPath ?? [], node.status), [node.loopPath, node.status]);
-  const wrapRing = useMemo(
-    () =>
-      buildPlanetWrapRing(10.5, loop, {
-        round,
-        needsYou: node.status === 'needs_you',
-        tiltDeg: -18,
-      }),
-    [loop, round, node.status]
-  );
-
   const attachedDocs = useMemo(() => extractAttachedDocs(messages, repoId), [messages, repoId]);
 
   const diffCount = useMemo(() => {
@@ -315,66 +298,9 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
             </>
           ) : (
             <g transform="scale(2.1)">
-              {wrapRing.outerHalo ? (
-                <path
-                  d={wrapRing.outerHalo.backPath}
-                  fill="none"
-                  stroke="var(--muted)"
-                  strokeWidth={0.7}
-                  strokeDasharray="2.5 2.5"
-                  strokeOpacity={0.5}
-                />
-              ) : null}
-              <path
-                d={wrapRing.backTrackPath}
-                fill="none"
-                stroke="var(--border)"
-                strokeWidth={1.4}
-                strokeOpacity={0.55}
-              />
-              {wrapRing.segments.map((seg) =>
-                seg.backPath ? (
-                  <path
-                    key={`rb-${seg.index}`}
-                    d={seg.backPath}
-                    fill="none"
-                    stroke={RING_STROKE[seg.state]}
-                    strokeWidth={1.7}
-                    strokeLinecap="round"
-                    strokeOpacity={0.68}
-                  />
-                ) : null
-              )}
+              <PlanetOrbitMoons planet={{ r: 10.5, loop, tone }} layer="back" workers={[]} />
               <circle r={10.5} fill={TONE_SPHERE[tone]} />
-              <path
-                d={wrapRing.frontTrackPath}
-                fill="none"
-                stroke="var(--border)"
-                strokeWidth={1.4}
-                strokeOpacity={0.45}
-              />
-              {wrapRing.segments.map((seg) =>
-                seg.frontPath ? (
-                  <path
-                    key={`rf-${seg.index}`}
-                    d={seg.frontPath}
-                    fill="none"
-                    stroke={RING_STROKE[seg.state]}
-                    strokeWidth={1.85}
-                    strokeLinecap="round"
-                  />
-                ) : null
-              )}
-              {wrapRing.outerHalo ? (
-                <path
-                  d={wrapRing.outerHalo.frontPath}
-                  fill="none"
-                  stroke="var(--muted)"
-                  strokeWidth={0.75}
-                  strokeDasharray="2.5 2.5"
-                  strokeOpacity={0.65}
-                />
-              ) : null}
+              <PlanetOrbitMoons planet={{ r: 10.5, loop, tone }} layer="front" workers={[]} />
             </g>
           )}
         </svg>

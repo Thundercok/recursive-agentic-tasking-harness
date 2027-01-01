@@ -318,17 +318,11 @@ button:active:not(:disabled) {
 :root[data-theme="light"] .orbit-file-moon-label { stroke: #ECEBE6; }
 .orbit-file-moon:hover .orbit-file-moon-label { fill: var(--ink); }
 
-/* Editorial Saturn-wrap segmented planet rings */
-.orbit-wrap-track { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-width: 2; }
-.orbit-wrap-track.is-back { stroke-opacity: .08; }
-.orbit-wrap-multi-halo { fill: none; stroke: var(--ink); stroke-width: .95; stroke-dasharray: 3 4; }
+/* Orbiting step moons and worker moons around each chat planet */
+.orbit-moon-orbit { fill: none; stroke: var(--ink); stroke-opacity: .28; stroke-width: 1; }
+.orbit-moon-orbit.is-worker { stroke: var(--accent); stroke-opacity: .32; stroke-dasharray: 2.2 3.4; }
 .orbit-round-pill { fill: var(--bg-subtle); stroke: var(--border); stroke-width: 1; }
 .orbit-round-pill-text { text-anchor: middle; font-size: 8.5px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--ink-secondary); stroke: none !important; }
-@keyframes orbit-ring-attn {
-  0%, 100% { stroke-opacity: .96; }
-  50% { stroke-opacity: .42; }
-}
-.orbit-ring-attn-pulse { animation: orbit-ring-attn 2.1s ease-in-out infinite; }
 @keyframes orbit-dot-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: .55; }
@@ -452,7 +446,7 @@ button:active:not(:disabled) {
 .sky-label-meta { text-anchor: middle; font-size: 11px; fill: var(--muted); }
 
 /* Pause background SVG/CSS animations when hidden behind a chat sheet or transition layer */
-:is(.invisible, [data-paused="true"]) :is(.orbit-pulse, .orbit-ring-attn-pulse, .orbit-leading-dot, .hex-pin-pulse, .sky-twinkle) {
+:is(.invisible, [data-paused="true"]) :is(.orbit-pulse, .orbit-leading-dot, .hex-pin-pulse, .sky-twinkle) {
   animation-play-state: paused !important;
 }
 
@@ -478,7 +472,7 @@ button:active:not(:disabled) {
 
 /* Keep the cosmos visible while reading; only the reading surfaces need contrast. */
 .rat-chat-graph-backdrop { opacity: .48; pointer-events: none; }
-.rat-chat-graph-backdrop :is(.orbit-pulse,.orbit-ring-attn-pulse,.orbit-leading-dot,.sky-twinkle) { animation-play-state: paused; }
+.rat-chat-graph-backdrop :is(.orbit-pulse,.orbit-leading-dot,.sky-twinkle) { animation-play-state: paused; }
 .rat-chat-header { background: color-mix(in srgb, var(--bg) 86%, transparent); border: 1px solid var(--border); border-radius: 12px; }
 .rat-chat-transcript { isolation: isolate; }
 @media (min-width: 768px) {

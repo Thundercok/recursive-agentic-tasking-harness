@@ -10,6 +10,7 @@ import {
   Square,
 } from 'lucide-react';
 import {
+  chatOrbTone,
   computeChatOrbitLayout,
   planetBodyRect,
   planetLabelRect,
@@ -19,10 +20,10 @@ import {
   type ChatPlanet,
 } from '../engine/chatOrbitLayout';
 import { buildChatFileMoons, resolveChatTerritoryIds } from '../engine/chatTerritoryBridge';
-import { buildPlanetWrapRing, type RingStepState } from '../engine/planetRingGeometry';
 import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
 import { formatShortAge, liesBack, type WorkNode } from '../engine/workGraph';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
+import { PlanetOrbitMoons } from './PlanetOrbitMoons';
 
 export interface ChatOrbitViewProps {
   project: string;
@@ -69,13 +70,6 @@ const TONE_HALO: Record<ChatOrbTone, string> = {
   bad: 'url(#cos-halo-bad)',
   done: 'url(#cos-halo-done)',
   calm: 'url(#cos-halo-calm)',
-};
-
-const RING_STEP_STROKE: Record<RingStepState, string> = {
-  ok: 'var(--ok)',
-  bad: 'var(--danger)',
-  now: 'var(--ink)',
-  attn: 'var(--accent)',
 };
 
 function labelCoords(p: ChatPlanet): {
@@ -213,6 +207,17 @@ export const ChatOrbitView = memo(function ChatOrbitView({
     return s;
   }, [hoveredId, layout.links]);
 
+  const workersByParent = useMemo(() => {
+    const map = new Map<string, Array<{ tone: ChatOrbTone }>>();
+    for (const { node } of chats) {
+      if (!node.openedBy) continue;
+      const list = map.get(node.openedBy) ?? [];
+      list.push({ tone: chatOrbTone(node) });
+      map.set(node.openedBy, list);
+    }
+    return map;
+  }, [chats]);
+
   return (
     <div ref={boxRef} className="cosmic-canvas absolute inset-0 z-10 overflow-hidden select-none" data-testid="chat-orbit-view">
       <svg
@@ -268,23 +273,17 @@ export const ChatOrbitView = memo(function ChatOrbitView({
           })}
         </g>
 
-        {/* Every planet IS a chat — rendered with editorial Saturn-wrap segmented progress rings */}
+        {/* Every planet IS a chat — step moons for loop progress, worker moons for child work */}
         {layout.planets.map((p: ChatPlanet) => {
           const isPicked = pickedChatId === p.node.id;
           const isHovered = hoveredId === p.node.id;
           const isDim = hoveredId !== null && !connected.has(p.node.id);
           const isLive = p.tone === 'live';
-          const isAttn = p.tone === 'attn';
-          const ringGeo = buildPlanetWrapRing(p.r, p.loop, {
-            round: p.round,
-            needsYou: isAttn,
-            tiltDeg: p.ring === 'moon' ? -15 : -19,
-          });
           const lbl = labelCoords(p);
           const lineStep = p.ring === 'moon' ? 14 : 15;
-          // Anchor fileCount mini-hex neatly outside the wrapped ring rim (never obscuring the glowing sphere)
-          const badgeX = ringGeo.rx * 0.92;
-          const badgeY = -Math.max(p.r * 0.98, ringGeo.outerExtentY * 0.96);
+          const badgeX = p.r * 0.92;
+          const badgeY = -(p.r + 8);
+          const workers = workersByParent.get(p.node.id) ?? [];
 
           return (
             <g
@@ -315,113 +314,20 @@ export const ChatOrbitView = memo(function ChatOrbitView({
                 className={isLive ? 'orbit-pulse' : undefined}
               />
 
-              {/* LAYER 1 (BEHIND SPHERE): Back hemisphere of illustrated Saturn-wrap ring */}
-              <g aria-hidden="true" className="orbit-wrap-back">
-                {ringGeo.outerHalo && (
-                  <path
-                    d={ringGeo.outerHalo.backPath}
-                    className="orbit-wrap-multi-halo"
-                    opacity={0.42}
-                  />
-                )}
-                <path d={ringGeo.backTrackPath} className="orbit-wrap-track is-back" />
-                {ringGeo.segments.map(
-                  (seg) =>
-                    seg.backPath && (
-                      <path
-                        key={`b-${seg.index}`}
-                        d={seg.backPath}
-                        fill="none"
-                        stroke={RING_STEP_STROKE[seg.state]}
-                        strokeWidth={2}
-                        strokeLinecap="round"
-                        strokeOpacity={0.62}
-                        className={seg.state === 'attn' ? 'orbit-ring-attn-pulse' : undefined}
-                      />
-                    )
-                )}
-                {ringGeo.segments.map(
-                  (seg) =>
-                    seg.leadingDot &&
-                    !seg.leadingDot.inFront && (
-                      <circle
-                        key={`bd-${seg.index}`}
-                        cx={seg.leadingDot.x.toFixed(1)}
-                        cy={seg.leadingDot.y.toFixed(1)}
-                        r={3.2}
-                        fill="var(--ink)"
-                        opacity={0.78}
-                        className="orbit-leading-dot"
-                      />
-                    )
-                )}
-              </g>
+              <PlanetOrbitMoons planet={p} layer="back" workers={workers} />
 
-              {/* LAYER 2 (MIDDLE): Shaded 3D chat planet sphere — occludes back ring cleanly */}
+              {/* LAYER 2 (MIDDLE): Shaded 3D chat planet sphere */}
               <circle r={p.r} fill={`url(#${lightId(p.node.id)})`} />
 
               {/* Subtle focus/selection silhouette around the sphere when picked or hovered */}
-              {(isPicked || isHovered) && (
-                <ellipse
-                  rx={(ringGeo.outerHalo ? ringGeo.outerHalo.rx : ringGeo.rx) + 4}
-                  ry={(ringGeo.outerHalo ? ringGeo.outerHalo.ry : ringGeo.ry) + 3}
-                  transform={`rotate(${ringGeo.tiltDeg})`}
-                  className="orbit-ring-select"
-                />
-              )}
+              {(isPicked || isHovered) && <circle r={p.r + 6} className="orbit-ring-select" />}
 
-              {/* LAYER 3 (IN FRONT OF SPHERE): Front hemisphere of illustrated Saturn-wrap ring */}
-              <g aria-hidden="true" className="orbit-wrap-front">
-                {ringGeo.outerHalo && (
-                  <path
-                    d={ringGeo.outerHalo.frontPath}
-                    className="orbit-wrap-multi-halo"
-                    opacity={0.68}
-                  />
-                )}
-                <path d={ringGeo.frontTrackPath} className="orbit-wrap-track" />
-                {ringGeo.segments.map(
-                  (seg) =>
-                    seg.frontPath && (
-                      <path
-                        key={`f-${seg.index}`}
-                        d={seg.frontPath}
-                        fill="none"
-                        stroke={RING_STEP_STROKE[seg.state]}
-                        strokeWidth={2.2}
-                        strokeLinecap="round"
-                        className={seg.state === 'attn' ? 'orbit-ring-attn-pulse' : undefined}
-                      />
-                    )
-                )}
-                {ringGeo.segments.map(
-                  (seg) =>
-                    seg.leadingDot &&
-                    seg.leadingDot.inFront && (
-                      <g key={`fd-${seg.index}`}>
-                        <circle
-                          cx={seg.leadingDot.x.toFixed(1)}
-                          cy={seg.leadingDot.y.toFixed(1)}
-                          r={6.2}
-                          fill="var(--ink)"
-                          fillOpacity={0.22}
-                        />
-                        <circle
-                          cx={seg.leadingDot.x.toFixed(1)}
-                          cy={seg.leadingDot.y.toFixed(1)}
-                          r={3.2}
-                          fill="var(--ink)"
-                          className="orbit-leading-dot"
-                        />
-                      </g>
-                    )
-                )}
-              </g>
+              <PlanetOrbitMoons planet={p} layer="front" workers={workers} />
 
-              {/* Multi-round whisper badge (`r2` / `r3`) tucked on the outer halo rim */}
-              {ringGeo.outerHalo && p.round > 1 && (
+              {/* Multi-round whisper badge (`r2` / `r3`) tucked beside the planet */}
+              {p.round > 1 && (
                 <g
-                  transform={`translate(${ringGeo.outerHalo.badgeX.toFixed(1)} ${ringGeo.outerHalo.badgeY.toFixed(1)})`}
+                  transform={`translate(${(p.r * 0.72).toFixed(1)} ${(-(p.r + 11)).toFixed(1)})`}
                   aria-hidden="true"
                 >
                   <rect x={-10} y={-6.5} width={20} height={13} rx={6.5} className="orbit-round-pill" />
