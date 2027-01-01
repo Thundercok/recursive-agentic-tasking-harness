@@ -559,7 +559,7 @@ settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/
 
 
 _COMMANDS: tuple[str, ...] = ("shell", "status", "vitals", "efficiency", "router", "history", "quota", "evolve", "agents", "run",
-                              "job", "eval", "tree", "slim-chats", "clean")
+                              "job", "ptr", "eval", "tree", "slim-chats", "clean")
 
 
 def cmd_slim_chats(engine: WakeupEngine, *, dry_run: bool) -> int:
@@ -739,6 +739,10 @@ class _VersionAction(argparse.Action):
 
 
 def _run_agents_or_job(raw_argv: list[str]) -> int:
+    if raw_argv[0] == "ptr":  # pointers: their own parser (rat.ptr.cli)
+        from rat.ptr.cli import main as ptr_main
+
+        return ptr_main(raw_argv[1:])
     if raw_argv[0] == "agents":
         from rat.agents import main as agents_main
 
@@ -764,7 +768,7 @@ def _run_agents_or_job(raw_argv: list[str]) -> int:
 def _main(argv: list[str] | None = None) -> int:
     raw_argv = _normalize_argv(list(sys.argv[1:] if argv is None else argv))
     argv = raw_argv
-    if raw_argv[:1] in (["agents"], ["job"]):
+    if raw_argv[:1] in (["agents"], ["job"], ["ptr"]):
         return _run_agents_or_job(raw_argv)
 
     p = argparse.ArgumentParser(
@@ -818,6 +822,8 @@ def _main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("job", help="Background commands that outlive a turn: job run -- <cmd> | job list | job cancel <id>",
                    add_help=False)
+    sub.add_parser("ptr", help="Pointers and the project's object store (experimental): ptr deref|peek|grep|ask|diff|"
+                               "put|set-ref|card|ref|summary", add_help=False)
 
     sub.add_parser("agents", help="Named agents: list, remember, recall, send, workers, stop, redirect, tasks",
                    add_help=False)
