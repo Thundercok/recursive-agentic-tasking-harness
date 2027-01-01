@@ -365,7 +365,8 @@ def test_ollama_chat_caller_payload_options(monkeypatch) -> None:
         captured.append(json.loads(req.data.decode("utf-8")))
         return _FakeResp(json.dumps({"message": {"content": "ok"}, "prompt_eval_count": 3, "eval_count": 2}).encode())
 
-    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    # Since the abort() change, the caller sends through its own opener, not urllib.request.urlopen.
+    monkeypatch.setattr("urllib.request.build_opener", lambda *handlers: type("Opener", (), {"open": staticmethod(_fake_urlopen)})())
     monkeypatch.delenv("RAT_OLLAMA_THINK", raising=False)
     monkeypatch.delenv("RAT_OLLAMA_NUM_CTX", raising=False)
     monkeypatch.delenv("RAT_OLLAMA_NUM_PREDICT", raising=False)
