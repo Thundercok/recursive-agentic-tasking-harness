@@ -11,7 +11,7 @@ import importlib
 import io
 from collections.abc import Callable
 
-MODULES = ("archive", "chat_cli", "execution", "graph", "next_action", "status", "tree")
+MODULES = ("agents", "archive", "chat_cli", "execution", "graph", "next_action", "status", "tree")
 
 
 def resolve(route: str) -> Callable[[dict], None]:

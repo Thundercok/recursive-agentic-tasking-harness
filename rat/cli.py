@@ -558,7 +558,7 @@ background jobs: rat job run -- <command> | rat job list | rat job cancel <id>
 settings are environment variables, see docs/CONFIG.md; state lives in ~/.local/state/rat (RAT_STATE_DIR)."""
 
 
-_COMMANDS: tuple[str, ...] = ("shell", "status", "vitals", "efficiency", "router", "history", "quota", "evolve", "run",
+_COMMANDS: tuple[str, ...] = ("shell", "status", "vitals", "efficiency", "router", "history", "quota", "evolve", "agents", "run",
                               "job", "eval", "tree", "slim-chats", "clean")
 
 
@@ -738,18 +738,34 @@ class _VersionAction(argparse.Action):
         parser.exit()
 
 
+def _run_agents_or_job(raw_argv: list[str]) -> int:
+    if raw_argv[0] == "agents":
+        from rat.agents import main as agents_main
+
+        if raw_argv[1:2] == ["stop"] and len(raw_argv) >= 3:
+            from rat.agents import _project_from_env_or_cwd
+            from rat.desk_children import stop
+
+            store, project, _chat = _project_from_env_or_cwd()
+            n = stop(store, project, raw_argv[2])
+            print(f"stopped {n}")
+            return 0
+        return agents_main(raw_argv[1:])
+    from rat import jobs
+
+    if not os.environ.get("RAT_JOBS_DIR") and raw_argv[1:2] in (["run"], ["list"], ["cancel"]):
+        problem = check_state_dir(load_config().state_dir)
+        if problem:
+            print(f"rat: {problem}", file=sys.stderr)
+            return 2
+    return jobs.main(raw_argv[1:])
+
+
 def _main(argv: list[str] | None = None) -> int:
     raw_argv = _normalize_argv(list(sys.argv[1:] if argv is None else argv))
     argv = raw_argv
-    if raw_argv[:1] == ["job"]:
-        from rat import jobs
-
-        if not os.environ.get("RAT_JOBS_DIR") and raw_argv[1:2] in (["run"], ["list"], ["cancel"]):
-            problem = check_state_dir(load_config().state_dir)
-            if problem:
-                print(f"rat: {problem}", file=sys.stderr)
-                return 2
-        return jobs.main(raw_argv[1:])
+    if raw_argv[:1] in (["agents"], ["job"]):
+        return _run_agents_or_job(raw_argv)
 
     p = argparse.ArgumentParser(
         prog="rat",
@@ -801,6 +817,9 @@ def _main(argv: list[str] | None = None) -> int:
     p_evo.add_argument("--propose", action="store_true", help="Draft 1 concrete patch proposal via local Ollama (0 quota)")
 
     sub.add_parser("job", help="Background commands that outlive a turn: job run -- <cmd> | job list | job cancel <id>",
+                   add_help=False)
+
+    sub.add_parser("agents", help="Named agents: list, remember, recall, send, workers, stop, redirect, tasks",
                    add_help=False)
 
     lanes = ", ".join(_LANE_NAMES)

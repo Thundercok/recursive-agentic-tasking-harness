@@ -370,6 +370,17 @@ def _project_line(
             job["transcriptKey"] = key
         if raw_sdir is None:
             _add_family(job, links_of(chat_dir), links_of)
+            from rat.agents import activity_for, get as agent_of
+
+            ident = agent_of(store, chat_dir, cid)
+            prompt = running[cid].prompt if cid in running else ""
+            task = str((links_of(chat_dir).get(cid) or {}).get("task") or "")
+            activity = activity_for(store, chat_dir, cid, state=job["state"], question=question,
+                                    summary=str(job.get("summary") or ""), prompt=prompt, task=task)
+            job["agentId"] = ident["id"]
+            job["agentName"] = ident["name"]
+            job["agentRole"] = ident["role"]
+            job["agentActivity"] = activity
         if is_arch:
             job["archived"] = True
         jobs.append(job)
@@ -378,6 +389,14 @@ def _project_line(
     own = {**jobs.pop(), "title": title} if home else {
         "id": home_id(name), "title": title, "project": name, "agent": "rat", "step": "you", "state": "finished",
         "note": "", "summary": "", "minutes": 0, "empty": True}
+    if name != INBOX_DIR.name:
+        from rat.agents import activity_for, get as agent_of
+
+        ident = agent_of(store, main_root, own["id"])
+        display = PROJECTS_TITLE if name == PROJECTS else ident["name"]
+        activity = activity_for(store, main_root, own["id"], state=str(own.get("state") or ""),
+                                question=str(own.get("question") or ""), summary=str(own.get("summary") or ""))
+        own.update(agentId=ident["id"], agentName=display, agentRole=ident["role"], agentActivity=activity)
     out = {"project": name, "counts": count_flows(store, member_dirs, extra_sdirs), "jobs": jobs}
     return out if name == INBOX_DIR.name else {**out, "home": own}  # the Inbox is no project: its chats stand alone
 

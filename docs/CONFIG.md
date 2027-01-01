@@ -93,9 +93,9 @@ Not settings: rat puts these in the environment of the hooks, jobs and processes
 | `RAT_AGENT` | Hooks: the lane that ran the turn. | `rat/tree.py`, `rat/turn_verify.py` |
 | `RAT_EMIT_EVENTS` | Web Desk: makes `python -m rat` stream its progress as events. | `rat/application.py`, `server/ratCoreExecutors.ts` |
 | `RAT_HOOK_EVENT` | Hooks: the event that ran the hook (`on_turn_complete`, `before_apply`, `on_verify_fail`). | `rat/hooks.py` |
-| `RAT_JOBS_DIR` | Jobs: where `rat job` keeps its records (an agent's turn gets the chat's; default `<state dir>/jobs`). | `rat/children.py`, `rat/cli.py`, `rat/jobs.py` |
-| `RAT_JOB_CHAT` | Jobs: the chat the result is sent back to. | `rat/children.py`, `rat/jobs.py` |
+| `RAT_JOBS_DIR` | Jobs: where `rat job` keeps its records (an agent's turn gets the chat's; default `<state dir>/jobs`). | `rat/agents.py`, `rat/children.py`, `rat/cli.py` … |
+| `RAT_JOB_CHAT` | Jobs: the chat the result is sent back to. | `rat/agents.py`, `rat/children.py`, `rat/jobs.py` |
 | `RAT_JOB_OWNER` | Jobs: the rat process that started the job. | `rat/across.py`, `rat/children.py`, `rat/jobs.py` |
-| `RAT_JOB_PROJECT` | Jobs: the project of the chat that started the job. | `rat/children.py`, `rat/jobs.py` |
+| `RAT_JOB_PROJECT` | Jobs: the project of the chat that started the job. | `rat/agents.py`, `rat/children.py`, `rat/jobs.py` |
 | `RAT_SUBSHELL` | `/sh`: `1` in the shell rat opens (and `WAKEUP_SUBSHELL`), so a prompt can show it is rat's. | `rat/commands/dispatch.py` |
 | `RAT_VERDICT` | Hooks: the turn's verdict (`verified`, `low` or `rejected`). | `rat/turn_verify.py` |
