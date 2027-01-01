@@ -790,7 +790,7 @@ function RatApp() {
           </div>
         )}
 
-        {settingsOpen ? (
+        {settingsOpen && (
           <main className="min-h-0 flex-1 overflow-hidden">
             <Suspense fallback={null}>
               <SettingsView
@@ -806,7 +806,9 @@ function RatApp() {
               />
             </Suspense>
           </main>
-        ) : lineIsSample && !showExamples ? (
+        )}
+        {lineIsSample && !showExamples ? (
+          settingsOpen ? null : (
           <main
             role="status"
             data-testid="work-graph-first-load"
@@ -832,7 +834,9 @@ function RatApp() {
               </div>
             ) : 'Loading your repos…'}
           </main>
+          )
         ) : (
+          <div className={settingsOpen ? 'hidden' : 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'}>
           <WorkGraphWorkspace
             lineData={lineData}
             boardPayloads={boardPayloads}
@@ -852,6 +856,7 @@ function RatApp() {
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}
+            stubMode={stubMode}
             reachable={reachable && !authRequired && !offlineReason}
             loading={lineLoading}
             onRefresh={handleRefreshLine}
@@ -860,6 +865,7 @@ function RatApp() {
             onSendNodeChat={handleAnswerWorkStep}
             onOpenSettings={handleOpenSettings}
           />
+          </div>
         )}
       </div>
 
