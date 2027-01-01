@@ -28,6 +28,17 @@
   --chat-5: #B9D3B4;
   --chat-6: #E3B4C6;
   --font-serif: "Newsreader", "Iowan Old Style", "Charter", "Palatino", Georgia, serif;
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --control-h: 32px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --sidebar-w: 220px;
+  --shadow-panel: 0 8px 24px rgba(20, 20, 19, 0.16);
+  --shadow-float: 0 1px 2px rgba(20, 20, 19, 0.05);
   /* Cosmic sky & star palette (exact obsidian values preserved) */
   --sky-star-live: #FFFFFF;
   --sky-star-attn: #E89273;
@@ -483,5 +494,92 @@ button:active:not(:disabled) {
 }
 
 .rat-files-toolbar { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in srgb, var(--bg) 93%, transparent); }
+
+.desk-btn,
+.desk-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control-h);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+.desk-btn { padding: 0 12px; }
+.desk-icon-btn { width: var(--control-h); padding: 0; }
+.desk-btn:disabled,
+.desk-icon-btn:disabled { cursor: default; opacity: 0.55; }
+.desk-btn-primary {
+  background: var(--btn-primary);
+  color: var(--btn-primary-ink);
+  border: 1px solid transparent;
+}
+.desk-btn-secondary {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+}
+.desk-btn-ghost {
+  background: transparent;
+  color: var(--ink-secondary);
+  border: 1px solid transparent;
+}
+.desk-btn-secondary:hover,
+.desk-btn-ghost:hover,
+.desk-icon-btn:hover { background: var(--bg-hover); color: var(--ink); }
+.desk-input {
+  width: 100%;
+  min-height: var(--control-h);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  padding: 0 10px;
+  outline: none;
+}
+.desk-input.desk-input-trail {
+  padding-right: 4.75rem;
+}
+.desk-input:focus { border-color: var(--accent); }
+.desk-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  box-shadow: var(--shadow-panel);
+}
+.desk-kbd {
+  display: inline-flex;
+  min-width: 22px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  padding: 2px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--ink);
+}
+.desk-empty {
+  margin: 0 auto;
+  max-width: 420px;
+  padding: 28px 16px;
+  text-align: center;
+}
+.desk-empty h2 {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  color: var(--ink);
+}
+.desk-empty p {
+  margin-top: 8px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
 
 .rat-chat-graph-backdrop :is([data-testid="orbit-conflict-radar"], [data-testid="orbit-filter"], [data-testid="orbit-interactive-popover"]) { display: none; }
