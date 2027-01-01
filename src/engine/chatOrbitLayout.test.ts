@@ -21,7 +21,7 @@ function makeChat(id: string, title: string, status: WorkNode['status'], minsAgo
   } as WorkNode;
 }
 
-test('computeChatOrbitLayout renders only chats with active ring closest to Core and sub-chat moons', () => {
+test('computeChatOrbitLayout places chats in RECENT, RUNNING, and WAITING columns', () => {
   const chats = [
     { node: makeChat('c1', 'Next steps before submission', 'needs_you', 11, { files: [{ path: 'docs/a.md' }] }) },
     { node: makeChat('c2', 'Sub task for docs', 'running', 2, { openedBy: 'c1', files: [{ path: 'docs/a.md' }] }) },
@@ -35,14 +35,16 @@ test('computeChatOrbitLayout renders only chats with active ring closest to Core
   });
 
   assert.equal(layout.planets.length, 3);
+  assert.deepEqual(layout.columns.map((c) => c.label), ['RECENT', 'RUNNING', 'WAITING']);
   const p1 = layout.planets.find((p) => p.node.id === 'c1')!;
   const p2 = layout.planets.find((p) => p.node.id === 'c2')!;
   const p3 = layout.planets.find((p) => p.node.id === 'c3')!;
 
-  assert.equal(p1.ring, 'active');
-  assert.equal(p2.ring, 'moon');
   assert.equal(p3.ring, 'recent');
-  assert.ok(p1.x > p3.x, 'active chat orbits closer to the right Core than recent chat');
+  assert.equal(p2.ring, 'active');
+  assert.equal(p1.ring, 'earlier');
+  assert.ok(p3.x < p2.x, 'done chats sit left of running chats');
+  assert.ok(p2.x < layout.columns[2].x + 40, 'running chats stay near the centre');
   assert.ok(layout.links.some((l) => l.kind === 'parent' && l.fromId === 'c1' && l.toId === 'c2'));
   assert.ok(layout.links.some((l) => l.kind === 'file'));
   assert.ok(layout.conflicts.some((c) => c.filePath === 'docs/a.md'), 'detects active shared-file conflict');
@@ -52,16 +54,16 @@ test('computeChatOrbitLayout handles empty chat list gracefully', () => {
   const layout = computeChatOrbitLayout('empty-repo', [], 1000, 700, { left: 16, top: 44, right: 16, bottom: 84 });
   assert.equal(layout.planets.length, 0);
   assert.deepEqual(layout.core.statsLines, ['No chats yet']);
+  assert.deepEqual(layout.columns.map((c) => c.label), ['RECENT', 'RUNNING', 'WAITING']);
 });
 
-test('computeChatOrbitLayout supports multi-level recursive moons, active continuations, and cycle safety', () => {
+test('computeChatOrbitLayout keeps parent links and cycle-safe lineage', () => {
   const chats = [
     { node: makeChat('root-done', 'Token diet & AST slicer', 'proven', 90) },
     { node: makeChat('done-child', 'Split exit policy', 'proven', 34, { parentIds: ['root-done'] }) },
     { node: makeChat('active-branch', 'Extract RetryPolicy clock', 'running', 3, { parentIds: ['root-done'] }) },
     { node: makeChat('sub-1', 'Audit exit codes', 'running', 2, { openedBy: 'active-branch' }) },
     { node: makeChat('sub-2', 'Confirm exit-3 breaking', 'needs_you', 1, { openedBy: 'sub-1' }) },
-    // Defensive cycle test
     { node: makeChat('cyc-a', 'Cycle A', 'running', 5, { openedBy: 'cyc-b' }) },
     { node: makeChat('cyc-b', 'Cycle B', 'running', 6, { openedBy: 'cyc-a' }) },
   ];
@@ -74,16 +76,12 @@ test('computeChatOrbitLayout supports multi-level recursive moons, active contin
 
   assert.equal(layout.planets.length, 7);
   const byId = new Map(layout.planets.map((p) => [p.node.id, p]));
-  assert.equal(byId.get('done-child')!.ring, 'moon', 'same-tier child orbits settled parent as moon');
-  assert.equal(byId.get('active-branch')!.ring, 'active', 'active branch off settled parent promotes to ACTIVE arc');
-  assert.equal(byId.get('sub-1')!.ring, 'moon', 'explicit openedBy sub-chat orbits parent as moon');
-  assert.equal(byId.get('sub-2')!.ring, 'moon', 'grandchild sub-chat orbits sub-chat as sub-moon');
+  assert.equal(byId.get('done-child')!.ring, 'recent');
+  assert.equal(byId.get('active-branch')!.ring, 'active');
+  assert.equal(byId.get('sub-2')!.ring, 'earlier');
   assert.ok(layout.links.some((l) => l.kind === 'parent' && l.fromId === 'root-done' && l.toId === 'active-branch'));
   assert.ok(layout.links.some((l) => l.kind === 'parent' && l.fromId === 'sub-1' && l.toId === 'sub-2'));
-  assert.ok(
-    byId.get('cyc-a')!.ring !== 'moon' || byId.get('cyc-b')!.ring !== 'moon',
-    'cycle in openedBy breaks cleanly so at least one node stays a root planet'
-  );
+  assert.ok(byId.get('cyc-a') && byId.get('cyc-b'));
 });
 
 test('computeChatOrbitLayout scales planet radii cleanly by actual chat artifact count', () => {
@@ -140,7 +138,6 @@ test('computeChatOrbitLayout enforces zero planet or label collisions on real ra
       }
     }
 
-    // Specifically verify Split exit-124 vs Token diet stay cleanly separated
     const split = layout.planets.find((p) => p.node.id === 'rat-exit-policy')!;
     const diet = layout.planets.find((p) => p.node.id === 'rat-token-diet')!;
     const dSplitDiet = Math.hypot(split.x - diet.x, split.y - diet.y);
@@ -158,23 +155,21 @@ test('computeChatOrbitLayout enforces zero planet or label collisions on real ra
       rDiet.bottom < rSplit.top
     );
     assert.equal(labelsOverlap, false, 'Split exit-124 and Token diet labels must never overlap');
+
+    const running = layout.planets.filter((p) => p.node.status === 'running');
+    const done = layout.planets.filter((p) => p.node.status === 'proven' || p.node.status === 'done');
+    const waiting = layout.planets.filter((p) => ['queued', 'needs_you', 'red'].includes(p.node.status));
+    assert.ok(done.every((p) => p.x < Math.min(...running.map((r) => r.x))), 'done chats sit left of running chats');
+    assert.ok(waiting.some((p) => p.node.status === 'red' && p.x > Math.max(...running.map((r) => r.x))), 'failed chats sit toward the right');
+    assert.ok(done.every((d) => d.r < Math.min(...running.map((r) => r.r))), 'done chats are smaller than running chats');
   }
 });
 
-test('chats of one kind spread over several rings where there is width, and the kind is named once', () => {
+test('ringsPerKind still describes how many rings a kind would need', () => {
   assert.deepEqual(ringsPerKind([4], 900), [2]);
   assert.deepEqual(ringsPerKind([4], 150), [1]);
   assert.deepEqual(ringsPerKind([2, 6, 8], 300), [1, 1, 1]);
   assert.deepEqual(ringsPerKind([2, 6, 8], 560), [1, 1, 2]);
-
-  const chats = Array.from({ length: 7 }, (_, i) => ({ node: makeChat(`p${i}`, `Chat ${i}`, 'done', 60 * i), pastKey: `k${i}` }));
-  const layout = computeChatOrbitLayout('rat', chats, 1220, 900, { left: 16, top: 52, right: 16, bottom: 140 });
-  assert.equal(layout.arcs.length, 3);
-  assert.deepEqual(layout.arcs.map((a) => a.named), [true, false, false]);
-  assert.equal(layout.planets.length, 7);
-  const newest = layout.planets.find((p) => p.node.id === 'p0')!;
-  const oldest = layout.planets.find((p) => p.node.id === 'p6')!;
-  assert.ok(newest.x > oldest.x, 'the newest is on the ring nearest to the project');
 });
 
 test('names never run into each other or a neighbour: one without room is tucked away, those at work keep theirs', () => {

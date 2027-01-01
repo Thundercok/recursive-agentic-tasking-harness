@@ -1,11 +1,10 @@
 /**
- * Pure orbital layout for the project's CHATS (zero folders, zero config files).
- * - The giant warm semicircle on the RIGHT shows the project + live chat summary.
- * - Active chats (`running`, `queued`, `needs_you`, `red`) orbit nearest to the Core.
- * - Recent chats orbit on the middle arc; older/past chats on the outer arc.
- * - Child/sub-chats (`openedBy` / `parentIds`) orbit around their parent chat as moons with curved tethers.
- * - Enforces strict radial clearance (`parentR + childR + ringPad + 42px`), full all-pairs collision
- *   relaxation across planets, moons, and label boxes, and radially outward moon label orientation.
+ * Pure layout for the project's CHATS (zero folders, zero config files).
+ * - Three regions: RECENT on the left, RUNNING in the centre, WAITING on the right.
+ * - Done and past chats sit in RECENT as smaller spheres; running chats sit in RUNNING;
+ *   needs-you, failed, and queued chats sit toward WAITING.
+ * - Parent and shared-file links stay as curved tethers between the related chats.
+ * - Full all-pairs collision relaxation across planets and label boxes.
  */
 import { shortLines } from './hexMap';
 import type { WorkNode } from './workGraph';
@@ -68,12 +67,15 @@ export interface SharedFileConflict {
   chatIds: string[];
 }
 
+export type ChatColumnKind = 'recent' | 'running' | 'waiting';
+
 export interface ChatOrbitLayout {
   width: number;
   height: number;
   core: { cx: number; cy: number; r: number; edgeX: number; titleLines: string[]; statsLines: string[] };
   /** `named` on the first ring of each kind only: a kind with many chats has several rings. */
   arcs: Array<{ id: string; radius: number; kind: 'active' | 'recent' | 'earlier'; named: boolean }>;
+  columns: Array<{ kind: ChatColumnKind; label: string; x: number; y: number }>;
   planets: ChatPlanet[];
   links: ChatOrbitLink[];
   conflicts: SharedFileConflict[];
@@ -138,11 +140,6 @@ function statusLabel(n: WorkNode, round: number): string {
   return 'pinned';
 }
 
-const arcLeftX = (cx: number, cy: number, r: number, y: number): number => {
-  const dy = y - cy;
-  return cx - Math.sqrt(Math.max(0, r * r - dy * dy));
-};
-
 function spreadY(count: number, minY: number, maxY: number): number[] {
   if (count <= 0) return [];
   const span = Math.max(0, maxY - minY);
@@ -175,7 +172,7 @@ export function ringsPerKind(counts: readonly number[], width: number): number[]
 export function planetLabelRect(p: ChatPlanet): { left: number; top: number; right: number; bottom: number } {
   const maxChars = Math.max(8, ...p.labelLines.map((l) => l.length));
   const w = Math.min(168, maxChars * 6.8 + 14);
-  const h = p.labelLines.length * 15 + 26;
+  const h = p.labelLines.length * 15 + 40;
   const padY = Math.max(p.r, p.ringExtentY) + 12;
   const padX = Math.max(p.r, p.ringExtentX) + 12;
 
@@ -224,17 +221,6 @@ export function rectsOverlap(a: Rect, b: Rect, pad = 8): boolean {
   );
 }
 
-/** Chooses a moon's label orientation strictly radially outward from its parent planet. */
-function chooseOutwardLabelPlacement(moonX: number, moonY: number, parentX: number, parentY: number): LabelPlacement {
-  const dx = moonX - parentX;
-  const dy = moonY - parentY;
-  // Prefer clean horizontal outward placement when moon sits to the left/right of parent
-  if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
-    return dx < 0 ? 'left' : 'right';
-  }
-  return dy < 0 ? 'top' : 'bottom';
-}
-
 /** The large sun at the right edge, the same for a project and for Projects. */
 export function sunPlace(width: number, height: number, right: number, cy: number): { cx: number; cy: number; r: number; edgeX: number } {
   const r = Math.min(460, Math.max(300, height * 0.56));
@@ -253,7 +239,6 @@ export function computeChatOrbitLayout(
   const H = Math.max(460, height);
   const safeTop = Math.max(78, room.top + 46);
   const safeBottom = Math.min(H - 84, H - room.bottom - 62);
-  const safeLeft = Math.max(108, room.left + 92);
   const midY = (safeTop + safeBottom) / 2;
 
   const { cx: coreCx, cy: coreCy, r: coreR, edgeX } = sunPlace(W, H, room.right, midY);
@@ -290,12 +275,25 @@ export function computeChatOrbitLayout(
         : wrapStats([`${chats.length} chat${chats.length === 1 ? '' : 's'}`, ...bits], Math.floor(sunText / 6.1)),
   };
 
+  const columnY = Math.max(room.top + 58, 64);
+  const columns: ChatOrbitLayout['columns'] = [
+    { kind: 'recent', label: 'RECENT', x: 0, y: columnY },
+    { kind: 'running', label: 'RUNNING', x: 0, y: columnY },
+    { kind: 'waiting', label: 'WAITING', x: 0, y: columnY },
+  ];
+
   if (chats.length === 0) {
+    const left = Math.max(72, room.left + 56);
+    const right = W - Math.max(72, room.right + 56);
+    columns[0].x = left + (right - left) * 0.16;
+    columns[1].x = left + (right - left) * 0.5;
+    columns[2].x = left + (right - left) * 0.84;
     return {
       width: W,
       height: H,
       core,
       arcs: [],
+      columns,
       planets: [],
       links: [],
       conflicts: [],
@@ -339,16 +337,12 @@ export function computeChatOrbitLayout(
   }
 
   const ids = new Set(chats.map((c) => c.node.id));
-  const byInputId = new Map(chats.map((c) => [c.node.id, c]));
   const rank = (c: ChatOrbitInput) => {
     const t = chatOrbTone(c.node);
     return t === 'live' ? 0 : t === 'attn' || t === 'bad' ? 1 : 2;
   };
 
   const lineageParentOf = new Map<string, string>();
-  const moonParentOf = new Map<string, string>();
-  const moonsOf = new Map<string, ChatOrbitInput[]>();
-
   for (const c of chats) {
     const explicitParent =
       c.node.openedBy && ids.has(c.node.openedBy) && c.node.openedBy !== c.node.id
@@ -357,226 +351,145 @@ export function computeChatOrbitLayout(
     const dagParent =
       c.node.parentIds.find((id) => id && ids.has(id) && id !== c.node.id) ?? null;
     const pid = explicitParent ?? dagParent;
-    if (!pid) continue;
-    lineageParentOf.set(c.node.id, pid);
-
-    const parentInput = byInputId.get(pid);
-    const parentSettled = parentInput ? rank(parentInput) > 1 : false;
-    const childActive = rank(c) <= 1;
-    if (explicitParent || !(parentSettled && childActive)) {
-      moonParentOf.set(c.node.id, pid);
-    }
+    if (pid) lineageParentOf.set(c.node.id, pid);
   }
 
-  // Cycle guard
-  for (const c of chats) {
-    const seen = new Set<string>();
-    let curr: string | undefined = c.node.id;
-    while (curr) {
-      if (seen.has(curr)) {
-        moonParentOf.delete(curr);
-        break;
-      }
-      seen.add(curr);
-      curr = moonParentOf.get(curr);
-    }
-  }
-
-  // Cap moon nesting depth at 2
-  const depthOf = (id: string): number => {
-    let d = 0;
-    let cur = moonParentOf.get(id);
-    while (cur && d < 8) {
-      d++;
-      cur = moonParentOf.get(cur);
-    }
-    return d;
+  const columnOf = (c: ChatOrbitInput): ChatColumnKind => {
+    if (c.node.status === 'running') return 'running';
+    if (c.node.status === 'queued' || c.node.status === 'needs_you' || c.node.status === 'red') return 'waiting';
+    return 'recent';
   };
-  for (const c of chats) {
-    if (depthOf(c.node.id) > 2) moonParentOf.delete(c.node.id);
-  }
+  const ringOf = (column: ChatColumnKind): ChatPlanet['ring'] =>
+    column === 'running' ? 'active' : column === 'waiting' ? 'earlier' : 'recent';
 
-  for (const c of chats) {
-    const mp = moonParentOf.get(c.node.id);
-    if (!mp) continue;
-    const arr = moonsOf.get(mp) ?? [];
-    arr.push(c);
-    moonsOf.set(mp, arr);
-  }
-
-  const rootChats = chats.filter((c) => !moonParentOf.has(c.node.id));
   const sortChats = (list: ChatOrbitInput[]) =>
-    [...list].sort((a, b) => rank(a) - rank(b) || a.node.updatedMinutesAgo - b.node.updatedMinutesAgo || a.node.id.localeCompare(b.node.id));
+    [...list].sort((a, b) => a.node.updatedMinutesAgo - b.node.updatedMinutesAgo || a.node.id.localeCompare(b.node.id));
 
-  const active = sortChats(rootChats.filter((c) => rank(c) <= 1));
-  const rest = sortChats(rootChats.filter((c) => rank(c) > 1));
-  const recent = rest.filter((c) => !c.pastKey && c.node.updatedMinutesAgo < 24 * 60).slice(0, 6);
-  const recentIds = new Set(recent.map((c) => c.node.id));
-  const earlier = rest.filter((c) => !recentIds.has(c.node.id)).slice(0, 8);
-
-  const buckets: Array<{ kind: 'active' | 'recent' | 'earlier'; items: ChatOrbitInput[] }> = [];
-  if (active.length > 0) buckets.push({ kind: 'active', items: active });
-  if (recent.length > 0) buckets.push({ kind: 'recent', items: recent });
-  if (earlier.length > 0) buckets.push({ kind: 'earlier', items: earlier });
-
-  const rightStart = edgeX - Math.max(115, Math.min(168, (edgeX - safeLeft) * 0.2));
-  const leftEnd = safeLeft + 44;
-  const spanX = Math.max(240, rightStart - leftEnd);
+  const left = Math.max(96, room.left + 78);
+  const right = W - Math.max(96, room.right + 78);
+  const span = Math.max(280, right - left);
+  columns[0].x = left + span * 0.16;
+  columns[1].x = left + span * 0.5;
+  columns[2].x = left + span * 0.84;
 
   const arcs: ChatOrbitLayout['arcs'] = [];
   const planets: ChatPlanet[] = [];
 
-  const estimateRadius = (c: ChatOrbitInput, ring: ChatPlanet['ring'], moonDepth = 0): number => {
-    const tone = chatOrbTone(c.node);
+  const estimateRadius = (c: ChatOrbitInput): number => {
     const artifactCount = chatArtifactCount(c.node);
-    const baseR =
-      ring === 'moon'
-        ? moonDepth >= 2
-          ? 8.5
-          : 10.5
-        : tone === 'live'
-          ? 16.5
-          : tone === 'attn' || tone === 'bad'
-            ? 15.5
-            : 13;
-    const growth =
-      ring === 'moon'
-        ? Math.min(5.5, Math.sqrt(artifactCount) * 2.1)
-        : Math.min(11.5, Math.sqrt(artifactCount) * 4.0);
-    return Math.min(28, Number((baseR + growth).toFixed(1)));
+    const status = c.node.status;
+    if (status === 'done' || status === 'proven' || status === 'pinned') {
+      return Math.min(15, Number((11.2 + Math.min(2.6, Math.sqrt(artifactCount) * 0.7)).toFixed(1)));
+    }
+    if (status === 'queued') {
+      return Math.min(17.5, Number((13.6 + Math.min(2.4, Math.sqrt(artifactCount) * 0.8)).toFixed(1)));
+    }
+    if (status === 'needs_you') {
+      return Math.min(19.5, Number((16.4 + Math.min(2.2, Math.sqrt(artifactCount) * 0.35)).toFixed(1)));
+    }
+    if (status === 'red') {
+      return Math.min(27, Number((21.8 + Math.min(4.2, Math.sqrt(artifactCount) * 1.3)).toFixed(1)));
+    }
+    return Math.min(28, Number((18.5 + Math.min(9.5, Math.sqrt(artifactCount) * 3.6)).toFixed(1)));
   };
 
-  const buildPlanet = (
-    c: ChatOrbitInput,
-    x: number,
-    y: number,
-    ring: ChatPlanet['ring'],
-    orbitRadius: number,
-    moonDepth = 0,
-    labelPlacement: LabelPlacement = 'bottom'
-  ): ChatPlanet => {
+  const buildPlanet = (c: ChatOrbitInput, x: number, y: number): ChatPlanet => {
+    const column = columnOf(c);
     const tone = chatOrbTone(c.node);
     const { loop, round } = loopInfo(c.node);
     const fileCount = (c.node.files ?? []).length;
     const artifactCount = chatArtifactCount(c.node);
-    const r = estimateRadius(c, ring, moonDepth);
+    const r = estimateRadius(c);
     const rxBase = Math.max(r + 11, r * 1.86);
     const ringMult = round > 1 ? 1.19 : 1;
     const ringExtentX = Number((rxBase * ringMult).toFixed(1));
     const ringExtentY = Number(Math.max(r, rxBase * 0.44 * ringMult).toFixed(1));
-    const totalTokens = tokensOf(c.node);
     const title = cleanTitle(c.node.title);
-    const labelLines = shortLines(title, ring === 'moon' ? 17 : 21, 2);
     return {
       node: c.node,
       pastKey: c.pastKey,
       title,
       tone,
       statusText: statusLabel(c.node, round),
-      ring,
+      ring: ringOf(column),
       parentChatId: lineageParentOf.get(c.node.id) ?? null,
       fileCount,
       artifactCount,
       round,
       loop,
-      totalTokens,
+      totalTokens: tokensOf(c.node),
       conflictFiles: conflictFilesByChat.get(c.node.id) ?? [],
       x,
       y,
       r,
       ringExtentX,
       ringExtentY,
-      orbitRadius,
-      labelLines,
-      labelPlacement,
+      orbitRadius: 0,
+      labelLines: shortLines(title, 21, 2),
+      labelPlacement: 'bottom',
       labelTucked: false,
     };
   };
 
-  const placeMoons = (parentPlanet: ChatPlanet, depth: number, outwardAngle: number) => {
-    const kids = sortChats(moonsOf.get(parentPlanet.node.id) ?? []).slice(0, 6);
-    if (kids.length === 0) return;
-    const spreadArc = kids.length === 1 ? 0 : Math.min(Math.PI * 1.05, 0.64 * (kids.length - 1));
-    kids.forEach((kid, ki) => {
-      const childR = estimateRadius(kid, 'moon', depth);
-      const childRingPad = Math.max(childR + 11, childR * 1.86) - childR;
-      const parentRingPad = Math.max(0, parentPlanet.ringExtentX - parentPlanet.r);
-      // Enforce strict radial clearance: parentR + childR + combined ring pads + 42px
-      const moonR = Math.max(
-        depth === 1 ? 112 : 88,
-        parentPlanet.r + childR + parentRingPad + childRingPad + 42
-      );
-      const a =
-        kids.length === 1
-          ? outwardAngle
-          : outwardAngle - spreadArc / 2 + (ki * spreadArc) / (kids.length - 1);
-      let mx = parentPlanet.x + moonR * Math.cos(a);
-      let my = parentPlanet.y + moonR * Math.sin(a);
-      // If pushing too close to left edge, swing gracefully up or down around parent while maintaining exact moonR
-      if (mx < safeLeft + 12) {
-        const altAngle = parentPlanet.y > midY ? -Math.PI * 0.64 : Math.PI * 0.64;
-        mx = parentPlanet.x + moonR * Math.cos(altAngle);
-        my = parentPlanet.y + moonR * Math.sin(altAngle);
-      }
-      mx = Math.max(safeLeft + 6, Math.min(edgeX - 66, mx));
-      my = Math.max(safeTop + 16, Math.min(safeBottom - 34, my));
-
-      const placement = chooseOutwardLabelPlacement(mx, my, parentPlanet.x, parentPlanet.y);
-      const moonPlanet = buildPlanet(kid, mx, my, 'moon', moonR, depth, placement);
-      planets.push(moonPlanet);
-      if (depth < 2) {
-        placeMoons(moonPlanet, depth + 1, Math.atan2(my - parentPlanet.y, mx - parentPlanet.x));
-      }
+  const placeGroup = (items: ChatOrbitInput[], xFor: (c: ChatOrbitInput, i: number, n: number) => number, y0: number, y1: number) => {
+    const ys = spreadY(items.length, y0, y1);
+    items.forEach((c, i) => {
+      planets.push(buildPlanet(c, xFor(c, i, items.length), ys[i] ?? (y0 + y1) / 2));
     });
   };
 
-  const perKind = ringsPerKind(buckets.map((b) => b.items.length), spanX);
-  const lanes = buckets.flatMap((b, bi) => {
-    const size = Math.ceil(b.items.length / perKind[bi]);
-    return Array.from({ length: perKind[bi] }, (_, i) => ({ kind: b.kind, named: i === 0, items: b.items.slice(i * size, (i + 1) * size) }));
-  });
-  lanes.forEach((b, bi) => {
-    const frac = lanes.length === 1 ? 0.34 : bi / (lanes.length - 1);
-    const targetX = rightStart - spanX * (0.04 + frac * (lanes.length > 2 ? 0.96 : 0.78));
-    const radius = Math.max(coreR + 112 + bi * 40, coreCx - targetX);
-    arcs.push({ id: `chat-arc-${b.kind}-${bi}`, radius, kind: b.kind, named: b.named });
+  const recentChats = sortChats(chats.filter((c) => columnOf(c) === 'recent'));
+  const runningChats = sortChats(chats.filter((c) => columnOf(c) === 'running')).reverse();
+  const waitingChats = chats.filter((c) => columnOf(c) === 'waiting');
+  const needsYouChats = sortChats(waitingChats.filter((c) => c.node.status === 'needs_you'));
+  const queuedChats = sortChats(waitingChats.filter((c) => c.node.status === 'queued'));
+  const failedChats = sortChats(waitingChats.filter((c) => c.node.status === 'red'));
 
-    const ys = spreadY(b.items.length, safeTop + 26, safeBottom - 46);
-    b.items.forEach((c, i) => {
-      const y = ys[i];
-      const x = Math.max(safeLeft + 24, arcLeftX(coreCx, coreCy, radius, y));
-      const p = buildPlanet(c, x, y, b.kind, radius, 0, 'bottom');
-      planets.push(p);
+  const top = safeTop + 58;
+  const bottom = safeBottom - 58;
+  placeGroup(
+    recentChats,
+    (_c, i) => columns[0].x + ((i % 2) * 2 - 1) * Math.min(28, span * 0.03),
+    top + (bottom - top) * 0.28,
+    bottom
+  );
+  if (runningChats.length === 2) {
+    planets.push(buildPlanet(runningChats[0], columns[1].x - span * 0.01, top + (bottom - top) * 0.16));
+    planets.push(buildPlanet(runningChats[1], columns[1].x + span * 0.03, top + (bottom - top) * 0.78));
+  } else {
+    placeGroup(
+      runningChats,
+      (_c, i) => columns[1].x + (i % 2 === 0 ? -span * 0.02 : span * 0.04),
+      top,
+      bottom
+    );
+  }
+  placeGroup(
+    queuedChats,
+    () => left + span * 0.62,
+    top + (bottom - top) * 0.34,
+    top + (bottom - top) * 0.62
+  );
+  placeGroup(
+    needsYouChats,
+    () => left + span * 0.34,
+    top + (bottom - top) * 0.48,
+    top + (bottom - top) * 0.78
+  );
+  placeGroup(
+    failedChats,
+    () => left + span * 0.84,
+    top + (bottom - top) * 0.42,
+    top + (bottom - top) * 0.78
+  );
 
-      // Orbit recursive sub-chats radially outward away from the right Core (or down-left when near left edge)
-      const hasRoomLeft = x - safeLeft > 150;
-      const baseAngle = hasRoomLeft
-        ? y < midY
-          ? Math.PI * 0.86
-          : Math.PI * 1.14
-        : y < midY
-          ? Math.PI * 0.38
-          : -Math.PI * 0.38;
-      placeMoons(p, 1, baseAngle);
-    });
-  });
-
-  // Full all-pairs collision-relaxation pass across ALL planets, moons, AND label bounding boxes!
   const planetById = new Map(planets.map((p) => [p.node.id, p]));
-  const syncMoonLabel = (p: ChatPlanet) => {
-    if (p.ring !== 'moon' || !p.parentChatId) return;
-    const parent = planetById.get(p.parentChatId);
-    if (!parent) return;
-    let next = chooseOutwardLabelPlacement(p.x, p.y, parent.x, parent.y);
-    // Guard against left-edge clipping when a left-oriented moon sits close to the sidebar
-    if (next === 'left' && p.x - p.ringExtentX < safeLeft + 92) {
-      next = p.y <= parent.y ? 'top' : 'bottom';
-    }
-    p.labelPlacement = next;
-  };
+  const minX = left - 8;
+  const maxX = right + 8;
+  const minY = safeTop + 22;
+  const maxY = safeBottom - 36;
 
-  for (let pass = 0; pass < 32; pass++) {
-    for (const p of planets) syncMoonLabel(p);
+  for (let pass = 0; pass < 36; pass++) {
     let movedAny = false;
     for (let i = 0; i < planets.length; i++) {
       const a = planets[i];
@@ -585,11 +498,7 @@ export function computeChatOrbitLayout(
         const dx = a.x - b.x;
         const dy = a.y - b.y;
         const dist = Math.hypot(dx, dy) || 0.01;
-        const isParentChild = a.parentChatId === b.node.id || b.parentChatId === a.node.id;
-        const minCenterDist = isParentChild
-          ? a.ringExtentX + b.ringExtentX + 42
-          : a.ringExtentX + b.ringExtentX + 28;
-
+        const minCenterDist = a.ringExtentX + b.ringExtentX + 28;
         const rectA = planetLabelRect(a);
         const rectB = planetLabelRect(b);
         const labelsHit =
@@ -601,7 +510,6 @@ export function computeChatOrbitLayout(
           movedAny = true;
           let nx = dx / dist;
           let ny = dy / dist;
-          // When horizontally constrained near the left wall and labels collide, separate vertically too!
           if (labelsHit && Math.abs(ny) < 0.45) {
             ny = dy < 0 ? -0.78 : 0.78;
             const len = Math.hypot(nx, ny) || 1;
@@ -609,24 +517,16 @@ export function computeChatOrbitLayout(
             ny /= len;
           }
           const push = dist < minCenterDist ? (minCenterDist - dist) * 0.58 : 18;
-
-          const aIsMoon = a.ring === 'moon';
-          const bIsMoon = b.ring === 'moon';
-          const weightA = aIsMoon && !bIsMoon ? 0.8 : !aIsMoon && bIsMoon ? 0.2 : 0.5;
-          const weightB = 1 - weightA;
-
-          a.x = Math.max(safeLeft + 6, Math.min(edgeX - 62, a.x + nx * push * weightA));
-          a.y = Math.max(safeTop + 18, Math.min(safeBottom - 40, a.y + ny * push * weightA));
-          b.x = Math.max(safeLeft + 6, Math.min(edgeX - 62, b.x - nx * push * weightB));
-          b.y = Math.max(safeTop + 18, Math.min(safeBottom - 40, b.y - ny * push * weightB));
+          a.x = Math.max(minX, Math.min(maxX, a.x + nx * push * 0.5));
+          a.y = Math.max(minY, Math.min(maxY, a.y + ny * push * 0.5));
+          b.x = Math.max(minX, Math.min(maxX, b.x - nx * push * 0.5));
+          b.y = Math.max(minY, Math.min(maxY, b.y - ny * push * 0.5));
         }
       }
     }
     if (!movedAny) break;
   }
-  for (const p of planets) syncMoonLabel(p);
 
-  // Chats at work keep their names first, then the newest; a name that still runs into something waits for the pointer
   const named: Rect[] = [];
   for (const p of [...planets].sort((a, b) => rank(a) - rank(b) || a.node.updatedMinutesAgo - b.node.updatedMinutesAgo)) {
     const label = planetLabelRect(p);
@@ -636,7 +536,6 @@ export function computeChatOrbitLayout(
     if (!p.labelTucked) named.push(label);
   }
 
-  // Links between chats: parent -> sub-chat and shared touched files
   const linkKeys = new Set<string>();
   const links: ChatOrbitLink[] = [];
   const addLink = (fromId: string, toId: string, kind: ChatOrbitLink['kind']) => {
@@ -691,6 +590,7 @@ export function computeChatOrbitLayout(
     height: H,
     core,
     arcs,
+    columns,
     planets,
     links,
     conflicts,

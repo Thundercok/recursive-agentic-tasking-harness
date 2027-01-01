@@ -349,6 +349,9 @@ button:active:not(:disabled) {
 :root[data-theme="light"] .cosmic-canvas text { stroke: #ECEBE6; }
 .orbit-arc { fill: none; stroke: var(--ink); stroke-opacity: .14; stroke-width: 1; transition: stroke-opacity .18s ease, stroke .18s ease; }
 .orbit-arc-label { text-anchor: middle; font-size: 11px; font-weight: 600; letter-spacing: .16em; fill: var(--muted); stroke: none !important; }
+.orbit-col-label { text-anchor: middle; font-size: 11px; font-weight: 600; letter-spacing: .18em; fill: var(--muted); stroke: none !important; }
+.orbit-col-rule { stroke: var(--muted); stroke-opacity: .55; stroke-width: 1; }
+.orbit-col-rule.is-waiting { stroke: var(--accent); stroke-opacity: .9; }
 .orbit-file-hex-badge { fill: var(--bg-subtle); stroke: var(--ink-secondary); stroke-width: 1; stroke-opacity: .6; }
 .orbit-arc.is-core { stroke: var(--ink); stroke-opacity: .16; }
 .orbit-arc.is-chats { stroke: var(--accent); stroke-opacity: .24; stroke-dasharray: 4 5; }

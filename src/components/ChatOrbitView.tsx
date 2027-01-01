@@ -21,8 +21,7 @@ import {
 import { buildChatFileMoons, resolveChatTerritoryIds } from '../engine/chatTerritoryBridge';
 import { buildPlanetWrapRing, type RingStepState } from '../engine/planetRingGeometry';
 import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
-import { liesBack, type WorkNode } from '../engine/workGraph';
-import { SunFiles } from './SunFiles';
+import { formatShortAge, liesBack, type WorkNode } from '../engine/workGraph';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
 
 export interface ChatOrbitViewProps {
@@ -79,12 +78,6 @@ const RING_STEP_STROKE: Record<RingStepState, string> = {
   attn: 'var(--accent)',
 };
 
-const RING_LABEL: Record<'active' | 'recent' | 'earlier', string> = {
-  active: 'ACTIVE',
-  recent: 'RECENT',
-  earlier: 'EARLIER',
-};
-
 function labelCoords(p: ChatPlanet): {
   x: number;
   startY: number;
@@ -92,7 +85,7 @@ function labelCoords(p: ChatPlanet): {
 } {
   const padY = Math.max(p.r, p.ringExtentY) + 15;
   const padX = Math.max(p.r, p.ringExtentX) + 13;
-  const blockH = p.labelLines.length * 14 + 26;
+  const blockH = p.labelLines.length * 14 + 40;
   if (p.labelPlacement === 'left') {
     return { x: -padX, startY: -blockH / 2 + 12, anchor: 'end' };
   }
@@ -199,37 +192,10 @@ export const ChatOrbitView = memo(function ChatOrbitView({
   );
 
   const { core } = layout;
-  const textX = layout.width - room.right - 26;
-  const titleLineH = 29;
-  const titleY = core.cy - (core.titleLines.length * titleLineH) / 2 - 14;
-
-  // The files on the sun lie around its words, below the switch and above the filter
-  const { cx: sunX, cy: sunY, r: sunR } = core;
-  const wide = Math.max(...core.titleLines.map((l) => l.length * 11.5), ...core.statsLines.map((l) => l.length * 6.4));
-  const wordsEnd = titleY + core.titleLines.length * titleLineH + 10 + (core.statsLines.length - 1) * 16;
-  const sunPlaces = useMemo(
-    () => ({
-      sun: { cx: sunX, cy: sunY, r: sunR },
-      view: { left: 0, top: 0, right: layout.width + 240, bottom: layout.height }, // some ground beyond the picture: it comes in on the way to the files
-      use: { left: 0, top: room.top + 26, right: layout.width - 20, bottom: layout.height - room.bottom - 66 },
-      words: { left: textX - wide - 8, top: titleY - 42, right: layout.width, bottom: wordsEnd + 10 },
-    }),
-    [layout.height, layout.width, room.bottom, room.top, sunR, sunX, sunY, textX, titleY, wide, wordsEnd]
-  );
 
   const hovered = hoveredId ? layout.planets.find((p) => p.node.id === hoveredId) ?? null : null;
   const pickedPlanet = pickedChatId ? layout.planets.find((p) => p.node.id === pickedChatId) ?? null : null;
   const activePlanet = hovered ?? pickedPlanet;
-
-  // What lights up: the files of the chat one points at, else of those at work, else, dimly, of the last one that changed any
-  const sunLight = useMemo(() => {
-    const filesOf = (list: ReadonlyArray<{ node: WorkNode }>) => list.flatMap(({ node }) => node.files.map((f) => f.path));
-    if (activePlanet) return { files: filesOf([activePlanet]), bright: true };
-    const working = filesOf(chats.filter(({ node }) => node.status === 'running'));
-    if (working.length > 0) return { files: working, bright: true };
-    const last = chats.filter(({ node }) => node.files.length > 0).sort((a, b) => a.node.updatedMinutesAgo - b.node.updatedMinutesAgo);
-    return { files: filesOf(last.slice(0, 1)), bright: false };
-  }, [activePlanet, chats]);
 
   const activeFileMoons = useMemo(() => {
     if (!activePlanet) return [];
@@ -268,22 +234,22 @@ export const ChatOrbitView = memo(function ChatOrbitView({
         </defs>
         <CosmicStarfield width={layout.width} height={layout.height} count={150} seed={7331} />
 
-        {/* Orbital arcs with quiet astronomical labels */}
+        {/* Three state columns: RECENT, RUNNING, WAITING */}
         <g aria-hidden="true">
-          {layout.arcs.map((arc) => {
-            const labelY = room.top + 22; // above the highest chat
-            const lx = core.cx - Math.sqrt(Math.max(0, arc.radius * arc.radius - (core.cy - labelY) ** 2));
-            return (
-              <g key={arc.id}>
-                <circle cx={core.cx} cy={core.cy} r={arc.radius} className={`orbit-arc${arc.kind === 'active' ? ' is-core' : ''}`} />
-                {arc.named && lx > room.left + 32 && lx < core.edgeX - 32 && (
-                  <text x={lx} y={labelY - 8} className="orbit-arc-label">
-                    {RING_LABEL[arc.kind]}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          {layout.columns.map((col) => (
+            <g key={col.kind}>
+              <text x={col.x} y={col.y} className="orbit-col-label">
+                {col.label}
+              </text>
+              <line
+                x1={col.x - 16}
+                x2={col.x + 16}
+                y1={col.y + 7}
+                y2={col.y + 7}
+                className={`orbit-col-rule${col.kind === 'waiting' ? ' is-waiting' : ''}`}
+              />
+            </g>
+          ))}
         </g>
 
         {/* Real chat-to-chat links: parent->subchat always softly visible; shared-file links illuminate on hover */}
@@ -300,26 +266,6 @@ export const ChatOrbitView = memo(function ChatOrbitView({
               />
             );
           })}
-        </g>
-
-        {/* Right giant Core semicircle — Project identity + live chat summary */}
-        <g>
-          <circle cx={core.cx} cy={core.cy} r={core.r * 1.44} fill="url(#cos-halo-warm)" opacity=".42" aria-hidden="true" />
-          <circle cx={core.cx} cy={core.cy} r={core.r} fill="url(#cos-sun)" />
-          <SunFiles {...sunPlaces} graph={graph} files={sunLight.files} bright={sunLight.bright} onOpenFile={onOpenFile} onOpenPart={(id) => (id && onOpenTerritory ? onOpenTerritory(id) : onOpenFiles?.())} />
-          <text x={textX} y={titleY - 26} className="orbit-sun-back">
-            CHATS
-          </text>
-          {core.titleLines.map((line, i) => (
-            <text key={i} x={textX} y={titleY + i * titleLineH} className="orbit-sun-title">
-              {line}
-            </text>
-          ))}
-          {core.statsLines.map((line, i) => (
-            <text key={line} x={textX} y={titleY + core.titleLines.length * titleLineH + 10 + i * 16} className="orbit-sun-about">
-              {line}
-            </text>
-          ))}
         </g>
 
         {/* Every planet IS a chat — rendered with editorial Saturn-wrap segmented progress rings */}
@@ -540,16 +486,14 @@ export const ChatOrbitView = memo(function ChatOrbitView({
               >
                 {p.statusText}
               </text>
-              {(p.node.needsYouQuestion || p.node.summary) && (
-                <text
-                  x={lbl.x}
-                  y={lbl.startY + p.labelLines.length * lineStep + 14}
-                  style={{ textAnchor: lbl.anchor }}
-                  className={`orbit-label-context${p.node.needsYouQuestion ? ' is-waiting' : ''}`}
-                >
-                  {truncateLabel((p.node.needsYouQuestion || p.node.summary).replace(/\s+/g, ' ').trim(), 31)}
-                </text>
-              )}
+              <text
+                x={lbl.x}
+                y={lbl.startY + p.labelLines.length * lineStep + 14}
+                style={{ textAnchor: lbl.anchor }}
+                className="orbit-label-age"
+              >
+                {formatShortAge(p.node.updatedMinutesAgo)}
+              </text>
             </g>
           );
         })}
@@ -724,7 +668,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
 
       {/* Calm empty state */}
       {layout.planets.length === 0 && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pr-[18%]">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="flex flex-col items-center gap-2 text-center opacity-80">
             <MessageSquarePlus className="h-5 w-5 text-[var(--accent)]" />
             <p className="font-editorial text-[19px] text-[var(--ink-secondary)]">
@@ -740,8 +684,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
       {/* Interactive Harness Popover (pointer-events-auto with 180ms grace delay!) */}
       {!menuOpen && hovered && (() => {
         const cardW = 292;
-        // Not over the sun, where the files of this chat light up now, if there is room on the other side
-        const placeLeft = hovered.x > layout.width - 390 || (hovered.x + hovered.ringExtentX + 18 + cardW > core.edgeX && hovered.x - hovered.ringExtentX - cardW - 18 >= room.left + 12);
+        const placeLeft = hovered.x > layout.width - 390;
         const cardLeft = placeLeft
           ? Math.max(room.left + 12, hovered.x - hovered.ringExtentX - cardW - 18)
           : Math.min(layout.width - cardW - room.right - 12, Math.max(room.left + 12, hovered.x + hovered.ringExtentX + 18));
