@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
+import shutil  # noqa: F401  (tests patch probe.shutil.which)
 import time
 from pathlib import Path
 from typing import Literal
