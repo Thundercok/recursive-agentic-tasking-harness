@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Dark unless the user picks light in Settings; the system's own setting is not used */
+/* Light unless the user picks dark in Settings; the system's own setting is not used */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root {

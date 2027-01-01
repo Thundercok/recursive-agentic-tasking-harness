@@ -28,7 +28,7 @@ export function readLook(storage: Reader): Look {
 }
 
 export function readTheme(storage: Reader): Theme {
-  return read(storage, THEME_KEY) === 'light' ? 'light' : 'dark';
+  return read(storage, THEME_KEY) === 'dark' ? 'dark' : 'light';
 }
 
 /** Draws the page as last chosen. Call before the first render. */
