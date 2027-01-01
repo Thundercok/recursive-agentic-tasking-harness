@@ -32,15 +32,16 @@ def _first_line(data: bytes) -> str:
 
 
 def summary_of(store: ObjectStore, r: Resolved) -> str:
-    """meta.title, else a cached summary (derived fn "summary"), else the first non-empty line, clipped."""
+    """meta.title, else a cached summary (derived fn "summary", a model's before the fallback), else the first non-empty line, clipped."""
     for oid in dict.fromkeys((r.oid, r.base_oid)):
         title = store.info(oid).title
         if title:
             return title[:SUMMARY_CHARS]
     for oid in dict.fromkeys((r.oid, r.base_oid)):
-        out = store.derived_latest("summary", 1, oid)
-        if out:
-            return _first_line(store.get(out))
+        rows = store.derived_all("summary", 1, oid)  # a model's summary before the fallback, newest first
+        rows.sort(key=lambda row: row[0] == "fallback")
+        if rows:
+            return _first_line(store.get(rows[0][2]))
     if r.kind == "tree":
         return f"{len(store.tree_entries(r.oid))} entries"
     if r.kind == "bytes":

@@ -271,6 +271,12 @@ class ObjectStore:
                 return out
         return None
 
+    def derived_all(self, fn: str, fn_version: int, input_oid: str) -> list[tuple[str, dict, str]]:
+        """(model, params, output) of fn/vN over one input, newest first."""
+        rows = self._db.execute("SELECT model, params, output FROM derived WHERE fn=? AND fn_version=? AND inputs=? "
+                                "ORDER BY created DESC, rowid DESC", (fn, fn_version, json.dumps([input_oid])))
+        return [(m, json.loads(p), out) for m, p, out in rows if self.path_of(out).exists()]
+
     # -- refs
 
     def ref_get(self, name: str) -> str | None:
