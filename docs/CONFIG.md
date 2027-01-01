@@ -45,7 +45,14 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_LADDER` | `big` (default) or `small` selects the model ladder profile; `0`/`off` turns it off. | `rat/model_ladder.py` |
 | `RAT_LINKS` | `0` prints file paths as plain text instead of terminal links. | `rat/ui/text.py` |
 | `RAT_LIVE_STEPS` | `1` prints every tool call in the scrollback as it happens. | `rat/ui/dock.py` |
+| `RAT_LOCAL_BACKGROUND` |  | `rat/local_models.py` |
+| `RAT_LOCAL_CLOUD_FALLBACK` |  | `rat/local_models.py` |
+| `RAT_LOCAL_CONTEXT` |  | `rat/local_models.py` |
 | `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/env.ts`, `server/ratDiagnosticsChatCliRoutes.ts` |
+| `RAT_LOCAL_OUTPUT_TOKENS` |  | `rat/local_models.py` |
+| `RAT_LOCAL_SUMMARY_MODEL` |  | `rat/local_models.py` |
+| `RAT_LOCAL_THINK` |  | `rat/local_models.py` |
+| `RAT_LOCAL_TOOLS_MODEL` |  | `rat/local_models.py` |
 | `RAT_LOOP_LIMIT` | Used when `RAT_CLAUDE_LOOP_LIMIT` is not set. | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
 | `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex build task, 20 for ask/plan/architect; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
@@ -71,7 +78,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_ROTATE_TOKENS` | Context size at which a resumed Claude conversation of a chat starts fresh. Default `160000`; `0` never. | `rat/subchat.py` |
 | `RAT_ROUTER` | Learned router mode: `order`, `shadow` (default, logs only) or `learned`. | `rat/learned_router.py` |
 | `RAT_SCOPED_CHECK` | `0` disables narrowing unfiltered test suites to files touched in the turn's diff (default `1`). | `rat/check_finder.py` |
-| `RAT_STATE_DIR` | Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`. | `rat/config.py`, `server/env.ts`, `tools/install_rat.sh` … |
+| `RAT_STATE_DIR` | Folder for rat's state (chats, run log, quota, router). Default `~/.local/state/rat`. | `rat/config.py`, `rat/local_models.py`, `server/env.ts` … |
 | `RAT_STICKY_ROUTING` | `0` lets an unpinned turn leave the lane that holds the chat's conversation. | `rat/routing.py` |
 | `RAT_STUB_MODE` | Web Desk: `1` answers with simulated replies, no agent CLI or API key needed. | `server/stubMode.ts` |
 | `RAT_SUB_ROTATE_TOKENS` | The same for a sub-chat. Default `80000`. | `rat/subchat.py` |
