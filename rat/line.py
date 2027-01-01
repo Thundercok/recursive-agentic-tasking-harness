@@ -194,6 +194,8 @@ def _add_family(job: dict, links: dict[str, dict], above_links: Callable[[Path],
     ended = sum(k["status"] in SETTLED for k in kids)
     if ended < len(kids):
         job.update(state="queued", step="do", note=f"{ended} of {len(kids)} smaller chats done")
+    elif by_agent(link) and link["status"] == "running":  # by a web turn, which `live_turns` does not list
+        job.update(state="running", step="do", note="now")
     elif by_agent(link) and link["status"] == "waiting":
         job.update(state="queued", step="do", note="waits its turn", summary=name_of(link["task"]))
     elif by_agent(link) and link["status"] in ("skipped", "cancelled"):

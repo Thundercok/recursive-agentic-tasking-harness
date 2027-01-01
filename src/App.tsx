@@ -428,10 +428,15 @@ function RatApp() {
         ),
       }));
       setStreamingReply(replyId, 'Starting…');
+      let familySteps = 0;
       const done = await startRepoTurn(request, (view) => {
         const content = view.text || view.note;
         setStreamingReply(replyId, content);
         patchReply({ content });
+        if ((view.familySteps ?? 0) > familySteps) {
+          familySteps = view.familySteps ?? 0;
+          void refreshLineData({ light: true }); // the smaller chats appear and change state while this turn runs
+        }
       });
       if (done.stub) {
         // Without a saved chat this copy is all there is of the step; in a real chat it would stay as if it had been said

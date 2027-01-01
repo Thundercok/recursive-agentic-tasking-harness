@@ -24,6 +24,8 @@ export interface RepoTurnView {
   agent: string;
   /** What it is doing now, until there is text to show. */
   note: string;
+  /** Grows when a smaller chat starts or the chat goes on with their results: the graph has something new to show. */
+  familySteps?: number;
 }
 
 export interface RepoTurnOutcome extends RepoTurnView {
@@ -91,6 +93,11 @@ export async function readRepoTurn(
       if (view.note === WAITING_NOTE) view.note = 'Starting…';
     }
     else if (event === 'queued') view.note = WAITING_NOTE;
+    else if (event === 'family') {
+      const part = `${Number(data.ended ?? 0) + 1} of ${Number(data.total ?? 0)}`;
+      view.text = `${view.text.trimEnd()}\n\n${data.wakes ? '↳ joining the parts…' : `↳ ${text(data.name) || 'smaller chat'} (${part})…`}\n\n`.trimStart();
+      view.familySteps = (view.familySteps ?? 0) + 1;
+    }
     else if (event === 'tool') view.note = `${text(data.verb)} ${text(data.detail)}`.trim() || view.note;
     else if (event === 'error') {
       outcome = { ...view, ok: false, saved: false, error: text(data.error) || 'The turn failed.' };
