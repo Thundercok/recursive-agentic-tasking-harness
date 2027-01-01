@@ -11,7 +11,6 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_ALLOW_ROUTINE_OPUS` | `1` lets unpinned `opus` run on `light`/`routine` Claude turns instead of downgrading to `sonnet`. | `rat/turn_adapter.py` |
 | `RAT_ANTIGRAVITY_BRAIN_DIRS` | Folders with Antigravity transcripts for the quota estimate (`:`-separated), when they are not in the usual places. | `rat/quota_store.py` |
 | `RAT_API_TOKEN` | Web Desk: when set, every `/api` request needs it (`Authorization: Bearer ...`); open the desk once as `http://host:port/#token=<token>`. Set it before `HOST` leaves loopback. | `server/apiToken.ts`, `tools/start_mobile.sh` |
-| `RAT_APP_DIR` | Desktop app build (`tools/build_desktop_app.sh`): where the app is written. Default `/Applications/RAT Desk.app`. | `tools/build_desktop_app.sh` |
 | `RAT_AUTO_ARCHITECT` | `0` disables the automatic Top-Brain Architect -> Workhorse Builder pass on complex unpinned build tasks (default `1`). | `rat/architect.py` |
 | `RAT_AUTO_CONTINUE` | Extra rounds rat runs by itself, on the same conversation, when a turn stops at its cap. Default `1`; `0` turns it off. | `rat/commands/cmd_settings.py`, `rat/turn_flow.py` |
 | `RAT_AUTO_LESSONS` | `0` disables recording and injecting concise lessons from user corrections per project (default `1`). | `rat/repo_memory.py` |
@@ -33,7 +32,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CLI_ENTRY` | Web Desk: a different rat entry point to run instead of `-m rat`. | `server/ratCoreExecutors.ts` |
 | `RAT_CONTEXT_POLICY` | `0` stops rat from starting a fresh agent conversation when resuming the old one would cost more (idle cache, bloated thread). | `rat/context_controller.py` |
 | `RAT_DEBUG` | `1` also prints rat's internal warnings to stderr (they always go to `<state dir>/rat.log`). | `rat/log.py` |
-| `RAT_DESK_PORT` | Desktop app build (`tools/build_desktop_app.sh`): the port its Web Desk listens on. Default `3000`. | `tools/build_desktop_app.sh`, `tools/restart_desktop.sh` |
+| `RAT_DESK_PORT` | Desktop app build (`tools/build_desktop_app.sh`): the port its Web Desk listens on. Default `3000`. | `tools/restart_desktop.sh` |
 | `RAT_DESK_WORKER` | Web Desk: `0` runs every short route in a new Python process instead of the long-lived `python -m rat.desk --serve` workers. | `server/deskWorker.ts` |
 | `RAT_DESK_WORKERS` | Web Desk: how many long-lived route workers run at once. Default `2` (at most 8). | `server/deskWorker.ts` |
 | `RAT_ESCALATE_CHECK` | `0`: when the fix turn fails the check too, do not try once more on another lane. | `rat/turn_flow.py` |
