@@ -1,12 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Eye } from 'lucide-react';
+import { BookOpen, Eye, Search, X, ChevronRight } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
-import { ROOT, buildHexTree, cut, layLevel, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
+import { ROOT, buildHexTree, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
 import { getSampleFileInsides } from '../engine/sampleRepoGraph';
 import { repoGraphs } from '../engine/repoGraphSource';
 import { useProjectRepoGraph, useRepoGraphState } from '../engine/useProjectRepoGraph';
 import type { WorkNode } from '../engine/workGraph';
-import { HexScene, warmth, type HexHeatmapMode, type HexHoverInfo, type Room } from './hexScene';
+import { HexScene, type HexHeatmapMode, type HexHoverInfo, type Room } from './hexScene';
 
 interface HexMapProps {
   project: string;
@@ -78,6 +78,7 @@ export const HexMap = memo(function HexMap({
   const [files, setFiles] = useState<Record<string, readonly InsideFile[]>>(() => insides.get(project) ?? {});
   const [focus, setFocus] = useState(ROOT);
   const [hoverInfo, setHoverInfo] = useState<HexHoverInfo | null>(null);
+  const [query, setQuery] = useState('');
   const [heatmapMode, setHeatmapMode] = useState<HexHeatmapMode>('recency');
   const calls = useRef({ onFocus, onPick, onOpenChat, onReady, onResolveConflict });
   calls.current = { onFocus, onPick, onOpenChat, onReady, onResolveConflict };
@@ -175,9 +176,19 @@ export const HexMap = memo(function HexMap({
 
   // What is inside a file is read when somebody goes into it
   const path = useMemo(() => pathTo(tree, focus), [focus, tree]);
-  const deep = path.length > 1;
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return [...tree.values()].filter(n => (n.kind === 'file' || n.kind === 'part') && n.id.slice(n.id.indexOf(':') + 1).toLowerCase().includes(q)).slice(0, 15);
+  }, [query, tree]);
+  const legend = {
+    recency: ['var(--accent)', 'Recent change', 'Older / unknown'],
+    files: ['#829fce', 'More files', 'Fewer files'],
+    churn: ['#E0A24E', 'More lines changed', 'No recorded changes'],
+    chats: ['#D97757', 'More active chats', 'No active chats'],
+  }[heatmapMode];
   // Below the map stands the row of colour buttons: nothing may lie behind it, or it cannot be clicked
-  useEffect(() => sceneRef.current?.setRoom({ ...room, top: room.top + (deep ? 44 : 0), bottom: room.bottom + 40 }), [deep, room]);
+  useEffect(() => sceneRef.current?.setRoom({ ...room, top: room.top + 84, bottom: room.bottom + 42 }), [room]);
   const file = path.find((n) => n.kind === 'file')?.id.slice('file:'.length);
   useEffect(() => {
     if (!file || files[file]) return;
@@ -253,13 +264,37 @@ export const HexMap = memo(function HexMap({
         </div>
       )}
 
-      <HexTrail tree={tree} path={path} left={room.left} onGo={(id) => void sceneRef.current?.go(id)} />
+      <div className="rat-files-toolbar absolute z-20" style={{left: room.left, right: room.right, top: room.top}}>
+        <div className="flex min-w-0 items-center gap-2">
+          <nav aria-label="Files location" data-testid="hex-trail" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            {path.map((n, i) => <div key={n.id} className="flex shrink-0 items-center gap-1">
+              {i > 0 && <ChevronRight size={12} className="text-[var(--muted)]"/>}
+              <button type="button" title={n.label} aria-current={i === path.length - 1 ? 'location' : undefined} className="max-w-[180px] truncate rounded px-1.5 py-1 text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] aria-[current=location]:font-semibold aria-[current=location]:text-[var(--ink)]" onClick={() => void sceneRef.current?.go(n.id)}>{i === 0 ? 'Files' : n.label}</button>
+            </div>)}
+          </nav>
+          <div className="relative flex w-[min(240px,45%)] shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2">
+            <Search size={14} className="shrink-0 text-[var(--muted)]"/>
+            <input aria-label="Find file or folder" placeholder="Find file or folder…" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQuery(''); } }} className="w-full min-w-0 bg-transparent py-1.5 text-xs outline-none"/>
+            {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')}><X size={13}/></button>}
+            {query.trim() && <div className="absolute right-0 top-full mt-1 max-h-[44vh] w-[min(340px,75vw)] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg)] p-1 shadow-xl">
+              {results.length ? results.map(n => <button type="button" key={n.id} onClick={() => { void sceneRef.current?.go(n.id); setQuery(''); }} className="block w-full rounded px-2 py-2 text-left hover:bg-[var(--bg-hover)]">
+                <div className="truncate text-xs text-[var(--ink)]">{n.label}</div><div className="truncate text-[11px] text-[var(--muted)]">{n.id.slice(n.id.indexOf(':') + 1)}</div>
+              </button>) : <div className="p-2 text-xs text-[var(--muted)]">No matching paths</div>}
+            </div>}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--ink-secondary)]">
+          <span>Cluster = folder · tile = item or group</span>
+          <span className="inline-flex items-center gap-1"><span className="h-2 w-9 rounded-sm" style={{background: `linear-gradient(90deg, var(--bg-subtle), ${legend[0]})`}}/>{legend[2]} → {legend[1]}</span>
+          <span>→ imports</span><span className="text-[var(--warning)]">! shared edits</span><span><span style={{color:"#F5F5F2"}}>●</span> running · <span style={{color:"#D97757"}}>●</span> needs you · <span style={{color:"#E06C65"}}>●</span> failed · <span style={{color:"#6FB592"}}>●</span> done</span>
+        </div>
+      </div>
 
       {/* Live readout for hovered chat pin, static import dependencies, or full territory description */}
       {hoverInfo?.shared ? (
         <div
           data-testid="hex-shared-readout"
-          style={{ left: room.left, bottom: room.bottom + 14 }}
+          style={{ left: room.left, bottom: room.bottom + 44 }}
           className="orbit-hover-card pointer-events-none absolute z-20 max-w-[380px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
@@ -273,7 +308,7 @@ export const HexMap = memo(function HexMap({
       ) : hoverInfo?.isChatPin ? (
         <div
           data-testid="hex-chat-pin-readout"
-          style={{ left: room.left, bottom: room.bottom + 14 }}
+          style={{ left: room.left, bottom: room.bottom + 44 }}
           className="orbit-hover-card pointer-events-none absolute z-20 max-w-[320px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="flex items-center gap-2">
@@ -292,7 +327,7 @@ export const HexMap = memo(function HexMap({
       ) : hoverInfo && (hoverInfo.outgoing.length > 0 || hoverInfo.incoming.length > 0 || hoverInfo.node.about) ? (
         <div
           data-testid="hex-link-readout"
-          style={{ left: room.left, bottom: room.bottom + 14 }}
+          style={{ left: room.left, bottom: room.bottom + 44 }}
           className="orbit-hover-card pointer-events-none absolute z-20 max-w-[340px] rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[12.5px] shadow-xl"
         >
           <div className="flex items-center justify-between gap-3">
@@ -338,7 +373,7 @@ export const HexMap = memo(function HexMap({
 
       {/* What the open part or file says about itself; a file can be looked at whole */}
       {here && here.kind !== 'chat' && (onReadNode || onPreviewFile) && (
-        <div style={{ left: room.left, top: Math.max(96, room.top + 36) }} className="absolute z-20 flex items-center gap-1.5">
+        <div style={{ left: room.left, top: room.top + 58 }} className="absolute z-20 flex items-center gap-1.5">
           {onReadNode && (here.kind === 'part' || here.kind === 'file') && (
             <button
               type="button"
@@ -397,68 +432,3 @@ export const HexMap = memo(function HexMap({
     </div>
   );
 });
-
-const W = 104;
-const H = 68;
-const GAP = 30;
-
-/** The maps one is inside of, each opened out of a hexagon of the one before it. */
-function HexTrail({ tree, path, left, onGo }: { tree: HexTree; path: readonly HexNode[]; left: number; onGo: (id: string) => void }) {
-  const shown = path.slice(-5);
-  const maps = useMemo(
-    () =>
-      shown.map((n, i) => {
-        const boxes = layLevel(tree, n.id);
-        const xs = boxes.flatMap((b) => [b.box.left, b.box.left + b.box.width]);
-        const ys = boxes.flatMap((b) => [b.box.top, b.box.top + b.box.height]);
-        const [l, t, r, b] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-        const k = Math.min((W - 14) / (r - l), (H - 14) / (b - t));
-        const dots = boxes.map((o) => ({ id: o.node.id, x: W / 2 + (o.x - (l + r) / 2) * k, y: H / 2 + (o.y - (t + b) / 2) * k, on: warmth(o.node.at), hub: o.hub, chat: o.node.kind === 'chat' }));
-        return { n, dots, next: dots.find((d) => d.id === shown[i + 1]?.id) ?? dots.find((d) => shown[i + 1] && pathTo(tree, d.id).some((a) => a.id === shown[i + 1].id)) };
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [path, tree]
-  );
-  if (path.length < 2) return null;
-  const at = (i: number) => i * (W + GAP);
-  return (
-    <nav aria-label="Where you are" data-testid="hex-trail" style={{ left }} className="absolute top-[54px] z-20">
-      <svg width={at(maps.length) - GAP} height={H + 20} className="block overflow-visible">
-        {maps.map(({ n, dots, next }, i) => (
-          <g key={n.id} transform={`translate(${at(i)} 0)`}>
-            {next && <path d={`M${next.x} ${next.y - 4}L${W + GAP} 0V${H}L${next.x} ${next.y + 4}Z`} className="hex-beam" />}
-            <g
-              role="button"
-              tabIndex={0}
-              aria-label={`Go to ${n.label}`}
-              aria-current={i === maps.length - 1 ? 'location' : undefined}
-              className={`hex-mini-map${i === maps.length - 1 ? ' here' : ''}`}
-              onClick={() => onGo(n.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onGo(n.id);
-                }
-              }}
-            >
-              <rect width={W} height={H} rx={8} />
-              {dots.map((d) => (
-                <path key={d.id} d={dot(d.x, d.y, d.hub ? 4.4 : 3.2)} fill={d.chat ? 'var(--ink-secondary)' : 'var(--accent)'} fillOpacity={d.hub ? 1 : 0.25 + 0.6 * d.on} />
-              ))}
-              {next && <path d={dot(next.x, next.y, 6)} className="hex-here" />}
-              {/* The one that is open has its name over the map */}
-              {i < maps.length - 1 && (
-                <text x={W / 2} y={H + 15}>
-                  {cut(n.label, 16)}
-                </text>
-              )}
-            </g>
-          </g>
-        ))}
-      </svg>
-    </nav>
-  );
-}
-
-const dot = (x: number, y: number, r: number): string =>
-  `M${Array.from({ length: 6 }, (_, i) => `${(x + r * Math.cos(-Math.PI / 2 + (i * Math.PI) / 3)).toFixed(1)} ${(y + r * Math.sin(-Math.PI / 2 + (i * Math.PI) / 3)).toFixed(1)}`).join('L')}Z`;

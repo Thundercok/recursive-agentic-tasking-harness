@@ -1932,9 +1932,11 @@ export function buildWorkGraphWorkspace(params: {
             );
           }
           if (sMatch.loopPath?.length) mapped.loopPath = sMatch.loopPath;
-          if (sMatch.status === 'failed') mapped.status = 'red';
-          else if (sMatch.status === 'stopped') Object.assign(mapped, CUT_OFF);
-          else if (sMatch.status === 'proven') mapped.status = 'proven';
+          if (mapped.status !== 'running' && mapped.status !== 'queued') {
+            if (sMatch.status === 'failed') mapped.status = 'red';
+            else if (sMatch.status === 'stopped') Object.assign(mapped, CUT_OFF);
+            else if (sMatch.status === 'proven') mapped.status = 'proven';
+          }
           if (sMatch.needsYouQuestion && !mapped.needsYouQuestion) {
             mapped.needsYouQuestion = sMatch.needsYouQuestion;
           }
@@ -2491,12 +2493,12 @@ export function classifyRepoAntiClutter(params: {
       continue;
     }
     const rec = stateItems[key];
-    const visibility: ItemVisibility = rec?.visibility ?? defaultVisibilityForNode(node);
+    const visibility: ItemVisibility = node.status === 'running' && !node.source ? 'active' : rec?.visibility ?? defaultVisibilityForNode(node);
     const workStatus: ItemWorkStatus = rec?.work_status ?? defaultWorkStatusForNode(node);
 
     if (visibility === 'active') {
       const effectiveNode: WorkNode =
-        workStatus === 'done' && !isSettledStatus(node.status)
+        workStatus === 'done' && node.status !== 'running' && node.status !== 'queued' && !isSettledStatus(node.status)
           ? { ...node, status: 'done', step: 'you', needsYouQuestion: undefined }
           : node;
       foregroundNodes.push(effectiveNode);

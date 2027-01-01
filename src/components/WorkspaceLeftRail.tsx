@@ -1,4 +1,4 @@
-import { memo, type HTMLAttributes, type MouseEvent } from 'react';
+import { memo, useEffect, useRef, type HTMLAttributes, type MouseEvent } from 'react';
 import { PanelLeftClose } from 'lucide-react';
 import { type TreeItem, type TreeRow } from '../engine/chatTree';
 import type { UsagePool } from '../engine/usage';
@@ -80,7 +80,7 @@ export interface WorkspaceLeftRailProps {
   onOpenProjectPicker: () => void;
 
   // Archived list
-  olderArchiveEntries: readonly Pick<ArchiveEntryRecord, 'key' | 'title' | 'source'>[];
+  olderArchiveEntries: readonly (Pick<ArchiveEntryRecord, 'key' | 'title' | 'source'> & { repoId: string })[];
   /** The label of "Load more" while the archive has pages not read yet; null hides it. */
   archiveLoadMore?: string | null;
   archiveLoadingMore?: boolean;
@@ -198,7 +198,7 @@ const RailBody = memo(function RailBody({
           onClick={onToggleSidebar}
           title="Hide the sidebar (⌘B)"
           aria-label="Hide the sidebar"
-          className="hidden h-6 w-6 items-center justify-center rounded-[5px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] md:flex cursor-pointer"
+          className="flex h-8 w-8 items-center justify-center rounded-[5px] text-[var(--muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
         >
           <PanelLeftClose className="h-3.5 w-3.5" />
         </button>
@@ -303,29 +303,37 @@ const RailBody = memo(function RailBody({
 
       {/* Waiting on you count + Untangle */}
       {waitingItems.length > 0 && (
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border)]/60 px-2 pb-1.5 text-[11px] font-medium">
+        <div className="border-b border-[var(--warning)]/30 px-2 pb-2 pt-1.5">
           <button
             type="button"
             data-testid="rail-waiting-next"
-            title={waitingItems.map((w) => w.node.title).join('\n')}
+            title={waitingItems.find((w) => w.node.id === inspectedNodeId)?.node.title ?? waitingItems[0].node.title}
             onClick={() => {
               const at = waitingItems.findIndex((w) => w.node.id === inspectedNodeId);
-              onOpenTriageItem(waitingItems[(at + 1) % waitingItems.length]);
+              onOpenTriageItem(waitingItems[at >= 0 ? (at + 1) % waitingItems.length : 0]);
             }}
-            className="flex min-w-0 items-center gap-1.5 rounded-[6px] px-2 py-1 text-[12.5px] text-[var(--ink)] hover:bg-[var(--bg-hover)]/60 cursor-pointer"
+            className="flex w-full min-w-0 items-center gap-2 rounded-[7px] border border-[var(--warning)]/25 bg-[var(--warning)]/8 px-2.5 py-2 text-left hover:bg-[var(--warning)]/12 cursor-pointer"
           >
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-            {waitingItems.length} waiting on you
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[10px] font-semibold uppercase tracking-wide text-[var(--warning)]">Needs you · {waitingItems.length} across projects</span>
+              <span className="block truncate text-[12px] font-medium text-[var(--ink)]">
+                {waitingItems.find((w) => w.node.id === inspectedNodeId)?.node.title ?? waitingItems[0].node.title}
+              </span>
+            </span>
+            <span className="shrink-0 text-[var(--warning)]" aria-hidden="true">›</span>
           </button>
-          <button
-            type="button"
-            data-testid="rail-triage-btn"
-            title="Write a message that asks what to clear first (Alt+N)"
-            onClick={onUntangleGraph}
-            className="whitespace-nowrap px-1.5 text-[var(--accent)] hover:underline cursor-pointer"
-          >
-            Untangle
-          </button>
+          {waitingItems.length > 1 && (
+            <button
+              type="button"
+              data-testid="rail-triage-btn"
+              title="Ask the agent to help prioritize these questions (Alt+N)"
+              onClick={onUntangleGraph}
+              className="mt-1 w-full px-1 text-left text-[10.5px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
+            >
+              Need help prioritizing? Untangle the queue
+            </button>
+          )}
         </div>
       )}
 
@@ -400,6 +408,7 @@ const RailBody = memo(function RailBody({
               <button
                 type="button"
                 data-testid="rail-archived-toggle"
+                aria-expanded={showArchivedChats}
                 onClick={onToggleArchivedChats}
                 className="flex w-full items-center justify-between rounded-[6px] px-2 py-1 text-left text-[11px] font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
               >
@@ -413,11 +422,11 @@ const RailBody = memo(function RailBody({
                     <button
                       key={entry.key}
                       type="button"
-                      title={`${entry.source} · ${entry.title}`}
+                      title={`${entry.repoId} · ${entry.source} · ${entry.title}`}
                       onClick={() => onOpenArchivedEntry(entry.key)}
                       className="flex w-full items-center justify-between gap-1.5 rounded-[5px] px-1.5 py-1 text-left text-[12.5px] text-[var(--muted)] hover:bg-[var(--bg-hover)]/60 hover:text-[var(--ink)] cursor-pointer"
                     >
-                      <span className="min-w-0 flex-1 truncate">{entry.title || entry.key}</span>
+                      <span className="min-w-0 flex-1"><span className="block truncate">{entry.title || entry.key}</span><span className="block truncate text-[10px]">{entry.repoId}</span></span>
                       <span className="shrink-0 font-mono text-[11px] uppercase text-[var(--muted)]">
                         {entry.key.includes('antigravity:')
                           ? 'agy'
@@ -446,7 +455,7 @@ const RailBody = memo(function RailBody({
       </nav>
 
       {/* Bottom of Rail: Quota + Binned + Controls (merged Harness stats) + Settings */}
-      <div className="relative shrink-0 border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12.5px]">
+      <div className="relative shrink-0 max-h-[40%] overflow-y-auto border-t border-[var(--border)] px-2 py-2 space-y-1 text-[12.5px]">
         <UsageCard pools={usage} activePool={activePool} onRefresh={onRefreshUsage} />
 
         {binnedItems.length > 0 && (
@@ -466,7 +475,7 @@ const RailBody = memo(function RailBody({
                 role="dialog"
                 aria-label="Binned items recovery"
                 data-testid="rail-binned-popover"
-                className="absolute bottom-9 left-0 z-40 w-[276px] rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[12.5px] text-[var(--ink)] shadow-[0_6px_20px_rgba(20,20,19,0.12)]"
+                className="relative z-40 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[12.5px] text-[var(--ink)] shadow-[0_6px_20px_rgba(20,20,19,0.12)]"
               >
                 <div className="mb-1.5 flex items-center justify-between border-b border-[var(--border)]/70 pb-1">
                   <span className="font-mono text-[11px] uppercase tracking-wide text-[var(--muted)]">
@@ -543,19 +552,24 @@ export const WorkspaceLeftRail = memo(function WorkspaceLeftRail({
   onCloseMobile,
   ...rest
 }: WorkspaceLeftRailProps) {
+  const drawerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (mobileOpen) drawerRef.current?.querySelector<HTMLElement>('button')?.focus({preventScroll: true});
+  }, [mobileOpen]);
   if (mobileOpen) {
     return (
       <div
+        ref={drawerRef}
         role="dialog"
         aria-modal="true"
         aria-label="Repositories navigation"
-        className="fixed inset-0 z-40 flex bg-black/35 md:hidden"
+        className="absolute inset-0 z-50 flex bg-black/35 md:hidden"
         onClick={(e) => {
           if (e.target === e.currentTarget) onCloseMobile?.();
         }}
       >
         <div className="h-full">
-          <RailBody {...rest} />
+          <RailBody {...rest} onToggleSidebar={() => onCloseMobile?.()} />
         </div>
       </div>
     );

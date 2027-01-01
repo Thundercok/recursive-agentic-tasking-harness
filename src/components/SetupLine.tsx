@@ -39,12 +39,14 @@ export const SetupLine = memo(function SetupLine({ setup, onNextMode, onChange, 
         </span>{' '}
         <span className="text-[var(--muted)]">{text.allows}</span>
       </Part>
-      <Part onClick={onChange} testId="setup-agent" title={onChange ? 'Change agent, model or effort' : 'This chat’s agent'}>
-        {text.agent}
+      <Part onClick={onChange} testId="setup-agent" title={onChange ? 'Choose agent, model or effort' : 'This chat’s agent'}>
+        <span>{text.agent}</span>
+        {onChange && <span className="ml-1 text-[10px] text-[var(--muted)]" aria-hidden="true">▾</span>}
       </Part>
       {onPickModel && (
-        <Part onClick={onPickModel} testId="setup-model" title={setup.model ? `Model: ${setup.model}` : 'Choose a model'}>
-          {setup.model ? modelStem(setup.model) : 'default model'}
+        <Part onClick={onPickModel} testId="setup-model" title={setup.model ? `Model: ${setup.model}` : setup.agent && setup.agent !== 'auto' ? 'Use this lane’s configured default model' : 'RAT chooses a model for each task'}>
+          <span>{setup.model ? (setup.agent?.startsWith('agy-') ? modelStem(setup.model) : setup.model) : setup.agent && setup.agent !== 'auto' ? 'lane default' : 'auto model'}</span>
+          <span className="ml-1 text-[10px] text-[var(--muted)]" aria-hidden="true">▾</span>
         </Part>
       )}
     </div>

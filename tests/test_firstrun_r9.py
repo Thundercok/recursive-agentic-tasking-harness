@@ -321,13 +321,13 @@ def test_install_hint_names_what_rat_order_routes_to(tmp_path: Path, order: str,
     assert wrong not in hint
 
 
-def test_codex_in_rat_order_is_reported_as_a_placeholder(tmp_path: Path, monkeypatch):
+def test_codex_in_rat_order_is_kept(tmp_path: Path, monkeypatch):
     from rat.config import load_config
 
     monkeypatch.setenv("RAT_ORDER", "codex,claude")
     cfg = load_config()
-    assert cfg.default_order == ("claude",)
-    assert any("codex" in w and "placeholder" in w for w in cfg.warnings)
+    assert cfg.default_order == ("codex", "claude")
+    assert not any("codex" in w for w in cfg.warnings)
 
 
 @POSIX

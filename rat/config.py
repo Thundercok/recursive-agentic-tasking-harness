@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from rat.lanes import LANES, canonical
+from rat.lanes import DEFAULT_LOCAL_MODEL, LANES, canonical
 
 # Lanes probed on PATH. agy-cheap is left out: it runs on the agy binary and routing checks agy for it.
 RUNTIME_BINARIES: dict[str, str] = {ln.name: ln.binary for ln in LANES if ln.name != "agy-cheap"}
@@ -42,7 +42,7 @@ class WakeupConfig:
     chat_token_cap: int = DEFAULT_CHAT_TOKEN_CAP
     quota_floor_pct: int = DEFAULT_QUOTA_FLOOR_PCT
     default_order: tuple[str, ...] = DEFAULT_ORDER
-    local_model: str = "qwen3:4b-instruct"
+    local_model: str = DEFAULT_LOCAL_MODEL
     default_timeout: float = 300.0
     auto_triage: bool = True
     warnings: tuple[str, ...] = field(default=(), compare=False)  # settings rat could not use, in plain words
@@ -180,8 +180,6 @@ def load_config() -> WakeupConfig:
                 continue
             if name not in known:
                 unknown.append(raw.strip())
-            elif name == "codex":
-                warnings.append(f"{order_var}: codex is a placeholder lane that can't run tasks yet; left out of the order.")
             elif name not in picked:
                 picked.append(name)
         lanes = ", ".join(sorted(known))
@@ -212,7 +210,7 @@ def load_config() -> WakeupConfig:
         elif low not in _ON:
             warnings.append(f"{triage_var}={triage_env!r} is not on or off (1/0, true/false, yes/no); leaving it on.")
 
-    local_model = _setting("RAT_LOCAL_MODEL", "WAKEUP_LOCAL_MODEL")[0] or "qwen3:4b-instruct"
+    local_model = _setting("RAT_LOCAL_MODEL", "WAKEUP_LOCAL_MODEL")[0] or DEFAULT_LOCAL_MODEL
 
     return WakeupConfig(
         state_dir=state_dir,

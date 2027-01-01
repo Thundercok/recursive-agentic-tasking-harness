@@ -91,7 +91,11 @@ test('an empty limit is said before sending, with an agent that still has turns'
     other: { agent: 'agy-gemini', name: 'Antigravity · Gemini' },
   });
   assert.equal(outOfTurns([dry, opus], 'claude', now)?.other, null);
-  assert.equal(outOfTurns([dry, gemini], 'agy-cheap', now), null);
+  assert.deepEqual(outOfTurns([dry, gemini], 'agy-cheap', now), {
+    text: 'Antigravity · Gemini is low · 7% left in its tightest window · back at 23:00',
+    other: null,
+  });
+  assert.equal(outOfTurns([pool({ status: 'ok', nowPct: 70 })], 'claude', now), null);
   assert.equal(outOfTurns([dry], 'auto', now), null); // RAT picks one that has turns
   assert.equal(outOfTurns([dry], 'ollama', now), null);
   assert.equal(outOfTurns(null, 'claude', now), null);

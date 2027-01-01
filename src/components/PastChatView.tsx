@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { ESCAPE_PRIORITY } from '../engine/escapeStack';
 import { agentName } from '../engine/turnSetup';
+import { formatTokenCount } from '../engine/uiDisplay';
 import type { RawLogEntry } from '../engine/workGraph';
 import { useEscapeLayer } from '../hooks/useEscapeLayer';
 import { MarkdownPreview } from './MarkdownPreview';
@@ -26,6 +27,7 @@ interface PastChatViewProps {
   olderTurns?: number;
   loadingOlder?: boolean;
   onLoadOlder?: () => void;
+  inactive?: boolean;
 }
 
 /** A chat that is over, to read: it looks like an open one, and opens at its end. */
@@ -43,6 +45,7 @@ export function PastChatView({
   olderTurns = 0,
   loadingOlder = false,
   onLoadOlder,
+  inactive,
 }: PastChatViewProps) {
   useEscapeLayer(true, ESCAPE_PRIORITY.pastChat, onClose);
   const box = useRef<HTMLDivElement>(null);
@@ -74,11 +77,12 @@ export function PastChatView({
   return (
     <aside
       aria-label={`Past chat ${title}`}
+      inert={inactive}
       data-testid="past-chat"
       style={style}
-      className="fixed inset-x-0 top-0 z-30 flex flex-col rounded-b-[12px] border border-t-0 border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[0_6px_22px_rgba(20,20,19,0.08)]"
+      className="absolute left-1/2 top-4 bottom-4 z-30 flex w-[calc(100%-2rem)] max-w-[960px] -translate-x-1/2 flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_96%,transparent)] text-[var(--ink)] shadow-[0_20px_60px_rgba(0,0,0,0.34)] backdrop-blur-xl sm:top-8 sm:bottom-8"
     >
-      <div className="flex items-start justify-between gap-3 px-5 pt-3 pb-2.5">
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border)]/80 px-4 py-3 sm:px-5">
         <div className="min-w-0">
           <h2 className="truncate text-[14px] font-medium">{title}</h2>
           <p className="mt-0.5 font-mono text-[11px] text-[var(--muted)]">{about}</p>
@@ -90,11 +94,12 @@ export function PastChatView({
           </button>
         </div>
       </div>
-      <div ref={box} className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 pb-5 text-[14px] leading-relaxed [scrollbar-width:thin]">
+      <div ref={box} className="rat-thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div className="mx-auto w-full max-w-[760px] space-y-3.5 text-[14px] leading-relaxed">
         {files.length > 0 && (
-          <details className="text-[12.5px] text-[var(--muted)]">
+          <details className="mb-4 border-b border-[var(--border)]/70 pb-3 text-[12px] text-[var(--muted)]">
             <summary className="cursor-pointer hover:text-[var(--ink)]">
-              {files.length} file{files.length === 1 ? '' : 's'}
+              Files · {files.length}
             </summary>
             <ul className="mt-1.5 space-y-0.5 font-mono text-[12.5px]">
               {files.map((f) => (
@@ -106,19 +111,29 @@ export function PastChatView({
         {olderTurns > 0 && onLoadOlder && messages.length > 0 && (
           <OlderTurnsButton olderTurns={olderTurns} loading={loadingOlder} onClick={handleLoadOlder} />
         )}
-        {messages.map((m) =>
-          m.role === 'user' ? (
-            <div key={m.id} className="ml-auto w-fit max-w-[82%] rounded-[16px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2">
-              <MarkdownPreview content={m.content} />
+        {messages.map((m) => {
+          const isUser = m.role === 'user';
+          return (
+            <div key={m.id} className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}>
+              <div className={`w-fit max-w-[88%] rounded-[14px] border px-3.5 py-2.5 ${isUser ? 'rounded-br-[4px] border-[var(--border)] bg-[var(--bg-subtle)]' : 'rounded-tl-[4px] border-[var(--border)] bg-[var(--bg)]'}`}>
+                {!isUser && (
+                  <div className="mb-1.5 flex items-center gap-2 border-b border-[var(--border)]/70 pb-1.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-[var(--muted)]">
+                    <span className="font-semibold text-[var(--accent)]">{agentName(m.agent || agent)}</span>
+                    {formatTokenCount(m.tokens) && <span>· {formatTokenCount(m.tokens)} tok</span>}
+                    {typeof m.checkPassed === 'boolean' && (
+                      <span className={m.checkPassed ? 'text-[var(--ok)]' : 'text-[var(--danger)]'}>
+                        · verification {m.checkPassed ? 'passed' : 'failed'}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <MarkdownPreview content={m.content} />
+              </div>
             </div>
-          ) : (
-            <div key={m.id} className="mr-auto max-w-[88%] rounded-[16px] rounded-tl-[4px] border border-[var(--accent)]/30 px-3.5 py-2">
-              <div className="mb-0.5 font-mono text-[11px] font-semibold tracking-[0.12em] text-[var(--accent)] uppercase">{agentName(m.agent || agent)}</div>
-              <MarkdownPreview content={m.content} />
-            </div>
-          )
-        )}
+          );
+        })}
         {messages.length === 0 && (text ? <MarkdownPreview content={text} /> : <p className="text-[12.5px] text-[var(--muted)]">{empty}</p>)}
+        </div>
       </div>
     </aside>
   );

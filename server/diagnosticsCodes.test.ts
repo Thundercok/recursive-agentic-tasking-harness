@@ -32,10 +32,10 @@ test('/api/rat-core/raw: a task id with no raw log answers 404, not 200', async 
 // An unknown agent used to get agy-claude's model list back, labelled agy-claude, with 200.
 test('/api/rat-core/models: an unknown agent is a 400 that lists the known ones', async (t) => {
   const { base, seen } = await serve(t, { ok: true, models: [] });
-  const res = await fetch(`${base}/api/rat-core/models?agent=codex`);
+  const res = await fetch(`${base}/api/rat-core/models?agent=unknown-lane`);
   assert.equal(res.status, 400);
   const body = (await res.json()) as { error: string };
-  assert.match(body.error, /codex/);
+  assert.match(body.error, /unknown-lane/);
   assert.match(body.error, /agy-claude/);
   assert.equal(seen.length, 0, 'rat must not be asked about an agent it does not have');
 

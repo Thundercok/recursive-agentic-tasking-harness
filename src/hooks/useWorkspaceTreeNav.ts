@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type Dispatch, type MouseEvent as ReactMouseEvent, type SetStateAction } from 'react';
 import { apiFetch } from '../engine/apiToken';
-import { chatItems, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
+import { chatItems, findTreeItem, RECENT_MINUTES, treeRows, type TreeChat, type TreeItem } from '../engine/chatTree';
 import { pushWikiTarget, type WikiHistoryState } from '../engine/fieldNotes';
 import { planProjectRemoval, removeProjectConfirmText, removeProjectToast } from '../engine/projectRemoval';
 import {
@@ -45,6 +45,8 @@ export interface UseWorkspaceTreeNavOptions {
   workspace: WorkGraphWorkspaceData;
   activeRepoId: string;
   inspectedNode: WorkNode | null;
+  inspectedShelvedKey: string | null;
+  unpickedRepoIds: ReadonlySet<string>;
   isHomeOpen: boolean;
   classifiedByRepo: ReadonlyMap<string, RepoAntiClutterResult>;
   liveAvailable: boolean;
@@ -86,6 +88,7 @@ export interface UseWorkspaceTreeNavOptions {
   markUndoBarrier: () => void;
   handleRunSlashCommand: (rawCmd: string) => void | Promise<void>;
   handleSmartHandoff: (node: WorkNode) => void | Promise<void>;
+  onSendToProject: (node: WorkNode) => void;
   showToast: (text: string) => void;
 }
 
@@ -93,6 +96,8 @@ export function useWorkspaceTreeNav({
   workspace,
   activeRepoId,
   inspectedNode,
+  inspectedShelvedKey,
+  unpickedRepoIds,
   isHomeOpen,
   classifiedByRepo,
   liveAvailable,
@@ -128,6 +133,7 @@ export function useWorkspaceTreeNav({
   markUndoBarrier,
   handleRunSlashCommand,
   handleSmartHandoff,
+  onSendToProject,
   showToast,
 }: UseWorkspaceTreeNavOptions) {
   const [flippedRows, setFlippedRows] = useState<Set<string>>(
@@ -141,7 +147,7 @@ export function useWorkspaceTreeNav({
     let quietCount = 0;
 
     const projectRepos = workspace.repos
-      .filter((r) => r.repoId !== '_inbox' && r.repoId !== 'Github')
+      .filter((r) => r.repoId !== '_inbox' && r.repoId !== 'Github' && !unpickedRepoIds.has(r.repoId))
       .filter((r) => showHiddenRepos || !hiddenRepos.includes(r.repoId));
 
     const ordered = [...projectRepos].sort((a, b) => {
@@ -167,7 +173,7 @@ export function useWorkspaceTreeNav({
       const isQuiet = fg.length === 0 && recentArchived.length === 0 && !pinnedPlates.includes(repo.repoId);
       if (isQuiet && repo.repoId !== activeRepoId) {
         quietCount += 1;
-        if (!showQuietPlates) continue;
+        if (!showQuietPlates && activeRepoId !== 'Github') continue;
       }
 
       const chats: TreeChat[] = [...fg.map((node) => ({ node })), ...recentArchived];
@@ -187,7 +193,7 @@ export function useWorkspaceTreeNav({
       kind: 'projects',
       repoId: 'Github',
       label: 'Projects',
-      inside: projectItems,
+      inside: [...projectItems, ...chatItems((classifiedByRepo.get('Github')?.foregroundNodes ?? []).map((node) => ({ node })), pinnedChats)],
     };
     return { root, quietCount, pastKeys };
   }, [
@@ -200,6 +206,7 @@ export function useWorkspaceTreeNav({
     showHiddenRepos,
     showQuietPlates,
     workspace.repos,
+    unpickedRepoIds,
   ]);
 
   const railTreeRows = useMemo(
@@ -209,8 +216,11 @@ export function useWorkspaceTreeNav({
 
   const openRowKey = useMemo(() => {
     if (inspectedNode) return `chat:${inspectedNode.repoId}:${inspectedNode.id}`;
-    return `repo:${activeRepoId}`;
-  }, [activeRepoId, inspectedNode]);
+    if (inspectedShelvedKey) {
+      return findTreeItem(chatTree.root, (item) => item.pastKey === inspectedShelvedKey)?.key ?? null;
+    }
+    return activeRepoId === 'Github' ? 'projects' : `repo:${activeRepoId}`;
+  }, [activeRepoId, inspectedNode, inspectedShelvedKey, chatTree.root]);
 
   const handleOpenTreeItem = useCallback(
     (item: TreeItem) => {
@@ -223,13 +233,14 @@ export function useWorkspaceTreeNav({
         handleSelectRepo(item.repoId);
         return;
       }
+      handleSelectRepo(item.repoId);
       if (item.pastKey) {
+        setSelectedIds([]);
         setInspectedNodeId(null);
         setInspectedShelvedKey(item.pastKey);
         return;
       }
       if (item.node) {
-        if (item.repoId !== activeRepoId) setActiveRepoId(item.repoId);
         setInspectedShelvedKey(null);
         setSelectedIds([item.node.id]);
         setInspectedNodeId(item.node.id);
@@ -434,13 +445,7 @@ export function useWorkspaceTreeNav({
             id: 'open',
             label: 'Open chat',
             onSelect: () => {
-              if (item.pastKey) {
-                setInspectedNodeId(null);
-                setInspectedShelvedKey(item.pastKey);
-              } else {
-                setInspectedShelvedKey(null);
-                setInspectedNodeId(node.id);
-              }
+              handleOpenTreeItem(item);
             },
           },
           {
@@ -458,6 +463,7 @@ export function useWorkspaceTreeNav({
             onSelect: () => togglePinChat(node.id),
           },
           { id: 'rename', label: 'Rename', onSelect: () => renameNode(node) },
+          { id: 'send-project', label: 'Continue in another project…', onSelect: () => onSendToProject(node) },
           { id: 'copy', label: 'Copy markdown', onSelect: () => copyNodeMarkdown(node) },
           { id: 'export', label: 'Export .md', onSelect: () => exportNodeMarkdown(node) },
           ...(!isSettledStatus(node.status)
@@ -481,6 +487,7 @@ export function useWorkspaceTreeNav({
       });
     },
     [
+      onSendToProject,
       copyNodeMarkdown,
       exportNodeMarkdown,
       handleBinNode,
@@ -496,6 +503,7 @@ export function useWorkspaceTreeNav({
       renameNode,
       renamePlate,
       setContextMenu,
+      handleOpenTreeItem,
       setInspectedNodeId,
       setInspectedShelvedKey,
       setPicking,
@@ -528,6 +536,7 @@ export function useWorkspaceTreeNav({
                 },
                 { id: 'rename', label: 'Rename', onSelect: () => renameNode(node) },
               ]),
+          { id: 'send-project', label: 'Continue in another project…', onSelect: () => onSendToProject(node) },
           { id: 'copy', label: 'Copy markdown', onSelect: () => copyNodeMarkdown(node) },
           { id: 'export', label: 'Export .md', onSelect: () => exportNodeMarkdown(node) },
           ...(!isSettledStatus(node.status)
@@ -555,6 +564,7 @@ export function useWorkspaceTreeNav({
       });
     },
     [
+      onSendToProject,
       copyNodeMarkdown,
       exportNodeMarkdown,
       handleBinNode,

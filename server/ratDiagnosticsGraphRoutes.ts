@@ -1,5 +1,5 @@
 import type { Express, Response } from 'express';
-import { MODEL } from './env.ts';
+import { MODEL, localOllamaModel } from './env.ts';
 import { getGeminiApiKey } from './gemini.ts';
 import { deskRoute, type createRatCoreExecutors } from './ratCoreExecutors.ts';
 import { getRatReadCache } from './ratReadCache.ts';
@@ -205,7 +205,7 @@ export function registerRatDiagnosticsGraphRoutes(
       const r = await fetch('http://127.0.0.1:11434/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'qwen2.5-coder:7b', prompt, stream: false }),
+        body: JSON.stringify({ model: localOllamaModel(), prompt, stream: false, think: false }),
         signal: ctl.signal,
       });
       clearTimeout(t);
@@ -311,7 +311,7 @@ export function registerRatDiagnosticsGraphRoutes(
       const r = await fetch('http://127.0.0.1:11434/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'qwen2.5-coder:7b', prompt, stream: false, format: 'json' }),
+        body: JSON.stringify({ model: localOllamaModel(), prompt, stream: false, format: 'json', think: false }),
         signal: ctl.signal,
       });
       clearTimeout(t);

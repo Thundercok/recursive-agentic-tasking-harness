@@ -50,7 +50,7 @@ def test_cancel_reaches_every_lane_even_without_live_callbacks(
     [
         ("agy", True), ("agy-orch", True), ("orch", True), ("orchestrator", True), ("antigravity", True),
         ("claude", True), ("claude_code", True),
-        ("ollama", False), ("local", False), ("gemini", False), ("codex", False),
+        ("ollama", False), ("local", False), ("gemini", False), ("codex", True),
     ],
 )
 def test_stateful_comes_from_the_adapter_not_the_lane_name(agent: str, stateful: bool) -> None:

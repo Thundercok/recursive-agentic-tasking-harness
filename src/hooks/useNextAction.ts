@@ -115,6 +115,9 @@ export function useNextAction(params: { live: boolean; repoId: string; dataVersi
     };
   }, [refresh]);
 
+  // A pending operation may finish after navigation. Refresh the current project.
+  const refreshCurrent = useRef(refresh);
+  refreshCurrent.current = refresh;
   const run = useCallback(
     async (todo: NextAction): Promise<DoneResult> => {
       setBusy(true);
@@ -137,11 +140,12 @@ export function useNextAction(params: { live: boolean; repoId: string; dataVersi
       } catch {
         return FAILED;
       } finally {
+        setAction(null);
         setBusy(false);
-        void refresh();
+        void refreshCurrent.current();
       }
     },
-    [refresh]
+    []
   );
 
   /** An Enter in the instant a new thing appears was meant for the old one. */

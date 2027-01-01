@@ -21,7 +21,9 @@ test('the global keydown handler carries out the graph keys (undo, redo, answer,
   }
   // Delete goes through the same confirm + Trash path as the menu's "Move to Trash…"
   assert.match(body, /hardDeleteNode\(/);
-  assert.match(body, /handleUntangleGraph\(/);
+  assert.match(body, /handleOpenUntanglePreview\(/);
+  assert.doesNotMatch(body, /handleUntangleGraph\(/, 'preview before replacing the draft');
+  assert.match(workspace, /handleUntangleGraph\(\);[^<]*>Load draft/);
   assert.match(body, /handleResolveNeedsYou\(/);
   // The earlier guards stay first
   assert.ok(body.indexOf('e.defaultPrevented || e.isComposing') < body.indexOf('resolveGraphKey('));

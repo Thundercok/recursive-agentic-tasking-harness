@@ -118,13 +118,13 @@ function paint(
   }
   if (heatmapMode === 'files') {
     const score = Math.min(1, Math.sqrt(Math.max(1, n.inside)) / Math.max(1, Math.sqrt(metrics.maxInside)));
-    return ['#5E9F80', 0.22 + score * 0.78];
+    return ['#829fce', 0.22 + score * 0.78];
   }
   if (heatmapMode === 'churn') {
     const churn = metrics.churnById.get(n.id) ?? 0;
     if (churn <= 0) return ['var(--ink-secondary)', 0.16];
     const score = Math.min(1, Math.sqrt(churn) / Math.max(1, Math.sqrt(metrics.maxChurn)));
-    return [score > 0.62 ? '#E06C65' : '#E0A24E', 0.28 + score * 0.72];
+    return ['#E0A24E', 0.28 + score * 0.72];
   }
   if (heatmapMode === 'chats') {
     const count = metrics.pinCountById.get(n.id) ?? 0;
@@ -132,7 +132,7 @@ function paint(
     const score = Math.min(1, count / 4);
     return ['#D97757', 0.34 + score * 0.66];
   }
-  return ['var(--accent)', warmth(n.at)];
+  return n.at > 0 && warmth(n.at) >= 0.36 ? ['var(--accent)', warmth(n.at)] : ['var(--ink-secondary)', 0.24];
 }
 
 /** Draws the map into an <svg> and moves through it. React only hands it the tree and hears where it is. */
@@ -217,7 +217,7 @@ export class HexScene {
     };
     window.addEventListener('keydown', key);
     this.off.push(() => window.removeEventListener('keydown', key));
-    const size = new ResizeObserver(() => this.fit());
+    const size = new ResizeObserver(() => { if (!this.moved && this.tree.size && !this.busy) { this.draw(); this.fit(); } });
     size.observe(svg);
     this.off.push(() => size.disconnect());
   }
@@ -230,7 +230,7 @@ export class HexScene {
   setRoom(room: Room): void {
     if (JSON.stringify(room) === JSON.stringify(this.room)) return;
     this.room = room;
-    if (!this.moved) this.fit();
+    if (!this.moved && !this.busy && this.tree.size) { this.draw(); this.fit(); }
   }
 
   setHeatmap(mode: HexHeatmapMode, churnById: ReadonlyMap<string, number>): void {
@@ -527,7 +527,9 @@ export class HexScene {
 
   private draw(): void {
     const { tree, focus } = this;
-    this.boxes = layLevel(tree, focus);
+    const availableW = Math.max(200, this.svg.clientWidth - this.room.left - this.room.right);
+    const availableH = Math.max(160, this.svg.clientHeight - this.room.top - this.room.bottom);
+    this.boxes = layLevel(tree, focus, Math.max(0.7, Math.min(5, availableW / availableH)));
     this.activeLinks = visibleLinksAtLevel(tree, this.boxes, this.rawLinks);
     const work = atWork(tree);
     const pinsByTerritory = territoryChats(tree, this.boxes);
@@ -553,7 +555,7 @@ export class HexScene {
     for (const b of this.boxes) things.append(this.drawBox(b, work));
     // The other colours say something else about a hexagon, so the chats' own stay away from them
     const cells = [...things.querySelectorAll<SVGElement>('[data-cell]')];
-    const plan = this.heatmapMode === 'recency' ? chatsOnMap(tree, cells.map((c) => c.dataset.cell!), this.tints) : null;
+    const plan = chatsOnMap(tree, cells.map((c) => c.dataset.cell!), this.tints);
     const named = new Set(plan?.chats.map((c) => c.id));
     for (const b of this.boxes) {
       const pins = pinsByTerritory.get(b.node.id)?.filter((p) => !named.has(p.chatId)); // a bar says it already
@@ -562,7 +564,7 @@ export class HexScene {
       }
     }
     this.cam.replaceChildren(land, linksLayer, things, pinsLayer);
-    this.shared = plan ? drawChats(this.cam, tree, cells, plan).shared : [];
+    this.shared = plan ? drawChats(this.cam, tree, cells, plan, false).shared : [];
     this.cam.classList.toggle('hex-has-chats', named.size > 0);
     this.syncLinkHighlight(this.hovered && !this.hovered.startsWith('pin:') ? this.hovered : this.picked);
     this.place();
@@ -611,10 +613,11 @@ export class HexScene {
         })
       );
       // Small terminal dot near the target box so directionality (from -> to) reads cleanly
-      const t = 0.86;
+      const t = 0.70;
       const dx = (1 - t) * (1 - t) * edge.x1 + 2 * (1 - t) * t * edge.cx + t * t * edge.x2;
       const dy = (1 - t) * (1 - t) * edge.y1 + 2 * (1 - t) * t * edge.cy + t * t * edge.y2;
-      grp.append(el('circle', { cx: at1(dx), cy: at1(dy), r: 2.6, class: 'hex-link-dot' }));
+      const angle = Math.atan2((1-t)*(edge.cy-edge.y1)+t*(edge.y2-edge.cy), (1-t)*(edge.cx-edge.x1)+t*(edge.x2-edge.cx)) * 180 / Math.PI;
+      grp.append(el('path', { d: 'M5 0 L-4 -4 L-4 4 Z', transform: `translate(${at1(dx)} ${at1(dy)}) rotate(${angle})`, class: 'hex-link-dot' }));
       g.append(grp);
     }
   }
@@ -694,7 +697,7 @@ export class HexScene {
     const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 && !b.hub ? { ...n, inside: 0 } : n));
     const spots = combSpots(b);
     [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], n.id, spots[i][0], spots[i][1], HEX, work.has(cells[i].id)));
-    const state = stateOf(n);
+    const state = n.kind === 'part' ? `${n.inside} file${n.inside === 1 ? '' : 's'}` : stateOf(n);
     const label = b.label;
     const y = Math.max(...spots.map((c) => c[1])) + 29;
     const name = el('text', { class: 'hex-name', x: b.x, y }, label);

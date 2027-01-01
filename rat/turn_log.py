@@ -43,7 +43,8 @@ def plain_stdout_fallback(stdout: str) -> str:
         if isinstance(obj, dict) and (
             "event" in obj
             or "step_update" in obj
-            or obj.get("type") in ("system", "assistant", "user", "stream_event", "result", "content_block_delta", "message_start")
+            or obj.get("type") in ("system", "assistant", "user", "stream_event", "result", "content_block_delta", "message_start",
+                                    "thread.started", "turn.started", "turn.completed", "turn.failed", "item.started", "item.completed")
             or ("conversation_id" in obj and ("usage" in obj or "response" in obj or "result" in obj))
         ):
             return ""

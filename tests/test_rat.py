@@ -115,11 +115,11 @@ def test_verifier_passes_grounded_claims_and_flags_missing_diff_file() -> None:
     assert any("file_not_in_diff(phantom.py)" in u for u in rep_miss.unsupported_claims)
 
 
-def test_codex_adapter_raises_not_implemented_when_missing() -> None:
-    adp = CodexAdapter()
-    with pytest.raises(NotImplementedError):
+def test_codex_adapter_reports_missing_binary() -> None:
+    adp = CodexAdapter(binary="rat-nonexistent-codex-cli")
+    with pytest.raises(FileNotFoundError):
         adp.version()
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(FileNotFoundError):
         adp.run("hello", Path("."), Budget())
 
 

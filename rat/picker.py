@@ -16,7 +16,7 @@ from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 
 from rat.engine import WakeupEngine
-from rat.lanes import lane_name
+from rat.lanes import DEFAULT_LOCAL_MODEL, lane_name
 from rat.models import get_model_effort, list_ollama_models, set_model_effort
 from rat.session import SessionConfig, SessionManager
 from rat.style import BOLD, C_ACCENT, C_ARCH, C_ERROR, C_MUTED, C_OK, C_RULE, C_WARN, RESET, REVERSE
@@ -599,7 +599,7 @@ async def inline_agent_palette_async(
         for slug, lbl in models_for_agent(lane):
             if slug != "default":
                 entries.append(((lane, slug), f"{lane:<13} {lbl}"))
-    for om in list_ollama_models() or ["qwen3:4b-instruct"]:
+    for om in list_ollama_models() or [DEFAULT_LOCAL_MODEL]:
         entries.append((("ollama", om), f"ollama        {om} {C_MUTED}(local · ∞){RESET}"))
 
     seen_pairs = {pair for pair, _ in entries}

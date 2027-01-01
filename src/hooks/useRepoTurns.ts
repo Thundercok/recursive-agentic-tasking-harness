@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { apiFetch } from '../engine/apiToken';
-import { readRepoTurn, type RepoTurnOutcome, type RepoTurnRequest, type RepoTurnView } from '../engine/repoTurn';
+import { TurnQueue } from '../engine/turnQueue';
+import { readRepoTurn, WAITING_NOTE, type RepoTurnOutcome, type RepoTurnRequest, type RepoTurnView } from '../engine/repoTurn';
 
 const DRAW_EVERY_MS = 250;
 const SETTLED_WAIT_MS = 12_000;
@@ -16,6 +17,8 @@ let underWay = 0;
 export function turnsUnderWay(): number {
   return underWay;
 }
+// Serialize follow-ups within a chat in submission order. Other chats still run independently.
+const queue = new TurnQueue();
 
 /** Ends the turns of a chat that this page started: the server stops the agent once nobody listens. False when there is none. */
 export function stopRepoTurns(chatId: string): boolean {
@@ -92,7 +95,15 @@ export async function startRepoTurn(
   const failed = (error: string): RepoTurnOutcome => ({ ok: false, saved: false, text: '', agent: '', note: '', error });
   underWay += 1;
   let drawnAt = 0;
+  const key = JSON.stringify([request.project, request.chatId]);
+  const { previous, release } = queue.reserve(key);
   try {
+    if (previous) {
+      onView({ text: '', agent: '', note: WAITING_NOTE });
+      await previous;
+    }
+    // Stopped while it waited for the turn before it: never sent
+    if (ctl.signal.aborted) return { ...failed(STOPPED), stopped: { ran: false } };
     const res = await apiFetch('/api/rat/turn', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -114,6 +125,7 @@ export async function startRepoTurn(
     // Stopped: rat stores the turn unless it had not started, so the page must not take it as never sent
     return { ...failed(STOPPED), stopped: { ran: await askStoppedTurn(turnKey) } };
   } finally {
+    release();
     mine.delete(ctl);
     if (!mine.size) listening.delete(request.chatId);
     underWay -= 1;

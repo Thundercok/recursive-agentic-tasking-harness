@@ -345,3 +345,39 @@ def test_esc_stops_a_running_regex_search(tmp_path: Path) -> None:
     assert not th.is_alive(), "search ignored the stop"
     out, ok, _, _ = box["res"]
     assert not ok and "stopped" in out
+
+
+def test_ollama_chat_caller_payload_options(monkeypatch) -> None:
+    import io
+    import json
+    from rat.tool_loop import ollama_chat_caller
+
+    captured: list[dict] = []
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=0):
+        captured.append(json.loads(req.data.decode("utf-8")))
+        return _FakeResp(json.dumps({"message": {"content": "ok"}, "prompt_eval_count": 3, "eval_count": 2}).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    monkeypatch.delenv("RAT_OLLAMA_THINK", raising=False)
+    monkeypatch.delenv("RAT_OLLAMA_NUM_CTX", raising=False)
+    monkeypatch.delenv("RAT_OLLAMA_NUM_PREDICT", raising=False)
+
+    reply = ollama_chat_caller("m")([{"role": "user", "content": "hi"}], [])
+    assert reply.text == "ok" and reply.tokens == 5
+    assert captured[-1]["think"] is False
+    assert "options" not in captured[-1]
+
+    monkeypatch.setenv("RAT_OLLAMA_THINK", "1")
+    monkeypatch.setenv("RAT_OLLAMA_NUM_CTX", "4096")
+    monkeypatch.setenv("RAT_OLLAMA_NUM_PREDICT", "512")
+    ollama_chat_caller("m")([{"role": "user", "content": "hi"}], [])
+    assert captured[-1]["think"] is True
+    assert captured[-1]["options"] == {"num_ctx": 4096, "num_predict": 512}

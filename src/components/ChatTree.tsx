@@ -93,17 +93,17 @@ export function ChatTree({
               data-testid={item.kind === 'chat' ? `rail-chat-${item.node?.id}` : `rail-repo-${item.repoId}`}
               onClick={() => onOpen(item)}
               {...(item.node && !item.pastKey ? hoverProps(item.node) : {})}
-              className="min-w-0 flex-1 truncate py-1 text-left cursor-pointer"
+              className="min-w-0 flex-1 truncate py-1.5 text-left cursor-pointer"
             >
               {item.label}
             </button>
-            {onNewChat && item.kind !== 'chat' && (
+            {onNewChat && item.kind === 'project' && (
               <button
                 type="button"
                 aria-label={`New chat in ${item.label}`}
                 title="New chat"
                 onClick={() => onNewChat(item)}
-                className="ml-1 hidden h-5 w-5 shrink-0 rounded text-[12.5px] leading-none text-[var(--muted)] hover:text-[var(--ink)] group-focus-within:block group-hover:block cursor-pointer"
+                className="ml-1 inline-flex items-center justify-center h-7 w-7 shrink-0 rounded text-[12.5px] leading-none text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] cursor-pointer"
               >
                 +
               </button>

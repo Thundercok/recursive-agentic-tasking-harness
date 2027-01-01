@@ -5,13 +5,13 @@ import { agentName, describeSetup, modeAfterSend } from './turnSetup.ts';
 test('the agent, model and effort read as one line', () => {
   assert.equal(
     describeSetup({ agent: 'claude', model: 'sonnet', mode: 'build', effort: 'high' }).agent,
-    'claude · sonnet · high effort'
+    'Claude · sonnet · high effort'
   );
   assert.equal(
     describeSetup({ agent: null, model: null, mode: 'build', effort: 'auto' }).agent,
-    'RAT picks the agent · auto effort'
+    'RAT auto-routes · auto effort'
   );
-  assert.equal(describeSetup({ agent: 'auto', model: 'default', mode: 'ask', effort: 'low' }).agent, 'RAT picks the agent · low effort');
+  assert.equal(describeSetup({ agent: 'auto', model: 'default', mode: 'ask', effort: 'low' }).agent, 'RAT auto-routes · low effort');
 });
 
 test('each mode says what it may do to the files', () => {
@@ -27,5 +27,7 @@ test('a read-only mode is for one message: the answer to a plan may carry it out
 });
 
 test('agents go by the name people know', () => {
-  assert.deepEqual(['claude_code', 'ollama', 'agy-gemini'].map(agentName), ['Claude', 'Ollama', 'agy-gemini']);
+  assert.deepEqual(['claude_code', 'ollama', 'agy-gemini', 'agy-orch', 'codex'].map(agentName), [
+    'Claude', 'Ollama', 'Gemini (Antigravity)', 'RAT router', 'Codex CLI',
+  ]);
 });

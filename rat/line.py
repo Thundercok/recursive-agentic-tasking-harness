@@ -322,6 +322,11 @@ def _project_line(
     )
     queued_set = {cid for cid in queued_ids if cid and cid not in running}
 
+    # Active turns must stay visible even when the repository has many newer chats.
+    included = {item[0].chat_id for item in ordered}
+    ordered.extend(item for item in newest if item is not home
+                   and item[0].chat_id in (running.keys() | queued_set)
+                   and item[0].chat_id not in included)
     jobs: list[dict] = []
     links_of = cache(partial(load_links, store))
     for c, chat_dir, is_arch, raw_sdir in [*ordered, *([home] if home else [])]:
@@ -333,6 +338,9 @@ def _project_line(
         minutes = max(0, round((now - epoch(c.updated_at)) / 60)) if c.updated_at else 0
         question = ""
         if cid in running:
+            spec = running[cid]
+            if spec.config.get("agent"):
+                agent = " · ".join(str(x) for x in (spec.config.get("agent"), spec.config.get("model")) if x)
             step, kind, note = _step_for_live_nodes(_live_nodes(running[cid])), "running", _format_elapsed(minutes)
         elif cid in queued_set:
             step, kind, note = "do", "queued", f"waits for {builder_title}" if builder_title else "queued"

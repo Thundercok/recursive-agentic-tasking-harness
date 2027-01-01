@@ -332,7 +332,7 @@ const GAP = 9;
 /** Width of a name on the map, and of the few words of its state behind it. */
 export const nameWidth = (label: string): number =>
   [...label].reduce((sum, c) => sum + (/[MWmw]/.test(c) ? 12.6 : /[A-Z]/.test(c) ? 10.4 : /[ilIjtfr.,…'|-]/.test(c) ? 5.6 : 8.7), 0);
-const STATE = { part: 34, chat: 58, root: 0, file: 0, code: 0, more: 0 };
+const STATE = { part: 44, chat: 58, root: 0, file: 0, code: 0, more: 0 };
 
 /** The two ends of a name: what tells `hooks.test.ts` from `hooks.ts` is at the end. */
 export function cutMiddle(name: string, most: number): string {
@@ -451,11 +451,11 @@ function joinBlocks(a: Block, b: Block, beside: boolean): Block {
 }
 
 /** The one that can be drawn largest on a wide screen. */
-const best = (all: Block[]): Block => all.reduce((a, b) => (Math.max(b.width / 1160, b.height / 580) < Math.max(a.width / 1160, a.height / 580) ? b : a));
+const best = (all: Block[], aspect = 2): Block => all.reduce((a, b) => (Math.max(b.width / aspect, b.height) < Math.max(a.width / aspect, a.height) ? b : a));
 const ways = (items: readonly HexBox[]): Block[] => Array.from({ length: Math.min(10, items.length) }, (_, i) => rows(items, i + 1));
 
 /** One level: everything inside the one that was gone into, side by side like the pieces of a puzzle. */
-export function layLevel(tree: HexTree, focus: string): HexBox[] {
+export function layLevel(tree: HexTree, focus: string, aspect = 2): HexBox[] {
   const node = tree.get(focus);
   if (!node) return [];
   const all = inside(tree, focus);
@@ -469,8 +469,8 @@ export function layLevel(tree: HexTree, focus: string): HexBox[] {
     const own = inside(tree, open.id);
     const name = rows([item(tree, open, focus, false, own.filter((n) => n.kind === 'file'))], 1);
     const folder = ways(own.filter((n) => n.kind !== 'file').map((n) => item(tree, n, open.id, false))).map((w) => joinBlocks(name, w, false));
-    block = others.length === 0 ? best(folder) : best(folder.flatMap((f) => ways(others).flatMap((o) => [joinBlocks(f, o, true), joinBlocks(f, o, false)])));
-  } else block = others.length > 0 ? best(ways(others)) : rows([{ ...item(tree, node, focus, false, []), hub: false, lines: [] }], 1);
+    block = others.length === 0 ? best(folder, aspect) : best(folder.flatMap((f) => ways(others).flatMap((o) => [joinBlocks(f, o, true), joinBlocks(f, o, false)])), aspect);
+  } else block = others.length > 0 ? best(ways(others), aspect) : rows([{ ...item(tree, node, focus, false, []), hub: false, lines: [] }], 1);
   const title: HexBox = { node, hub: true, label: node.label, joined: null, piece: false, x: 0, y: 0, comb: comb(1), cells: [], lines: shortLines(node.about, 90, 1), box: { left: 0, top: 0, width: 300, height: 50 } };
   // Rows follow the directions of the board, so that they lie on it like the tiles do
   const placed = block.boxes.map((b) => {

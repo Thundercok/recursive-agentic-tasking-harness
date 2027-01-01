@@ -10,6 +10,8 @@ import shutil
 import signal
 import sys
 import threading
+import uuid
+from contextlib import contextmanager
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +31,7 @@ from rat.order import offers_order, order_line
 from rat.runtime import deliver_subchat_result
 from rat.session import SessionManager
 from rat.store import SessionTurn, WakeupState, WorkspaceStore, last_answered
+from rat.turn_spec import TurnSpec, spec_path_for, write_pid_file
 
 Emit = Callable[[str, dict[str, Any]], None]
 
@@ -81,6 +84,30 @@ def spell_out(store: WorkspaceStore, folder: Path, chat_id: str, prompt: str) ->
     return ask.options[n - 1] if ask is not None and n <= len(ask.options) else prompt
 
 
+@contextmanager
+def visible_desk_turn(store: WorkspaceStore, turn: ExecutionRequest):
+    """Register the web subprocess just like a terminal turn, while it holds the folder lock."""
+    root = store.cfg.state_dir / "turns"
+    root.mkdir(parents=True, exist_ok=True)
+    base = root / f"desk-{uuid.uuid4().hex}"
+    events, pid = base.with_suffix(".events.jsonl"), base.with_suffix(".pid.json")
+    spec = TurnSpec(project_dir=str(turn.workdir), chat_id=turn.chat_id or "", prompt=turn.prompt,
+                    config={"agent": turn.pinned_agent, "model": turn.model, "mode": turn.mode,
+                            "effort": turn.effort}, use_worktree=turn.use_worktree,
+                    events_path=str(events), pid_path=str(pid))
+    path = spec_path_for(spec)
+    spec.save(path)
+    try:
+        write_pid_file(pid)
+        yield
+    finally:
+        for file in (pid, path, events):
+            try:
+                file.unlink(missing_ok=True)
+            except OSError:
+                pass  # an expired PID marker cannot make a completed turn fail
+
+
 def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: Emit,
              cancel: threading.Event | None = None) -> dict[str, Any]:
     """Run the turn and return its outcome. `request`: project, prompt, chatId, title, agent, model, effort, mode,
@@ -98,9 +125,9 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
     store.ensure_chat(folder, chat_id, text["title"] or prompt)
     emit("chat_id", {"chatId": chat_id, "workdir": str(folder)})
     chosen = SessionManager(store, state).get_config(folder, chat_id)  # what the user set for this chat in the terminal
-    eff_agent = text["agent"] or chosen.agent
+    eff_agent = None if text["agent"] == "auto" else text["agent"] or chosen.agent
     # Do not carry an old agent's model (e.g. Claude's "sonnet") onto a different pinned lane.
-    eff_model = text["model"] or (chosen.model if eff_agent == chosen.agent else None)
+    eff_model = text["model"] or (chosen.model if text["agent"] != "auto" and eff_agent == chosen.agent else None)
     copy = bool(request.get("worktree"))
     turn = ExecutionRequest(
         operation="chat_turn", prompt=prompt, workdir=folder, chat_id=chat_id, state=state,
@@ -150,9 +177,11 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
         return {"ok": True, "chatId": chat_id, "workdir": str(folder), "refused": refused, **done.payload}
 
     if copy:
-        return go()
+        with visible_desk_turn(store, turn):
+            return go()
     with folder_to_itself(store, folder, lambda: emit("queued", {"workdir": str(folder)})):
-        return go()
+        with visible_desk_turn(store, turn):
+            return go()
 
 
 def main() -> None:

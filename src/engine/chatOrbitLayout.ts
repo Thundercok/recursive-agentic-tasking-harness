@@ -77,7 +77,7 @@ export interface ChatOrbitLayout {
   planets: ChatPlanet[];
   links: ChatOrbitLink[];
   conflicts: SharedFileConflict[];
-  counts: { total: number; running: number; needsYou: number; done: number };
+  counts: { total: number; running: number; queued: number; needsYou: number; failed: number; done: number };
 }
 
 export interface ChatOrbitRoom {
@@ -259,16 +259,22 @@ export function computeChatOrbitLayout(
   const { cx: coreCx, cy: coreCy, r: coreR, edgeX } = sunPlace(W, H, room.right, midY);
 
   let running = 0;
+  let queued = 0;
+  let failed = 0;
   let needsYou = 0;
   let done = 0;
   for (const { node } of chats) {
-    if (node.status === 'running' || node.status === 'queued') running++;
-    else if (node.status === 'needs_you' || node.status === 'red') needsYou++;
+    if (node.status === 'running') running++;
+    else if (node.status === 'queued') queued++;
+    else if (node.status === 'red') failed++;
+    else if (node.status === 'needs_you') needsYou++;
     else if (node.status === 'done' || node.status === 'proven') done++;
   }
   const bits: string[] = [];
   if (running > 0) bits.push(`${running} running`);
-  if (needsYou > 0) bits.push(`${needsYou} needs you`);
+  if (queued > 0) bits.push(`${queued} queued`);
+  if (needsYou > 0) bits.push(`${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`);
+  if (failed > 0) bits.push(`${failed} failed`);
   if (done > 0) bits.push(`${done} done`);
   // The text ends 26 px from the right edge and may not run out over the round edge of the sun
   const sunText = W - room.right - 26 - edgeX - 22;
@@ -293,7 +299,7 @@ export function computeChatOrbitLayout(
       planets: [],
       links: [],
       conflicts: [],
-      counts: { total: 0, running, needsYou, done },
+      counts: { total: 0, running, queued, needsYou, failed, done },
     };
   }
 
@@ -688,6 +694,6 @@ export function computeChatOrbitLayout(
     planets,
     links,
     conflicts,
-    counts: { total: chats.length, running, needsYou, done },
+    counts: { total: chats.length, running, queued, needsYou, failed, done },
   };
 }

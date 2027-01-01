@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from rat import lifeline
+from rat.lanes import DEFAULT_LOCAL_MODEL
 from rat.adapters.base import (
     cli_version,
     AgentAdapter,
@@ -44,7 +45,7 @@ def _feed_stdin(proc: subprocess.Popen, text: str) -> None:
 
 
 def prewarm_ollama(
-    model: str = "qwen3:4b-instruct",
+    model: str = DEFAULT_LOCAL_MODEL,
     *,
     keep_alive: str = "15m",
     timeout: float = 15.0,
@@ -65,7 +66,7 @@ def prewarm_ollama(
         return False
 
 
-def prewarm_ollama_async(model: str = "qwen3:4b-instruct", *, keep_alive: str = "15m") -> threading.Thread | None:
+def prewarm_ollama_async(model: str = DEFAULT_LOCAL_MODEL, *, keep_alive: str = "15m") -> threading.Thread | None:
     """Prewarm `model` in a daemon thread so interactive startup never blocks."""
     if not model or shutil.which("ollama") is None:
         return None
@@ -83,7 +84,7 @@ def prewarm_ollama_async(model: str = "qwen3:4b-instruct", *, keep_alive: str = 
 class OllamaAdapter(AgentAdapter):
     name = "ollama"
 
-    def __init__(self, binary: str = "ollama", model: str = "qwen3:4b-instruct", *, endpoint: str | None = None,
+    def __init__(self, binary: str = "ollama", model: str = DEFAULT_LOCAL_MODEL, *, endpoint: str | None = None,
                  mode: str = "build") -> None:
         self.binary = binary
         self.model = model

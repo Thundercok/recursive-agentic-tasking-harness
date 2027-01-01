@@ -20,10 +20,8 @@ import {
 } from '../engine/chatOrbitLayout';
 import { buildChatFileMoons, resolveChatTerritoryIds } from '../engine/chatTerritoryBridge';
 import { buildPlanetWrapRing, type RingStepState } from '../engine/planetRingGeometry';
-import { agentName } from '../engine/turnSetup';
 import { useProjectRepoGraph } from '../engine/useProjectRepoGraph';
-import { formatTokenCount } from '../engine/uiDisplay';
-import { formatShortAge, liesBack, type WorkNode } from '../engine/workGraph';
+import { liesBack, type WorkNode } from '../engine/workGraph';
 import { SunFiles } from './SunFiles';
 import { CosmicDefs, CosmicStarfield, miniHexPath, truncateLabel } from './CosmicDefs';
 
@@ -256,7 +254,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
         height={layout.height}
         viewBox={`0 0 ${layout.width} ${layout.height}`}
         className="orbit-enter absolute inset-0 h-full w-full"
-        role="img"
+        role="group"
         aria-label={`Chats in ${project}`}
       >
         <CosmicDefs />
@@ -542,14 +540,16 @@ export const ChatOrbitView = memo(function ChatOrbitView({
               >
                 {p.statusText}
               </text>
-              <text
-                x={lbl.x}
-                y={lbl.startY + p.labelLines.length * lineStep + 14}
-                style={{ textAnchor: lbl.anchor }}
-                className="orbit-label-age"
-              >
-                {formatShortAge(p.node.updatedMinutesAgo)}
-              </text>
+              {(p.node.needsYouQuestion || p.node.summary) && (
+                <text
+                  x={lbl.x}
+                  y={lbl.startY + p.labelLines.length * lineStep + 14}
+                  style={{ textAnchor: lbl.anchor }}
+                  className={`orbit-label-context${p.node.needsYouQuestion ? ' is-waiting' : ''}`}
+                >
+                  {truncateLabel((p.node.needsYouQuestion || p.node.summary).replace(/\s+/g, ' ').trim(), 31)}
+                </text>
+              )}
             </g>
           );
         })}
@@ -696,19 +696,21 @@ export const ChatOrbitView = memo(function ChatOrbitView({
       {/* Calm bottom-right filter controls */}
       {totalCounts.total > 0 && (
         <div
+          data-testid="orbit-filter"
           style={{ right: room.right, bottom: room.bottom + 10 }}
           className="rat-thin-scroll absolute z-20 flex max-w-[calc(100%-32px)] items-center gap-0.5 overflow-x-auto rounded-full border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[11px] shadow-sm"
         >
           {(
             [
               ['all', `All ${totalCounts.total}`],
-              ...(totalCounts.active > 0 ? ([['active', `Active ${totalCounts.active}`]] as const) : []),
+              ...(totalCounts.active > 0 ? ([['active', `Open ${totalCounts.active}`]] as const) : []),
               ...(totalCounts.done > 0 ? ([['done', `Done ${totalCounts.done}`]] as const) : []),
             ] as const
           ).map(([id, label]) => (
             <button
               key={id}
               type="button"
+              aria-pressed={filter === id}
               onClick={() => setFilter(id)}
               className={`shrink-0 rounded-full px-2.5 py-0.5 whitespace-nowrap transition-colors cursor-pointer ${
                 filter === id ? 'bg-[var(--accent-subtle)] text-[var(--ink)] font-medium' : 'text-[var(--muted)] hover:text-[var(--ink)]'
@@ -737,9 +739,6 @@ export const ChatOrbitView = memo(function ChatOrbitView({
 
       {/* Interactive Harness Popover (pointer-events-auto with 180ms grace delay!) */}
       {!menuOpen && hovered && (() => {
-        const parentPlanet = hovered.parentChatId
-          ? layout.planets.find((p) => p.node.id === hovered.parentChatId) ?? null
-          : null;
         const cardW = 292;
         // Not over the sun, where the files of this chat light up now, if there is room on the other side
         const placeLeft = hovered.x > layout.width - 390 || (hovered.x + hovered.ringExtentX + 18 + cardW > core.edgeX && hovered.x - hovered.ringExtentX - cardW - 18 >= room.left + 12);
@@ -772,15 +771,12 @@ export const ChatOrbitView = memo(function ChatOrbitView({
             style={{ left: cardLeft, top: cardTop, width: cardW }}
             className="orbit-hover-card pointer-events-auto absolute z-30 rounded-[12px] border border-[var(--border)] bg-[var(--bg)] p-3 shadow-2xl"
           >
-            {/* Header: Title + age */}
+            {/* Stable card hierarchy: title, status, then question or latest result. */}
             <div className="flex items-start justify-between gap-2">
               <span className="text-[12.5px] font-semibold leading-snug text-[var(--ink)]">{hovered.title}</span>
-              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted)]">
-                {formatShortAge(hovered.node.updatedMinutesAgo)}
-              </span>
             </div>
 
-            {/* Clean unboxed metadata strip: status · round · agent · tokens · est cost */}
+            {/* State comes before the one line of useful work context. */}
             <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] tabular-nums text-[var(--muted)]">
               <span
                 className="font-medium"
@@ -796,21 +792,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
               >
                 {hovered.statusText}
               </span>
-              <span aria-hidden="true">·</span>
-              <span>{agentName(hovered.node.agent)}</span>
-              {hovered.totalTokens > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>{formatTokenCount(hovered.totalTokens, { unit: true })}</span>
-                </>
-              )}
             </div>
-
-            {parentPlanet && (
-              <p className="mt-1 truncate font-mono text-[11px] text-[var(--muted)]">
-                ↳ from {truncateLabel(parentPlanet.title, 34)}
-              </p>
-            )}
 
             {hovered.conflictFiles.length > 0 && (
               <button
@@ -823,10 +805,15 @@ export const ChatOrbitView = memo(function ChatOrbitView({
               </button>
             )}
 
-            {hovered.node.summary && (
-              <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--ink-secondary)]">
-                {hovered.node.summary}
-              </p>
+            {(hovered.node.needsYouQuestion || hovered.node.summary) && (
+              <div className={`mt-2 rounded-[7px] border px-2 py-1.5 ${hovered.node.needsYouQuestion ? 'border-[var(--warning)]/35 bg-[var(--warning)]/8' : 'border-[var(--border)] bg-[var(--bg-subtle)]'}`}>
+                <span className={`block text-[10px] font-semibold uppercase tracking-wide ${hovered.node.needsYouQuestion ? 'text-[var(--warning)]' : 'text-[var(--muted)]'}`}>
+                  {hovered.node.needsYouQuestion ? 'Waiting on you' : 'Latest result'}
+                </span>
+                <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--ink-secondary)]">
+                  {hovered.node.needsYouQuestion || hovered.node.summary}
+                </p>
+              </div>
             )}
 
             {/* Touched files list with proportional +add/-del micro-bars — click opens Artifact Viewer */}

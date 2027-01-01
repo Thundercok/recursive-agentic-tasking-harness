@@ -28,7 +28,7 @@ const HEAD = 7.5;
 const STAFF = 30;
 
 /** Colours the hexagons, and returns the layer with the bars and staffs. `cam` is in the page: text is measured in it. */
-export function drawChats(cam: SVGElement, tree: HexTree, cells: readonly SVGElement[], plan: ChatsOnMap): { layer: SVGElement; shared: SharedSpot[] } {
+export function drawChats(cam: SVGElement, tree: HexTree, cells: readonly SVGElement[], plan: ChatsOnMap, tintCells = true): { layer: SVGElement; shared: SharedSpot[] } {
   const layer = el('g', { class: 'hex-chats' });
   cam.append(layer);
   const spot = (i: number) => {
@@ -46,6 +46,7 @@ export function drawChats(cam: SVGElement, tree: HexTree, cells: readonly SVGEle
     cell.dataset.chats = names.map((c) => c.id).join(' ');
     const title = cell.querySelector('title');
     if (title) title.textContent = `${title.textContent} · ${names.map((c) => c.node.label).join(' + ')}`;
+    if (!tintCells) continue;
     if (colours.length === 1) top.style.fill = tint(colours[0]);
     else {
       const id = `hex-shared-${i}`;

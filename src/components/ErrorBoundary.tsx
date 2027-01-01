@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { isBundleError } from '../engine/bundleError';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -30,6 +31,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   private handleRetry = () => {
+    if (isBundleError(this.state.message)) { window.location.reload(); return; }
     this.setState({ hasError: false, message: '' });
     this.props.onReset?.();
   };
@@ -53,10 +55,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       >
         <div className="w-full max-w-[400px] space-y-3">
           <div className="text-[14px] font-semibold text-[var(--ink)]">
-            {scope} encountered an error
+            {isBundleError(this.state.message) ? 'RAT has been updated' : `${scope} encountered an error`}
           </div>
           <pre className="max-h-[120px] overflow-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 font-mono text-[12.5px] text-[var(--danger)] whitespace-pre-wrap">
-            {this.state.message}
+            {isBundleError(this.state.message) ? 'Reload to open the current version.' : this.state.message}
           </pre>
           <div className="flex items-center gap-2">
             <button
@@ -64,7 +66,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               onClick={this.handleRetry}
               className="h-8 rounded-[6px] bg-[var(--btn-primary)] px-3 text-[12.5px] font-medium text-[var(--btn-primary-ink)] hover:opacity-90 cursor-pointer"
             >
-              Try again
+              {isBundleError(this.state.message) ? 'Reload RAT' : 'Try again'}
             </button>
             {!compact ? (
               <button

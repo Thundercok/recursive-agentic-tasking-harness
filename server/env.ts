@@ -103,6 +103,11 @@ export function defaultHost(env: NodeJS.ProcessEnv = process.env): string {
 export const HOST = defaultHost();
 export const MODEL = 'gemini-4-hydrogen';
 export const FREE_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+export const DEFAULT_LOCAL_MODEL = 'mesakh123/nemotron-3.5-bolt-abliterated:e4b';
+
+export function localOllamaModel(env: NodeJS.ProcessEnv = process.env): string {
+  return env.RAT_LOCAL_MODEL?.trim() || env.WAKEUP_LOCAL_MODEL?.trim() || DEFAULT_LOCAL_MODEL;
+}
 
 // Only real read-only subcommands of `python -m rat` (rat/cli.py). Anything else is an argparse error there;
 // `/rat search`, `dedup`, `tools` and `help` run in the browser (BROWSER_ONLY_COMMANDS in slashCommands.ts).
@@ -114,6 +119,7 @@ export const ALLOWED_RAT_CORE_AGENTS = new Set([
   'agy-orch',
   'agy-cheap',
   'claude',
+  'codex',
   'gemini',
   'ollama',
 ]);

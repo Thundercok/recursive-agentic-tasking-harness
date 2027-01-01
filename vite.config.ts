@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+import { backendRevision } from './server/buildRevision.ts';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -6,6 +8,7 @@ import path from 'node:path';
 import { precompressAssets } from './server/hashedAssets.ts';
 
 export default defineConfig({
+  define: { __RAT_BACKEND_REVISION__: JSON.stringify(backendRevision(fileURLToPath(new URL('.', import.meta.url)))) },
   plugins: [
     react(),
     tailwindcss(),
@@ -49,7 +52,19 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         // screenshots kept beside the app (AI Studio exports); nothing references them, so they stay out of the offline cache
         globIgnores: ['**/assets/aistudio/**'],
-        navigateFallbackDenylist: [/^\/api\//],
+        // A running PWA can have an older HTML shell after a build. Navigate over the network first;
+        // the precached shell still permits offline access when the host is unavailable.
+        navigateFallback: undefined,
+        runtimeCaching: [{
+          urlPattern: ({ request, url }) => request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
+          handler: 'NetworkFirst',
+          options: {
+            cacheName: 'rat-navigation',
+            networkTimeoutSeconds: 4,
+            precacheFallback: { fallbackURL: 'index.html' },
+            expiration: { maxEntries: 8 },
+          },
+        }],
       },
       devOptions: {
         enabled: true,

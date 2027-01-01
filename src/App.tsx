@@ -1,3 +1,4 @@
+declare const __RAT_BACKEND_REVISION__: string;
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { apiFetch, saveApiToken } from './engine/apiToken';
 import { makeId, type ConversationMessage, type WorkspaceConversation } from './engine/workspaceStore';
@@ -18,6 +19,7 @@ import { useReachable } from './hooks/useReachable';
 import { lastUserMessageOf, STOPPED, STOPPED_STORED, stopChatElsewhere, stopRepoTurns, useRepoTurns } from './hooks/useRepoTurns';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
+import { clearStreamingReply, setStreamingReply } from './hooks/streamingReplyStore';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WorkGraphWorkspace, type DispatchWorkStep } from './components/WorkGraphWorkspace';
 import type { UsagePool } from './engine/usage';
@@ -42,6 +44,49 @@ const SettingsView = lazy(() =>
 
 const ONLY_A_SAMPLE = 'These projects are a sample. RAT is not running, so nothing was sent.';
 
+function sameGraphConversationSnapshot(
+  previous: readonly WorkspaceConversation[],
+  next: readonly WorkspaceConversation[]
+): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+
+  for (let i = 0; i < previous.length; i++) {
+    const before = previous[i];
+    const after = next[i];
+    if (before === after) continue;
+    if (
+      before.id !== after.id ||
+      before.projectId !== after.projectId ||
+      before.title !== after.title ||
+      before.archived !== after.archived ||
+      before.createdAt !== after.createdAt ||
+      before.updatedAt !== after.updatedAt ||
+      before.messages.length !== after.messages.length
+    ) {
+      return false;
+    }
+
+    for (let j = 0; j < before.messages.length; j++) {
+      const oldMessage = before.messages[j];
+      const newMessage = after.messages[j];
+      if (oldMessage === newMessage) continue;
+      const isStreamingTextDelta =
+        j === before.messages.length - 1 &&
+        oldMessage.streaming === true &&
+        newMessage.streaming === true &&
+        oldMessage.id === newMessage.id &&
+        oldMessage.role === newMessage.role &&
+        oldMessage.createdAt === newMessage.createdAt &&
+        oldMessage.error === newMessage.error &&
+        oldMessage.execution === newMessage.execution;
+      if (!isStreamingTextDelta) return false;
+    }
+  }
+
+  return true;
+}
+
 function RatApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Open on the graph as it was last seen; the refresh below replaces it within seconds
@@ -57,8 +102,8 @@ function RatApp() {
   archiveCountRef.current = archiveEntries.length;
   const [usage, setUsage] = useState<UsagePool[] | null>(null);
   const [lineIsSample, setLineIsSample] = useState(!remembered?.line);
-  // False until the first answer, so sample data is never shown while real data is on its way
-  const [lineSettled, setLineSettled] = useState(Boolean(remembered?.line));
+  // Never substitute example projects for a failed load without a deliberate choice.
+  const [showExamples, setShowExamples] = useState(false);
   const [lineLoading, setLineLoading] = useState(false);
   const refreshInFlightRef = useRef(false);
   const [authRequired, setAuthRequired] = useState(false);
@@ -79,6 +124,11 @@ function RatApp() {
 
   const persistence = useWorkspacePersistence(notify);
   const { workspace, setWorkspace } = persistence;
+  const graphConversationsRef = useRef(workspace.conversations);
+  if (!sameGraphConversationSnapshot(graphConversationsRef.current, workspace.conversations)) {
+    graphConversationsRef.current = workspace.conversations;
+  }
+  const graphConversations = graphConversationsRef.current;
   const lineRef = useRef(lineData);
   lineRef.current = lineData;
 
@@ -106,10 +156,14 @@ function RatApp() {
     document.title = working ? 'Running · RAT' : finishedUnseen ? 'Done · RAT' : 'RAT';
   }, [finishedUnseen, working]);
 
+  const [backendOutdated, setBackendOutdated] = useState(false);
   const readHealth = useCallback(async () => {
     try {
       const res = await apiFetch('/api/health');
-      const data = res.ok ? ((await res.json()) as { stubMode?: boolean }) : null;
+      const data = res.ok ? ((await res.json()) as { stubMode?: boolean; backendRevision?: string }) : null;
+      if (data && import.meta.env.PROD && typeof __RAT_BACKEND_REVISION__ !== 'undefined') {
+        setBackendOutdated(data.backendRevision !== __RAT_BACKEND_REVISION__);
+      }
       if (typeof data?.stubMode === 'boolean') setStubMode(data.stubMode);
     } catch {
       // the graph says it when the server is out of reach
@@ -190,21 +244,24 @@ function RatApp() {
     refreshInFlightRef.current = true;
     const isLight = opts?.light === true;
     if (!isLight) setLineLoading(true);
-    let answered = true;
     void refreshUsage();
     if (!isLight) void refreshArchiveData();
     try {
-      const res = await apiFetch(`/api/rat/line?archived=1${isLight ? '' : '&boards=10'}`);
+      // The graph route budgets 12s for Python. A stalled connection must release the refresh lock too.
+      const res = await apiFetch(`/api/rat/line?archived=1${isLight ? '' : '&boards=10'}`, {
+        signal: AbortSignal.timeout(20_000),
+      });
       setAuthRequired(res.status === 401);
       if (!res.ok) {
+        setOfflineReason(res.status === 401 ? '' : `Project request failed (HTTP ${res.status}).`);
         return;
       }
-      const payload = (await res.json()) as Partial<LineData> & { available?: boolean; boards?: BoardProjectPayload[] };
-      setOfflineReason(payload?.available ? '' : payload?.reason || 'RAT did not answer.');
-      if (payload && payload.available && Array.isArray(payload.projects)) {
+      const payload = (await res.json()) as Partial<LineData> & { boards?: BoardProjectPayload[] };
+      if (payload?.available && Array.isArray(payload.projects)) {
+        setOfflineReason('');
+        setShowExamples(false);
         setLineData({ available: true, projects: payload.projects });
         setLineIsSample(false);
-        setLineSettled(true);
         patchGraphSnapshot({ line: { available: true, projects: payload.projects } });
         // A background tick leaves the boards out: they are most of the work and change with a turn, not with time
         if (!isLight) {
@@ -212,12 +269,13 @@ function RatApp() {
           setBoardPayloads(boards);
           patchGraphSnapshot({ boards });
         }
+      } else {
+        setOfflineReason(payload?.reason || 'RAT returned no project list.');
       }
-    } catch {
-      answered = false; // out of reach: what was read last stays, and the line at the top says so
+    } catch (error) {
+      setOfflineReason(error instanceof Error ? error.message : 'The project request failed.');
     } finally {
       refreshInFlightRef.current = false;
-      if (answered) setLineSettled(true);
       if (!isLight) setLineLoading(false);
     }
   }, [refreshArchiveData, refreshUsage]);
@@ -230,6 +288,31 @@ function RatApp() {
     void refreshLineData();
     void readHealth();
   });
+
+  // The health endpoint can answer while the graph is still starting or after one lost request.
+  useEffect(() => {
+    if (!offlineReason || authRequired || !reachable || lineLoading) return;
+    const retry = () => {
+      if (!document.hidden && !refreshInFlightRef.current) void refreshLineData();
+    };
+    const timer = window.setTimeout(retry, 15_000);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [offlineReason, authRequired, reachable, lineLoading, refreshLineData]);
+
+  useEffect(() => {
+    if (!reachable || authRequired || lineIsSample) return;
+    const tick = () => { if (!document.hidden) void refreshLineData({ light: true }); };
+    const timer = window.setInterval(tick, 15_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [reachable, authRequired, lineIsSample, refreshLineData]);
 
   const handleSaveApiToken = useCallback(
     (e: FormEvent) => {
@@ -344,7 +427,12 @@ function RatApp() {
             : c
         ),
       }));
-      const done = await startRepoTurn(request, (view) => patchReply({ content: view.text || view.note }));
+      setStreamingReply(replyId, 'Starting…');
+      const done = await startRepoTurn(request, (view) => {
+        const content = view.text || view.note;
+        setStreamingReply(replyId, content);
+        patchReply({ content });
+      });
       if (done.stub) {
         // Without a saved chat this copy is all there is of the step; in a real chat it would stay as if it had been said
         const onlyHere = !hasChat(lineRef.current, request.chatId);
@@ -354,6 +442,7 @@ function RatApp() {
           ...(onlyHere ? {} : { conversations: prev.conversations.filter((c) => c.id !== convId) }),
           workGraphOverlay: prev.workGraphOverlay && settleStepInOverlay(prev.workGraphOverlay, request.chatId),
         }));
+        clearStreamingReply(replyId);
         note('Stubs are on: no agent ran. Turn them off in Settings.');
         return;
       }
@@ -403,10 +492,11 @@ function RatApp() {
         setWorkspace((prev) => ({
           ...prev,
           conversations: putAwayUnsentCopy(prev.conversations, prev.workGraphOverlay, convId, request.chatId, done.text),
-          ...(prev.workGraphOverlay
+          ...(prev.workGraphOverlay && !prev.conversations.find((c) => c.id === convId)?.messages.some((m) => m.streaming && m.id !== replyId)
             ? { workGraphOverlay: unsentStepInOverlay(prev.workGraphOverlay, request.chatId, done.error) }
             : {}),
         }));
+        clearStreamingReply(replyId);
         note(done.error);
         if (done.error !== STOPPED) notify(`${request.title || 'The turn'}: ${done.error}`);
         return;
@@ -421,6 +511,7 @@ function RatApp() {
       }
       await refreshLineData();
       settleCopy(done.text);
+      clearStreamingReply(replyId);
     },
     [notify, refreshLineData, setWorkspace, startRepoTurn]
   );
@@ -593,13 +684,19 @@ function RatApp() {
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg)] text-[var(--ink)]">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {backendOutdated && reachable && (
+          <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 text-xs text-[var(--warning)]">
+            <span>Desk and the running backend are different builds. Restart the RAT server after active chats finish.</span>
+            <button type="button" className="rounded border border-[var(--border)] px-2 py-1 hover:bg-[var(--bg-hover)]" onClick={() => window.location.reload()}>Reload</button>
+          </div>
+        )}
         {!reachable && (
           <div
             role="status"
             data-testid="unreachable-line"
             className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-1.5 text-[12.5px] text-[var(--warning)]"
           >
-            RAT is not reachable. Trying again; nothing can be sent until it is back.
+            Reconnecting to RAT… Sending is paused.
           </div>
         )}
 
@@ -642,14 +739,18 @@ function RatApp() {
         )}
 
         {/* RAT core offline notice: one line with raw error behind Details */}
-        {offlineReason && (
+        {offlineReason && reachable && !authRequired && (
           <div
             role="status"
             data-testid="core-offline-banner"
             className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 text-[12.5px] text-[var(--ink-secondary)]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>RAT core is offline. Run uv sync, then reload.</span>
+              <span>{lineIsSample ? 'Could not load projects.' : 'Could not refresh projects. Showing the last saved view.'}</span>
+              <button type="button" disabled={lineLoading} onClick={() => handleRefreshLine()}
+                className="text-[12.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer">
+                {lineLoading ? 'Retrying…' : 'Try again'}
+              </button>
               {offlineReason && (
                 <button
                   type="button"
@@ -689,13 +790,31 @@ function RatApp() {
               />
             </Suspense>
           </main>
-        ) : !lineSettled ? (
+        ) : lineIsSample && !showExamples ? (
           <main
             role="status"
             data-testid="work-graph-first-load"
             className="flex min-w-0 flex-1 items-center justify-center bg-[var(--bg)] text-[14px] text-[var(--muted)]"
           >
-            Loading your repos…
+            {authRequired || offlineReason || !reachable ? (
+              <div className="max-w-sm space-y-3 px-6 text-center">
+                <h1 className="font-editorial text-xl text-[var(--ink)]">
+                  {authRequired ? 'Connect to RAT Desk' : 'Waiting for your projects'}
+                </h1>
+                <p>{authRequired ? 'Use the token above to open your projects.' :
+                  'Check that RAT Desk is running on your computer. This view will reconnect automatically.'}</p>
+                {!reachable && !authRequired && (
+                  <button type="button" disabled={lineLoading} onClick={() => handleRefreshLine()}
+                    className="mr-4 cursor-pointer text-[var(--accent)] hover:underline">
+                    {lineLoading ? 'Retrying…' : 'Try again'}
+                  </button>
+                )}
+                <button type="button" onClick={() => setShowExamples(true)}
+                  className="cursor-pointer rounded-[7px] border border-[var(--border)] px-3 py-2 text-[var(--ink)] hover:bg-[var(--bg-hover)]">
+                  Explore sample projects
+                </button>
+              </div>
+            ) : 'Loading your repos…'}
           </main>
         ) : (
           <WorkGraphWorkspace
@@ -707,7 +826,7 @@ function RatApp() {
             archiveLoadingMore={archiveLoadingMore}
             onLoadMoreArchive={loadMoreArchive}
             onMutateArchiveState={handleMutateArchiveState}
-            conversations={workspace.conversations}
+            conversations={graphConversations}
             projects={workspace.projects}
             usage={usage}
             undelivered={undelivered}
@@ -717,7 +836,7 @@ function RatApp() {
             savedOverlay={workspace.workGraphOverlay}
             onChangeOverlay={handleChangeWorkGraphOverlay}
             liveAvailable={!lineIsSample}
-            reachable={reachable}
+            reachable={reachable && !authRequired && !offlineReason}
             loading={lineLoading}
             onRefresh={handleRefreshLine}
             onDispatchWorkStep={handleDispatchWorkStep}
