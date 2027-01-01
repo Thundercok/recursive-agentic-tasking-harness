@@ -683,7 +683,7 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                   onClick={(e) => onOpenMoreMenu(e, node)}
                   className="inline-flex h-7 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2 text-[12.5px] leading-none text-[var(--ink-secondary)] hover:border-[var(--ink-secondary)] hover:text-[var(--ink)] cursor-pointer"
                 >
-                  More
+                  ⋯
                 </button>
               )}
               <button
@@ -726,7 +726,6 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                   }`}
                 >
                   <PanelRight className="h-3.5 w-3.5" />
-                  Details
                   {inspectorArtifactCount > 0 && (
                     <span className="font-mono text-[10.5px] tabular-nums">{inspectorArtifactCount}</span>
                   )}
@@ -738,22 +737,22 @@ export const DeepChatSheet = memo(function DeepChatSheet({
                 data-testid="inspector-expand-btn"
                 title={chatExpanded ? 'Standard width (680px)' : 'Wide reading mode (920px)'}
                 onClick={onToggleExpanded}
-                className={`inline-flex h-7 items-center justify-center rounded-[6px] px-2 text-[11.5px] font-medium cursor-pointer transition-colors ${
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[12.5px] cursor-pointer transition-colors ${
                   chatExpanded
                     ? 'bg-[var(--bg-hover)] text-[var(--ink)]'
                     : 'text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)]'
                 }`}
               >
-                {chatExpanded ? 'Narrow' : 'Wide'}
+                {chatExpanded ? '⤡' : '⤢'}
               </button>
               <button
                 type="button"
                 aria-label="Close chat" title="Close chat (Esc)"
                 data-testid="inspector-close-btn"
                 onClick={onClose}
-                className="inline-flex h-7 items-center justify-center rounded-[6px] px-2 text-[11.5px] font-medium text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[16px] leading-none text-[var(--muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink)] cursor-pointer"
               >
-                Close
+                ×
               </button>
             </div>
           </div>

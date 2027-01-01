@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { POOL_NAMES, litCells, refillText, type Tone, type UsagePool } from '../engine/usage';
 import { CellBar, TONE_COLOR } from './CellBar';
 
-const pctText = (v: number | null) => (v === null ? 'n/a' : `${Math.round(v)}%`);
+const pctText = (v: number | null) => (v === null ? '—' : `${Math.round(v)}%`);
 
 const SHORT_NAMES: Record<string, string> = {
   claude: 'Claude',
@@ -142,7 +142,7 @@ export function UsageCard({ pools, activePool, onRefresh }: UsageCardProps) {
         const blocked = current.status === 'blocked' || (pct !== null && pct <= 0);
         const tone: Tone =
           pct === null ? 'unknown' : blocked ? 'empty' : pct < 15 ? 'low' : 'ok';
-        const value = pct === null ? 'Unavailable' : blocked ? '0%' : `${Math.round(pct)}%`;
+        const value = pct === null ? '—' : blocked ? '0%' : `${Math.round(pct)}%`;
         const name = SHORT_NAMES[current.pool] ?? POOL_NAMES[current.pool] ?? current.pool;
         const back = current.refillAt !== null ? refillText(current.refillAt, now) : null;
 
@@ -151,7 +151,7 @@ export function UsageCard({ pools, activePool, onRefresh }: UsageCardProps) {
             <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
               <span className="text-[12.5px] font-medium text-[var(--ink)]">{name}</span>
               <span
-                className={`${pct === null ? 'text-[12.5px]' : 'text-[18px]'} font-semibold tabular-nums leading-none`}
+                className="text-[18px] font-semibold tabular-nums leading-none"
                 style={{ color: tone === 'ok' ? 'var(--ink)' : TONE_COLOR[tone] }}
               >
                 {value}

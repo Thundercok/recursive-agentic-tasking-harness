@@ -6,7 +6,6 @@ import type { ArchiveEntryRecord, WorkNode } from '../engine/workGraph';
 import type { WaitingQueueItem } from '../engine/workGraphTriage';
 import { formatShortcutLabel } from '../engine/keyboardShortcuts';
 import { ChatTree } from './ChatTree';
-import { DeskInput } from './deskUi';
 import { UsageCard } from './UsageCard';
 
 export interface WorkspaceSearchActiveHit {
@@ -209,14 +208,14 @@ const RailBody = memo(function RailBody({
       {/* Cross-repo quick search */}
       <div className="px-2.5 pb-2">
         <div className="relative flex items-center">
-          <DeskInput
+          <input
             type="search"
             aria-label="Search chats in every project"
             data-testid="rail-search-input"
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
             placeholder="Search chats…"
-            className="desk-input-trail pl-2.5"
+            className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] pl-2.5 pr-16 py-1 text-[12.5px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--accent)]"
           />
           <button
             type="button"
@@ -381,7 +380,7 @@ const RailBody = memo(function RailBody({
                 className="flex w-full items-center gap-1.5 rounded-[5px] px-2 py-1 text-left text-[11px] text-[var(--muted)] hover:text-[var(--ink)] cursor-pointer"
               >
                 <span>{showQuietPlates ? '▾' : '▸'}</span>
-                <span>{showQuietPlates ? 'Hide quiet projects' : `Quiet projects (${quietProjectsCount})`}</span>
+                <span>More projects ({quietProjectsCount})</span>
               </button>
             )}
             {hiddenProjectsCount > 0 && (
@@ -573,15 +572,6 @@ export const WorkspaceLeftRail = memo(function WorkspaceLeftRail({
         <div className="h-full">
           <RailBody {...rest} onToggleSidebar={() => onCloseMobile?.()} />
         </div>
-        <button
-          type="button"
-          data-testid="sidebar-mobile-close-btn"
-          aria-label="Close sidebar"
-          onClick={() => onCloseMobile?.()}
-          className="absolute right-3 top-3 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--ink)]"
-        >
-          Close
-        </button>
       </div>
     );
   }

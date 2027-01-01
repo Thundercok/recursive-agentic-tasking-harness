@@ -51,8 +51,6 @@ export interface ChatOrbitViewProps {
   onStopChat?: (node: WorkNode) => void;
   /** Opens shared-file conflict resolver / branch comparison for a colliding file. */
   onResolveConflict?: (filePath: string) => void;
-  /** Hide the empty-state copy when another first-run card is already on screen. */
-  hideEmpty?: boolean;
 }
 
 type ChatFilter = 'all' | 'active' | 'done';
@@ -124,7 +122,6 @@ export const ChatOrbitView = memo(function ChatOrbitView({
   onForkChat,
   onStopChat,
   onResolveConflict,
-  hideEmpty = false,
 }: ChatOrbitViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
@@ -726,7 +723,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
       )}
 
       {/* Calm empty state */}
-      {!hideEmpty && layout.planets.length === 0 && (
+      {layout.planets.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center pr-[18%]">
           <div className="flex flex-col items-center gap-2 text-center opacity-80">
             <MessageSquarePlus className="h-5 w-5 text-[var(--accent)]" />

@@ -1136,7 +1136,7 @@ const WorkspacePromptDockInner = forwardRef<WorkspacePromptDockHandle, Workspace
               )}
             </div>
 
-            {projectTargets && <div className="mb-1 flex items-center gap-2 text-xs text-[var(--muted)]"><label htmlFor="dock-project-target">Run in</label><select id="dock-project-target" value="Github" onChange={(e) => onChooseProject?.(e.target.value)} className="min-w-0 max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[var(--ink)]"><option value="Github">All projects</option>{projectTargets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
+            {projectTargets && <div className="mb-1 flex items-center gap-2 text-xs text-[var(--muted)]"><label htmlFor="dock-project-target">Run in</label><select id="dock-project-target" value="Github" onChange={(e) => onChooseProject?.(e.target.value)} className="min-w-0 max-w-full rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[var(--ink)]"><option value="Github">Projects (across repositories)</option>{projectTargets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
             <div className="flex items-center justify-between gap-2">
               <div className="relative min-w-0">
                 <SetupLine

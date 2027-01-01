@@ -15,12 +15,12 @@ interface WorkGraphQuickSwitcherProps {
 }
 
 const KIND_LABELS: Record<QuickJumpKind, string> = {
-  repo: 'Project',
+  repo: 'Repo',
   node: 'Chat',
   file: 'File',
   artifact: 'Doc',
-  subsystem: 'Part',
-  command: 'Action',
+  subsystem: 'Map',
+  command: 'Cmd',
 };
 
 function dotColor(entry: QuickJumpEntry): string | null {
@@ -111,7 +111,7 @@ export function WorkGraphQuickSwitcher({
       }}
       className="fixed inset-0 z-60 flex items-start justify-center bg-black/28 px-4 pt-[11vh]"
     >
-      <div className="desk-panel flex w-full max-w-[560px] flex-col overflow-hidden text-[var(--ink)]">
+      <div className="flex w-full max-w-[560px] flex-col overflow-hidden rounded-[12px] border border-[var(--border)] bg-[var(--bg)] text-[var(--ink)] shadow-[0_18px_48px_rgba(20,20,19,0.18)]">
         {/* Search Bar */}
         <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-4 py-3">
           <span className="font-mono text-[11px] text-[var(--muted)]" aria-hidden="true">
@@ -131,7 +131,7 @@ export function WorkGraphQuickSwitcher({
               setActiveIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Jump to a project, chat, file, doc, or action…"
+            placeholder="Jump to repo, chat, file, .docx/.pdf doc, or command…"
             className="w-full bg-transparent text-[14px] text-[var(--ink)] placeholder:text-[var(--muted)] outline-none focus:outline-none focus-visible:outline-none"
           />
           <button
@@ -152,7 +152,7 @@ export function WorkGraphQuickSwitcher({
         >
           {results.length === 0 ? (
             <div className="px-3 py-8 text-center text-[12.5px] text-[var(--muted)]">
-              No matching projects, chats, files, or parts.
+              No matching repos, nodes, files, or subsystems.
             </div>
           ) : (
             results.map((entry, idx) => {
@@ -172,7 +172,7 @@ export function WorkGraphQuickSwitcher({
                   }`}
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <span className="w-[4.75rem] shrink-0 whitespace-nowrap font-mono text-[11px] uppercase tracking-wide text-[var(--muted)]">
+                    <span className="w-[38px] shrink-0 font-mono text-[11px] uppercase tracking-wide text-[var(--muted)]">
                       {KIND_LABELS[entry.kind]}
                     </span>
                     {dot && (
@@ -217,7 +217,7 @@ export function WorkGraphQuickSwitcher({
         {/* Footer Hint */}
         <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 font-mono text-[11px] text-[var(--muted)]">
           <span>↑↓ navigate · ↵ jump &amp; zoom</span>
-          <span>Esc to close</span>
+          <span>0 tokens</span>
         </div>
       </div>
     </div>
