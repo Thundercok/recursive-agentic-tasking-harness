@@ -11,7 +11,7 @@ from rat.ptr.objects import ObjectStore
 from rat.tool_loop import READ_ONLY_TOOLS, TOOL_SCHEMAS, ModelReply, ToolCall, execute_tool, run_tool_loop
 
 TODAY = ["read_file", "edit_file", "write_file", "run_command", "search"]
-PTR = ["ptr_deref", "ptr_peek", "ptr_grep", "ptr_ask", "ptr_diff"]
+PTR = ["ptr_deref", "ptr_peek", "ptr_grep", "ptr_ask", "ptr_diff", "ptr_report"]
 
 
 @pytest.fixture

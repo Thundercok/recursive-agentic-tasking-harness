@@ -6,11 +6,11 @@ A ToolSpec's params is a JSON schema (type object). Keys starting with "x-" are 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from rat.ptr import settings, tools
+from rat.ptr import session, settings, tools
 from rat.ptr.errors import PtrError
 from rat.ptr.hashing import KINDS
 from rat.ptr.objects import ObjectStore, default_workdir
@@ -92,6 +92,14 @@ for _spec in (
                                     "x-flags": ["--expected-old"]}},
                   ["name", "new", "expected_old"]),
              False, lambda ctx, a: tools.set_ref(ctx, **a), local_model=False),
+    ToolSpec("report", "Inside a child session: hand in your result as a short summary and pointers to what you made.",
+             _obj({"summary": {"type": "string", "description": "what you did and found, at most 150 words",
+                               "x-flags": ["--summary"]},
+                   "output": {"type": "array", "items": {"type": "string"}, "x-flags": ["--output"],
+                              "description": "pointers to what you made, each optionally ending in =<kind>"},
+                   "status": {"type": "string", "enum": ["done", "partial", "failed"], "x-flags": ["--status"]}},
+                  ["summary"]),
+             False, lambda ctx, a: session.report(ctx, **a)),
 ):
     register(_spec)
 
@@ -121,16 +129,24 @@ def call_tool(name: str, args: dict, ctx: ToolContext) -> ToolResult:
         jsonschema.validate(args, _model_schema(spec.params))
     except jsonschema.ValidationError as exc:
         return tools.failure(PtrError("BAD_INPUT", f"{name}: {exc.message}"))
+    s = ctx.session
+    if s is not None and name in session.CHARGED and (refused := session.over_budget(ctx.store, s)) is not None:
+        return tools.failure(refused)
     try:
-        return spec.handler(ctx, dict(args))
+        result = spec.handler(ctx, dict(args))
     except PtrError as exc:
         return tools.failure(exc)
+    if s is not None and result.ok:
+        session.log_reads(ctx.store, s, name, result)
+    return result
 
 
 def context_from_env(workdir: Path | None = None, *, asker: Asker | None = None,
                      cloud_asker: Asker | None = None) -> ToolContext:
-    """A context from RAT_PTR_WORKDIR, RAT_PTR_AGENT and RAT_PTR_WRITE_NS. asker None means local Ollama; the
+    """A context from RAT_PTR_WORKDIR, RAT_PTR_AGENT and RAT_PTR_WRITE_NS, or a child session (rat.ptr.session). asker None means local Ollama; the
     cloud asker is supplied by the adapter and used only with RAT_PTR_ASK_CLOUD=1."""
     wd = Path(workdir) if workdir else default_workdir()
-    return ToolContext(wd, ObjectStore.for_workdir(wd), agent=settings.agent_name(),
-                       write_ns=settings.write_namespaces(), asker=asker, cloud_asker=cloud_asker)
+    ctx = ToolContext(wd, ObjectStore.for_workdir(wd), agent=settings.agent_name(),
+                      write_ns=settings.write_namespaces(), asker=asker, cloud_asker=cloud_asker)
+    s = session.current_session(wd, ctx.store)  # a child's folder or RAT_PTR_NS: its namespace, read log and budget
+    return ctx if s is None else replace(ctx, agent=s.agent, write_ns=s.write_ns, session=s)

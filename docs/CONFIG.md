@@ -74,9 +74,13 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_PTR` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_AGENT` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_ASK_CLOUD` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_DEREF_BUDGET` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_DERIVED_MAX_MB` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_GC_GRACE_DAYS` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_MAX_BLOB_MB` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_NS` |  | `rat/ptr/session.py`, `rat/ptr/settings.py` |
+| `RAT_PTR_REBASE` |  | `rat/ptr/settings.py` |
+| `RAT_PTR_SESSION_TTL_S` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_STORE` |  | `rat/ptr/objects.py`, `rat/ptr/settings.py` |
 | `RAT_PTR_WORKDIR` |  | `rat/ptr/settings.py` |
 | `RAT_PTR_WRITE_NS` |  | `rat/ptr/settings.py` |

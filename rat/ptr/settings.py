@@ -30,6 +30,11 @@ def workdir_override() -> str:
     return os.environ.get("RAT_PTR_WORKDIR", "").strip()
 
 
+def session_ns() -> str:
+    """RAT_PTR_NS names the child session a pointer tool runs in, over the folder binding (rat.ptr.session)."""
+    return os.environ.get("RAT_PTR_NS", "").strip()
+
+
 def agent_name() -> str:
     return os.environ.get("RAT_PTR_AGENT", "").strip() or "cli"
 
@@ -50,3 +55,26 @@ def write_namespaces() -> tuple[str, ...]:
     """Ref prefixes a writer may set (RAT_PTR_WRITE_NS, comma-separated). Empty: any name."""
     raw = os.environ.get("RAT_PTR_WRITE_NS", "")
     return tuple(p.strip() for p in raw.split(",") if p.strip())
+
+
+def _int(name: str, default: int) -> int:
+    try:
+        value = int(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def deref_budget() -> int:
+    """RAT_PTR_DEREF_BUDGET: tokens a child may read with deref and ask before they are refused. Default 40000."""
+    return _int("RAT_PTR_DEREF_BUDGET", 40_000)
+
+
+def rebase() -> bool:
+    """RAT_PTR_REBASE=0 makes a /tree step whose inputs changed under it only warn instead of running once more."""
+    return os.environ.get("RAT_PTR_REBASE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def session_ttl_s() -> float:
+    """RAT_PTR_SESSION_TTL_S: after this many seconds a child session whose process is gone is ignored. Default 6 h."""
+    return _float("RAT_PTR_SESSION_TTL_S", 6 * 3600.0)

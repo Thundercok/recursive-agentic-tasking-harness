@@ -1,5 +1,6 @@
 """The one error of the pointer store. Codes: BAD_PTR, BAD_INPUT, NOT_FOUND, GONE, AMBIGUOUS, CAS_MISMATCH, DENIED,
-TOO_LARGE, NO_MODEL, NOT_A_REPO."""
+TOO_LARGE, NO_MODEL, NOT_A_REPO, BUDGET (a child's deref budget is spent),
+NO_SESSION (a tool that needs a child session ran outside one)."""
 from __future__ import annotations
 
 

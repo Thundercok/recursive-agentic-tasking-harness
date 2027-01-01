@@ -16,8 +16,8 @@ def ctx(tmp_path):
     store.close()
 
 
-def test_registry_has_the_seven_tools_with_valid_schemas():
-    assert list(api.REGISTRY) == ["deref", "peek", "grep", "ask", "diff", "put", "set_ref"]
+def test_registry_has_the_eight_tools_with_valid_schemas():
+    assert list(api.REGISTRY) == ["deref", "peek", "grep", "ask", "diff", "put", "set_ref", "report"]
     for spec in api.REGISTRY.values():
         jsonschema.Draft202012Validator.check_schema(spec.params)
         assert spec.params["type"] == "object" and spec.description.endswith(".")
@@ -26,7 +26,7 @@ def test_registry_has_the_seven_tools_with_valid_schemas():
 
 def test_model_schemas_drop_cli_hints_and_put_is_not_offered_locally():
     names = [t["function"]["name"] for t in api.tool_schemas(prefix="ptr_", local_model=True)]
-    assert names == ["ptr_deref", "ptr_peek", "ptr_grep", "ptr_ask", "ptr_diff"]
+    assert names == ["ptr_deref", "ptr_peek", "ptr_grep", "ptr_ask", "ptr_diff", "ptr_report"]
     assert "x-flags" not in repr(api.tool_schemas()) and "x-positional" not in repr(api.tool_schemas())
 
 

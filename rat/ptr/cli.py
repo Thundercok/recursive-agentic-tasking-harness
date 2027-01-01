@@ -33,6 +33,8 @@ def _add_param(sp: argparse.ArgumentParser, name: str, schema: dict, required: b
         kw["action"] = "store_true"
     elif schema.get("type") == "integer":
         kw["type"] = int
+    elif schema.get("type") == "array":
+        kw["action"] = "append"
     if "enum" in schema:
         kw["choices"] = schema["enum"]
     if required and "x-flags" not in schema:

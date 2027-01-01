@@ -8,7 +8,7 @@ import hashlib
 import re
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from rat.ptr import settings
 from rat.ptr.cards import card_for, card_of, render_card
@@ -40,6 +40,7 @@ class ToolContext:
     asker: Asker | None = None              # None: the local Ollama summary model
     cloud_asker: Asker | None = None        # used only with RAT_PTR_ASK_CLOUD=1 and no local model
     cloud_model: str = "agy-cheap"
+    session: Any = None                     # rat.ptr.session.ChildSession: logs reads, enforces the deref budget
 
 
 @dataclass
