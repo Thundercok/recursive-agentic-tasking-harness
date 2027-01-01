@@ -33,7 +33,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_CLI_ENTRY` | Web Desk: a different rat entry point to run instead of `-m rat`. | `server/ratCoreExecutors.ts` |
 | `RAT_CONTEXT_POLICY` | `0` stops rat from starting a fresh agent conversation when resuming the old one would cost more (idle cache, bloated thread). | `rat/context_controller.py` |
 | `RAT_DEBUG` | `1` also prints rat's internal warnings to stderr (they always go to `<state dir>/rat.log`). | `rat/log.py` |
-| `RAT_DESK_PORT` | Desktop app build (`tools/build_desktop_app.sh`): the port its Web Desk listens on. Default `3000`. | `tools/build_desktop_app.sh` |
+| `RAT_DESK_PORT` | Desktop app build (`tools/build_desktop_app.sh`): the port its Web Desk listens on. Default `3000`. | `tools/build_desktop_app.sh`, `tools/restart_desktop.sh` |
 | `RAT_DESK_WORKER` | Web Desk: `0` runs every short route in a new Python process instead of the long-lived `python -m rat.desk --serve` workers. | `server/deskWorker.ts` |
 | `RAT_DESK_WORKERS` | Web Desk: how many long-lived route workers run at once. Default `2` (at most 8). | `server/deskWorker.ts` |
 | `RAT_ESCALATE_CHECK` | `0`: when the fix turn fails the check too, do not try once more on another lane. | `rat/turn_flow.py` |
@@ -45,7 +45,7 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_LADDER` | `big` (default) or `small` selects the model ladder profile; `0`/`off` turns it off. | `rat/model_ladder.py` |
 | `RAT_LINKS` | `0` prints file paths as plain text instead of terminal links. | `rat/ui/text.py` |
 | `RAT_LIVE_STEPS` | `1` prints every tool call in the scrollback as it happens. | `rat/ui/dock.py` |
-| `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/ratDiagnosticsChatCliRoutes.ts` |
+| `RAT_LOCAL_MODEL` | Ollama model for the local lane and summaries. Default `qwen3:4b-instruct`. | `rat/config.py`, `server/env.ts`, `server/ratDiagnosticsChatCliRoutes.ts` |
 | `RAT_LOOP_LIMIT` | Used when `RAT_CLAUDE_LOOP_LIMIT` is not set. | `rat/adapters/base.py` |
 | `RAT_LOOP_TOKEN_BUDGET` | No escalation to another lane once a turn's attempts spent this many tokens. Default `400000`. | `rat/turn_budget.py` |
 | `RAT_MAX_MODEL_CALLS` | Safety stop: model calls one turn may make (default 15/40/40 for a light/routine/complex build task, 20 for ask/plan/architect; `0` disables). Enforced on agy turns. | `rat/context_controller.py` |
@@ -56,6 +56,9 @@ Where a `WAKEUP_*` name has a `RAT_*` twin (`RAT_STATE_DIR`, `RAT_ORDER`, ...), 
 | `RAT_NO_SKILLS` | `1` disables injecting matched learned verified skills into turn prompts. | `rat/turn_context.py` |
 | `RAT_NO_TITLE` | `1` stops rat from setting the terminal title. | `rat/ui/layout.py` |
 | `RAT_OLLAMA_COMMANDS` | Programs the Ollama tool loop's `run_command` may start besides its built-in allow-list, comma-separated (`deno test,just`); `*` lets it run any shell command. | `rat/tool_loop.py` |
+| `RAT_OLLAMA_NUM_CTX` |  | `rat/tool_loop.py` |
+| `RAT_OLLAMA_NUM_PREDICT` |  | `rat/tool_loop.py` |
+| `RAT_OLLAMA_THINK` |  | `rat/tool_loop.py` |
 | `RAT_OLLAMA_TOOLS` | `0` runs Ollama via the CLI (`ollama run`) instead of the `/api/chat` tool loop. | `rat/adapters/ollama.py` |
 | `RAT_ORDER` | Lanes to route to, in order of preference, comma-separated. Default `agy-claude,agy-gemini,agy-orch,claude,ollama`. | `rat/config.py`, `server/ratDiagnosticsChatCliRoutes.ts` |
 | `RAT_PREWARM` | `1` loads the local Ollama model and the radar index in the background when the shell starts. | `rat/shell.py` |
