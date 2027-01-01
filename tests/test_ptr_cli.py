@@ -71,3 +71,9 @@ def test_cli_import_is_light(env):
     imported = {line.split("|")[-1].strip() for line in out.stderr.splitlines() if "|" in line}
     assert not imported & {"rat.engine", "rat.runtime", "rat.store"}, sorted(imported & {"rat.engine"})
 
+
+def test_gc_dry_run_via_cli(env):
+    _run(env, "put", "--kind", "text", stdin=b"loose\n")
+    out = _run(env, "gc", "--dry-run", "--grace-days", "0", "--json")
+    data = json.loads(out.stdout)
+    assert out.returncode == 0 and data["detail"]["swept"] >= 1 and data["text"].startswith("would sweep")

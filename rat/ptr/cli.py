@@ -1,5 +1,5 @@
 """The CLI adapter: `python -m rat.ptr <verb>` and `rat ptr <verb>`. Verbs come from rat.ptr.api.REGISTRY (set_ref
-is spelled set-ref), plus the admin verbs card, ref and summary. Text by default, --json prints the ToolResult.
+is spelled set-ref), plus the admin verbs card, ref, summary and gc. Text by default, --json prints the ToolResult.
 Exit codes: 0 ok, 1 usage, 2 a pointer error."""
 from __future__ import annotations
 
@@ -69,7 +69,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("ref", help="Print a ref's card, and with --log its history.", parents=[common])
     sp.add_argument("name")
     sp.add_argument("--log", action="store_true")
+    sp = sub.add_parser("gc", help="Delete objects nothing refers to (refs, pins, recent use) and trim the derived cache.",
+                        parents=[common])
+    sp.add_argument("--dry-run", action="store_true", help="report what would go; delete nothing")
+    sp.add_argument("--grace-days", type=float, default=None, help="keep anything used this recently (default 14)")
     return p
+
+
+def _gc(args: argparse.Namespace, ctx: tools.ToolContext) -> tools.ToolResult:
+    from dataclasses import asdict
+
+    from rat.ptr.gc import gc
+
+    try:
+        report = gc(ctx.store, grace_days=args.grace_days, dry_run=args.dry_run)
+    except tools.PtrError as exc:
+        return tools.failure(exc)
+    verb = "would sweep" if args.dry_run else "swept"
+    text = (f"{verb} {report.swept:,} objects ({report.swept_bytes:,} bytes); kept {report.marked:,} "
+            f"({report.kept_by_grace:,} only for being recent); evicted {report.derived_evicted:,} derived entries")
+    return tools.ToolResult(True, text, detail=asdict(report))
 
 
 def _run(args: argparse.Namespace, ctx: tools.ToolContext) -> tools.ToolResult:
@@ -79,6 +98,8 @@ def _run(args: argparse.Namespace, ctx: tools.ToolContext) -> tools.ToolResult:
         return tools.summary(ctx, args.ptr, args.model)
     if args.verb == "ref":
         return tools.ref_show(ctx, args.name, args.log)
+    if args.verb == "gc":
+        return _gc(args, ctx)
     spec = api.REGISTRY[args.verb.replace("-", "_")]
     values = {k: getattr(args, k) for k in spec.params.get("properties", {}) if getattr(args, k, None) is not None}
     if spec.stdin:

@@ -76,7 +76,8 @@ derived cache), `pins/` (GC roots of live runs) and its own `.gitignore`. Pointe
 (`ptr://ref/<name>[@<oid>]`) and derived outputs. The tools (deref, peek, grep, ask, diff, put, set_ref) live in
 `rat/ptr/api.py`, a transport-neutral registry that never prints, reads input or exits; the CLI (`python -m rat.ptr`,
 `rat ptr`) and the Ollama lane's `ptr_*` tools are adapters generated from it. `ask` is local-first (Ollama); a cloud
-fallback runs only with `RAT_PTR_ASK_CLOUD=1`. Other settings: `RAT_PTR_MAX_BLOB_MB`,
+fallback runs only with `RAT_PTR_ASK_CLOUD=1`. `rat ptr gc` sweeps what no ref, pin or recent use keeps
+(`RAT_PTR_GC_GRACE_DAYS`, `RAT_PTR_DERIVED_MAX_MB`); it never runs by itself. Other settings: `RAT_PTR_MAX_BLOB_MB`,
 `RAT_PTR_WORKDIR`, `RAT_PTR_AGENT` (who wrote an object) and `RAT_PTR_WRITE_NS` (ref prefixes a writer may set).
 With `RAT_PTR=1` the prompt's invariant zone also carries a short fixed hint on how to read pointers.
 
