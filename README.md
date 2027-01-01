@@ -95,6 +95,7 @@ rat --help                   # full CLI reference
 | `rat quota ...` | View or calibrate Antigravity/Claude lane quota |
 | `rat evolve` | Analyze `runlog.jsonl` + corrections and propose a regression-gated improvement |
 | `rat job run\|list\|cancel` | Long-running commands that outlive a turn and report back to their chat |
+| `rat agents …` | Named agents: list, remember, recall, send, workers, stop, redirect, tasks |
 | `rat eval ...` | Benchmark bug-fix tasks in `evals/tasks` across variants |
 | `rat slim-chats` | Move oversized (>2 MB) diffs from old chat files into `raw/` patches |
 | `rat clean [--days N] [--yes]` | Remove old raw logs, backups, `cache_dedup` files, images, and Desk attachments no chat mentions (dry-run by default) |
@@ -186,7 +187,7 @@ What's inside the Web Desk:
 - **Vitals, Health & Energy:** Per-chat health bars, turns left, what the next message will run with, and one-click *Run* for the predicted next action when the prompt box is empty.
 - **Deep Archive & Anti-Clutter:** Shelved/binned archive state, ranking, and search across chats.
 - **CLI State Diagnostics & Branch Merge panel:** Inspect live `rat` state and resolve branch merges from the UI.
-- **Stubs mode:** Try the UI with zero CLIs or API keys via `RAT_STUB_MODE=1 bun run dev`.
+- **Stubs mode:** Try the UI with zero CLIs or API keys via `RAT_STUB_MODE=1 bun run dev`. Stub replies are placeholders: no agent runs, and RAT does not save the chat. The sample workspace is preview-only and also saves nothing.
 
 ### macOS Desktop App
 

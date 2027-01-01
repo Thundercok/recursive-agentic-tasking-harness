@@ -36,6 +36,7 @@ export type WorkspaceShortcutAction =
   | 'quick_jump'
   | 'view_chats'
   | 'view_files'
+  | 'view_list'
   | 'view_inbox'
   | 'shortcuts_help'
   | 'escape';
@@ -67,6 +68,7 @@ export function resolveGlobalShortcut(
     if (!e.shiftKey && key === '1') return 'view_chats';
     if (!e.shiftKey && key === '2') return 'view_files';
     if (!e.shiftKey && key === '3') return 'view_inbox';
+    if (!e.shiftKey && key === '4') return 'view_list';
     if (key === '/' || key === '?') return 'shortcuts_help';
   }
 
@@ -89,6 +91,7 @@ export const WORKSPACE_SHORTCUT_LIST: readonly ShortcutReferenceRow[] = [
   { group: 'Navigation', keys: ['⌘', '1'], label: 'Switch to Graph view' },
   { group: 'Navigation', keys: ['⌘', '2'], label: 'Switch to Files view' },
   { group: 'Navigation', keys: ['⌘', '3'], label: 'Switch to Inbox' },
+  { group: 'Navigation', keys: ['⌘', '4'], label: 'Switch to List view' },
   { group: 'Navigation', keys: ['⌘', 'B'], label: 'Hide or show the sidebar' },
   { group: 'Navigation', keys: ['Alt', ']'], label: 'Jump to next chat needing your answer' },
   { group: 'Navigation', keys: ['Alt', '['], label: 'Jump to previous chat needing your answer' },
@@ -100,5 +103,5 @@ export const WORKSPACE_SHORTCUT_LIST: readonly ShortcutReferenceRow[] = [
   { group: 'Workspace', keys: ['Delete'], label: 'Move the selected chat to the Trash (asks first)' },
   { group: 'Workspace', keys: ['Alt', 'N'], label: 'Untangle the graph' },
   { group: 'Composer', keys: ['@'], label: 'Mention repo files, attached .docx/.pdf docs, or chats' },
-  { group: 'Composer', keys: ['/'], label: 'Run slash commands (/plan, /build, /review, /merge)' },
+  { group: 'Composer', keys: ['/'], label: 'Run slash commands (/plan, /build, /architect, /merge)' },
 ];
