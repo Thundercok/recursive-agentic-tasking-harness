@@ -166,21 +166,32 @@ def open_children(store, project: Path, parent_id: str, tasks: Sequence[str], ow
         if spent(store, project, links, family) >= loop_token_budget():
             raise Refused(f"the shared cap of {loop_token_budget():,} tokens is used up")
         made = []
+        worktree = _workers_in_worktrees(project)
         for task in tasks:
             cid = f"s-{uuid.uuid4().hex[:6]}"
             links[cid] = {"parent": parent_id, "kind": "sub", "by": "agent", "task": task, "status": "waiting",
                           "family": family, "project": str(project), "owner": owner, "boot": jobs._boot_time(),
-                          "created": time.time()}
+                          "created": time.time(), **({"worktree": True} if worktree else {})}
             made.append(cid)
     for cid, task in zip(made, tasks):
         store.rename_chat(project, cid, f"↳ {name_of(task)}"[:60])
         store.ensure_chat(project, cid)
+    from rat.agents import on_children_opened
+
+    on_children_opened(store, project, parent_id, made, list(tasks))
     return made
+
+
+def _workers_in_worktrees(project: Path) -> bool:
+    """Workers of a git repo with a commit run in copies, so they can work side by side and the coordinator stays free."""
+    from rat.worktree import has_commit
+
+    return has_commit(project) is True
 
 
 def new_request(store, project: Path, chat_id: str, prompt: str) -> None:
     """The user asks for something new in this chat: what it opens from now on is a new family, with a fresh cap."""
-    if prompt.startswith((WAKE_HEAD, "[JOB ")) or "family" not in subchat.load_links(store, project).get(chat_id, {}):
+    if prompt.startswith((WAKE_HEAD, "[JOB ", "[MESSAGE FROM")) or "family" not in subchat.load_links(store, project).get(chat_id, {}):
         return
     with editing(store, project) as links:
         if not {"parent", "above"} & links.get(chat_id, {}).keys():  # one opened from Projects works for that request
@@ -211,6 +222,9 @@ def turn_ended(store, project: Path, chat_id: str, *, ok: bool, cancelled: bool,
         link = links.get(chat_id, {})
         if child and not link.get("told"):
             _note_end(link, bool(_waits_for(links, chat_id)), ok=ok, cancelled=cancelled, card=card, text=text)
+            from rat.agents import on_child_status
+
+            on_child_status(store, project, chat_id, str(link.get("status") or ""))
     return child
 
 
@@ -225,7 +239,23 @@ def _ended_below(store, project: Path, above: Path, chat_id: str, *, ok: bool, c
         link = links.get(chat_id)
         if link and not link.get("told"):
             _note_end(link, waits, ok=ok, cancelled=cancelled, card=card, text=text)
+            from rat.agents import on_child_status
+
+            on_child_status(store, above, chat_id, str(link.get("status") or ""))
     return True
+
+
+def land_worker(store, project: Path, chat_id: str, diff: str) -> str:
+    """Put a worktree worker's diff into the folder. Empty when there was nothing to land; otherwise a note for the card."""
+    link = subchat.load_links(store, project).get(chat_id) or {}
+    if not link.get("worktree") or not (diff or "").strip():
+        return ""
+    from rat.patch import apply_patch_subset
+
+    ok, err, _ = apply_patch_subset(project, diff, run_before_hooks=False)
+    if ok:
+        return "applied to the project folder"
+    return f"not applied ({err or 'conflict'}); the diff is still in the worktree"
 
 
 def _note_end(link: dict, waits: bool, *, ok: bool, cancelled: bool, card: str, text: str) -> None:
@@ -266,14 +296,30 @@ def skip_over_cap(store, project: Path, links: Links) -> None:
 
 
 def to_start(links: Links) -> list[str]:
-    """The chats to start while none works in the folder of the links: those in projects' copies side by side, else one.
+    """The chats to start: those in projects' copies or in worktrees side by side, else one in the folder.
     The deepest one first, so a branch is finished before the next one starts; else in the order they were opened."""
     ready = [c for c, link in links.items() if by_agent(link) and link["status"] == "waiting" and is_mine(link)]
     ready.sort(key=lambda c: -len(subchat.ancestors(links, c)))
     # "open" too: that one waits for smaller chats, which work in its copy
     at_work = sum(by_agent(link) and bool(link.get("in")) and link["status"] in ("running", "open") for link in links.values())
     apart = [c for c in ready if links[c].get("in")][:max(0, AT_ONCE - at_work)]
-    return apart or ([] if at_work else [c for c in ready if not links[c].get("in")][:1])
+    if apart:
+        return apart
+    if at_work:
+        return []
+    wt_running = sum(bool(by_agent(link) and link.get("worktree") and link["status"] in ("running", "open"))
+                     for link in links.values())
+    trees = [c for c in ready if links[c].get("worktree")][:max(0, AT_ONCE - wt_running)]
+    if trees:
+        return trees
+    if wt_running:
+        return []
+    return [c for c in ready if not links[c].get("in") and not links[c].get("worktree")][:1]
+
+
+def starts_need_folder(links: Links, starting: Sequence[str]) -> bool:
+    """True when a chat about to start will edit the folder itself."""
+    return any(not links[c].get("in") and not links[c].get("worktree") for c in starting)
 
 
 def finished_parents(links: Links) -> list[str]:
@@ -309,8 +355,9 @@ def prompt_hint(store, project: Path, chat_id: str) -> str:
     return (
         "[SMALLER CHATS: before you start, count the parts of the task that have files or tests of their own. With three or "
         f"more, do not do them in this chat: run `{run}`, then end your turn. Each job becomes a chat of its own that knows "
-        "only the job text, so name the files and what done means. They run one after the other in this folder, and you get "
-        "their results in a new message; then you join the parts and check the whole. With fewer parts, do the work here.]"
+        "only the job text, so name the files and what done means. In a git repo they run side by side in copies of the "
+        "folder; otherwise one after the other in this folder. You get their results in a new message; then you join the "
+        "parts and check the whole. With fewer parts, do the work here.]"
     )
 
 

@@ -40,8 +40,11 @@ def test_fresh_chat_plan_mode_prompt(tmp_path: Path, monkeypatch) -> None:
     eng = _engine(tmp_path, monkeypatch, seen)
     eng.execute_chat_turn("plan it", tmp_path, "c1", eng.store.load_state(), pinned_agent="agy-claude", mode="plan",
                           extract_state=False)
+    from rat.agents import turn_block
+
+    ident = turn_block(eng.store, tmp_path, "c1", "plan it")
     assert seen[-1] == (STYLE + "[MODE: PLAN — Read-only planning mode. Analyze and propose a concrete step-by-step "
-                        "plan. Do NOT modify files.]\n\nplan it")
+                        "plan. Do NOT modify files.]\n\n" + ident + "\n\nplan it")
 
 
 def test_context_and_missed_turns_prompts(tmp_path: Path, monkeypatch) -> None:
@@ -52,10 +55,14 @@ def test_context_and_missed_turns_prompts(tmp_path: Path, monkeypatch) -> None:
     eng.execute_chat_turn("turn 2", tmp_path, "c1", st, pinned_agent="ollama", mode="ask", extract_state=False)
     eng.execute_chat_turn("turn 3", tmp_path, "c1", st, pinned_agent="agy-claude", mode="architect",
                           extract_state=False)
-    assert seen[1].startswith(STYLE + "Conversation context from earlier turns in this project:")
+    from rat.agents import turn_block
+
+    ident = turn_block(eng.store, tmp_path, "c1", "turn 2")
+    assert seen[1].startswith(STYLE + ident + "\n\nConversation context from earlier turns in this project:")
     assert seen[1].index("[MODE: ASK — Read-only Q&A mode.") > seen[1].index("Assistant (agy-claude): ans from agy-claude")
     assert seen[1].endswith("Current user request:\nturn 2")
-    assert seen[2].startswith("[MISSED TURNS FROM OTHER AGENTS]")
+    ident3 = turn_block(eng.store, tmp_path, "c1", "turn 3")
+    assert seen[2].startswith(ident3 + "\n\n[MISSED TURNS FROM OTHER AGENTS]")
     assert "[REPLY STYLE:" not in seen[2]
     assert seen[2].index("[MODE: ARCHITECT — Read-only architecture mode.") > seen[2].index("[/MISSED TURNS]")
     assert seen[2].endswith("Current user request:\nturn 3")

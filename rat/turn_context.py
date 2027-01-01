@@ -51,6 +51,17 @@ from rat.token_diet import build_repo_radar
 from rat.turn_budget import FailStreaks, stopped_by_rat, turn_failed
 from rat.warm_pool import WarmProcessPool
 
+def _with_agent_identity(store, workdir, chat_id: str, prompt: str, proj_instructions: str, lean: bool) -> str:
+    if lean:
+        return proj_instructions
+    from rat.agents import turn_block
+
+    ident = turn_block(store, workdir, chat_id, prompt)
+    if not ident:
+        return proj_instructions
+    return f"{proj_instructions.strip()}\n\n{ident}" if proj_instructions.strip() else ident
+
+
 RESET_ACTIONS = ("cold_reset", "surgical_reset")
 _REPLY_RULES_RE = re.compile(r"^#+ .*How to Write Replies", re.M)
 STEERING_CHARS = 48  # a shorter message on a resumed thread ("ok", "1", "fix that") steers it: no repo scan
@@ -218,6 +229,7 @@ def prepare_turn_context(
         "\n\n".join(filter(None, (load_global_instructions(), load_project_instructions(workdir)))),
         workdir, store.cfg.state_dir,
     )
+    proj_instructions = _with_agent_identity(store, workdir, chat_id, prompt, proj_instructions, lean)
     if not lean and mode == "build":
         from rat import across, jobs
         # How to hand off a long command and parts of the job; empty outside a chat turn.

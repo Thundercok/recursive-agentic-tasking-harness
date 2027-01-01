@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from rat import across, jobs, subchat
+from rat import across, children, jobs, subchat
 from rat.children import Links, by_agent, editing, finished_parents, is_mine
 from rat.folder_lock import try_folder
 from rat.log import warn
@@ -28,12 +28,17 @@ def _pid_file(store: WorkspaceStore, folder: Path) -> Path:
     return store._project_dir(folder) / "_runner.json"
 
 
-def _unfinished(store: WorkspaceStore, links: Links) -> bool:
+def _unfinished(store: WorkspaceStore, links: Links, folder: Path | None = None) -> bool:
     """Is there a chat to start, one that runs, or one to tell that its smaller chats have ended? Also in other projects."""
+    from rat.agent_mail import has_pending
+
+    if folder is not None and has_pending(store, folder):
+        return True
     return bool(finished_parents(links)) or any(
         by_agent(link) and is_mine(link) and (
             link["status"] in ("waiting", "running")
-            or bool(link["status"] == "open" and link.get("in") and _unfinished(store, subchat.load_links(store, Path(link["in"])))))
+            or bool(link["status"] == "open" and link.get("in") and _unfinished(
+                store, subchat.load_links(store, Path(link["in"])), Path(link["in"]))))
         for link in links.values())
 
 
@@ -47,13 +52,15 @@ def _start(folder: Path) -> int:
 
 def hand_over(store: WorkspaceStore, folder: Path) -> bool:
     """Give the smaller chats this process opened, and those nobody runs any more, to the folder's runner."""
+    from rat.agent_mail import has_pending
+
     known = subchat.load_links(store, folder)
     if above := next((link["above"] for link in known.values() if link.get("above")), ""):
         return hand_over(store, Path(above))  # a copy in which a chat opened from Projects works: one runner for them all
-    if not known:
+    if not known and not has_pending(store, folder):
         return False
     with editing(store, folder) as links:
-        if not _unfinished(store, links):
+        if not _unfinished(store, links, folder):
             return False
         fp = _pid_file(store, folder)
         pid = host_of(str(fp))[0]
@@ -122,12 +129,15 @@ def run_until_done(store: WorkspaceStore, manager: ExecutionManager, folder: Pat
     while True:
         while not manager.event_queue.empty():
             manager.event_queue.get_nowait()  # nobody looks at this process
+        links_now = subchat.load_links(store, folder)
+        need_folder = children.starts_need_folder(links_now, children.to_start(links_now))
         with try_folder(store, folder) as free:  # a web turn, a terminal or a chat of this runner may be editing here
-            if free:
+            if free or not need_folder:
                 manager.run_children(folder)
+        manager.deliver_agent_mail(folder)
         if manager.working_count() == 0:
             with editing(store, folder) as links:
-                if not _unfinished(store, links):
+                if not _unfinished(store, links, folder):
                     _pid_file(store, folder).unlink(missing_ok=True)
                     return
         time.sleep(poll_s)

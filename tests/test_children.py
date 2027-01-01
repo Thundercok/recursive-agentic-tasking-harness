@@ -236,7 +236,7 @@ def test_a_child_is_called_by_the_name_its_job_starts_with(sh: Shell) -> None:
     assert [sh.store.get_chat_title(sh.proj, c) for c in ids] == [
         "↳ circle area", "↳ Work in /private/tmp/x: create b.py and " + "y" * 18, "↳ one line"]
     sh.poll()
-    assert "↳ started: circle area ·" in sh.em.event_queue.get().text
+    assert "circle area:" in sh.em.event_queue.get().text
 
 
 def test_the_switcher_shows_the_family(sh: Shell) -> None:

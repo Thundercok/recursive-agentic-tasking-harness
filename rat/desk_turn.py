@@ -159,7 +159,10 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
         out = done.native_result
         try:  # the turn is stored: a failure in what follows must not report it as failed (as in runtime)
             deliver_subchat_result(store, folder, chat_id, text["title"] or chat_id, out, None)
-            if desk_children.hand_over(store, folder):  # they, and this chat when it goes on, work as this turn did
+            from rat.agent_mail import has_pending
+
+            if desk_children.hand_over(store, folder) or has_pending(store, folder):  # workers, mail, and this chat when it goes on
+                desk_children.hand_over(store, folder)
                 sessions.set_config(folder, chat_id, replace(chosen, agent=turn.pinned_agent, model=turn.model,
                                                              effort=turn.effort, mode=turn.mode), as_default=False)
         except Exception as exc:

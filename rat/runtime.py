@@ -567,10 +567,15 @@ class ExecutionManager:
                         link["told"] = True
                 if children.by_agent(links.get(parent)):
                     links[parent]["status"] = "running"
-            start = [] if wake or self.running_in(project) else children.to_start(links)
+            start = [] if wake else children.to_start(links)
+            if start and children.starts_need_folder(links, start) and self.running_in(project):
+                start = [c for c in start if links[c].get("in") or links[c].get("worktree")]
             for child in start:
                 links[child]["status"] = "running"
                 self._note_child(project, links[child], "started")
+                from rat.agents import on_child_status
+
+                on_child_status(store, project, child, "running")
         for parent, message in wake.items():
             children.goes_on(store, links, parent)
             self.submit(project, parent, message)
@@ -580,16 +585,21 @@ class ExecutionManager:
                 cfg = replace(cfg, mode="build") if cfg.mode == AUTO else cfg
                 folder = children.folder_of(project, links[child])
                 self.sessions.set_config(folder, child, cfg, as_default=False)
-                self.submit(folder, child, subchat.subchat_framing(links[child]["task"]), config=cfg)
+                self.submit(folder, child, subchat.subchat_framing(links[child]["task"]), config=cfg,
+                            use_worktree=bool(links[child].get("worktree")))
             except Exception:  # the others still start; this one is noted as lost (_note_lost)
                 warn("runtime: smaller chat %s not started", child)
+        self.deliver_agent_mail(project)
 
     def _note_child(self, project: Path, link: dict, how: str) -> None:
         from rat.children import name_of
 
-        job = name_of(str(link["task"]))[:60]
+        from rat.agents import activity_from_task, present
+
+        name = name_of(str(link["task"]))[:60]
+        doing = activity_from_task(name, str(link["task"])) or how
         tail = " · ^O to watch" if how == "started" else ""
-        self.event_queue.put(ChatNote(session_key(project, link["parent"]), f"↳ {how}: {job}{tail}"))
+        self.event_queue.put(ChatNote(session_key(project, link["parent"]), f"{present(name, doing)} · {how}{tail}"))
 
     def _note_lost(self, project: Path, chat_id: str, link: dict) -> None:
         """A child marked running that nothing runs, twice in a row, was lost with its process."""
@@ -605,6 +615,37 @@ class ExecutionManager:
             link.update(status="failed", card=subchat.result_card(chat_id, children.name_of(link["task"])[:60],
                                                                   "stopped without a result", False))
 
+    def deliver_agent_mail(self, only: Path | None = None) -> None:
+        """Deliver queued messages whose recipient is idle."""
+        from rat.agents import deliver_mail
+
+        store = self.engine.store
+        if only is not None:
+            folders = [only]
+        else:
+            from rat.board import known_projects
+
+            folders = [p for p in known_projects(store.load_state()) if p.is_dir()]
+        seen: set[str] = set()
+        for project in folders:
+            if not project or not Path(project).is_dir():
+                continue
+            key = str(Path(project).resolve())
+            if key in seen:
+                continue
+            seen.add(key)
+
+            def submit(proj, chat_id, prompt, _self=self):
+                skey = session_key(proj, chat_id)
+                if _self.is_running(skey) or _self.sessions.has_queued(skey):
+                    raise RuntimeError("busy")
+                _self.submit(proj, chat_id, prompt)
+
+            try:
+                deliver_mail(store, Path(project), submit)
+            except Exception:
+                warn("runtime: agent mail of %s not delivered", Path(project).name)
+
     def start_job_delivery(self) -> None:
         """Poll for finished jobs in the background while this process runs (the shell calls this once)."""
         if self._jobs_poller is not None:
@@ -617,6 +658,7 @@ class ExecutionManager:
                     self.announce_started_jobs()
                     self.deliver_finished_jobs()
                     self.run_children()
+                    self.deliver_agent_mail()
                     self.start_waiting_builds()  # a build in another RAT window does not tell this one when it ends
                 except Exception:
                     warn("runtime: job delivery failed")
@@ -1468,6 +1510,10 @@ def deliver_subchat_result(
     else:
         body = text or (err_msg or "")
         card = subchat.result_card(chat_id, title, f"{why}\n\n{body}" if why else body, ok, head=head)
+    if outcome is not None and not cancelled:
+        note = children.land_worker(store, project_dir, chat_id, getattr(outcome.result, "diff", "") or "")
+        if note:
+            card = f"{card}\n{note}"
     if children.turn_ended(store, project_dir, chat_id, ok=ok, cancelled=cancelled, card=card, text=text) or not parent_id:
         return
     task = subchat.load_links(store, project_dir).get(chat_id, {}).get("task", "")

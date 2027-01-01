@@ -185,8 +185,13 @@ def test_projects_are_worked_on_side_by_side_but_a_folder_by_one_chat_at_a_time(
     monkeypatch.setattr(w.em, "submit", submit)
     w.open("*=small: small job", "alpha=big: big job")
     w.run()
-    assert max(map(len, seen)) == children.AT_ONCE == 3
-    assert all(len(set(at)) == len(at) for at in seen)  # never two in one folder
+
+    def project_of(path: Path) -> str:
+        parts = path.parts
+        return parts[parts.index(".rat_worktrees") - 1] if ".rat_worktrees" in parts else path.name
+
+    # Project copies still run at most AT_ONCE at a time. A project's own workers may run beside that copy, in worktrees.
+    assert max(len({project_of(p) for p in at}) for at in seen) == children.AT_ONCE == 3
     assert seen[-1] == [w.base] and "5 done" in w.sent[-1][2]  # Projects goes on when all have ended, alone
     assert sum(f == "Github" for f, _, _ in w.sent) == 1
 

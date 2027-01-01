@@ -103,6 +103,14 @@ def record_turn(
     )
     # Not set_active_chat here: a turn finishing in the background must not pull the user to its chat.
     refresh_rolling_summary(store, local_model, workdir, chat_id)
+    try:
+        from rat.agents import after_turn
+
+        after_turn(store, workdir, chat_id)
+    except Exception:
+        from rat.log import warn
+
+        warn("agents: memory of %s not updated", chat_id)
 
     # Deterministic SLSC ledger update (diff files always immediate; Ollama extraction optional & non-blocking)
     turn_num = len(store.load_turns(workdir, chat_id=chat_id))
