@@ -76,7 +76,7 @@ def main() -> int:
         for fam, rows in sorted(groups.items()):
             verdicts = Counter(e["verdict"] for e in rows if e["type"] == "stale")
             rebases = Counter(e["outcome"] for e in rows if e["type"] == "rebase")
-            reports = [e for e in rows if e["type"] == "report_saved"]
+            reports = [e for e in rows if e["type"] == "report_saved" and not e.get("joined")]
             deref = sum(int(e.get("deref_tokens") or 0) for e in reports)
             briefs = sum(1 for e in rows if e["type"] == "brief_saved")
             budget = sum(1 for e in rows if e["type"] == "budget_refused")

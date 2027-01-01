@@ -8,7 +8,6 @@ import functools
 import json
 import re
 import subprocess
-import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -82,14 +81,13 @@ class TreeLink:
         self.check_logs: dict[str, str] = {}          # a step's last check output, pinned, for its retry
         self.extra: dict[str, list[tuple[str, str]]] = {}  # rebase inputs
         self.root_check: str | None = None          # the project check's last output
-        self._lock = threading.Lock()
 
     def ns(self, node_id: str) -> str:
         return f"tree/{part(self.tree_id)}/{part(node_id)}"
 
     @contextmanager
     def _store(self) -> Iterator[ObjectStore]:
-        with self._lock, ObjectStore.for_workdir(self.workdir) as store:  # one sqlite connection per thread use
+        with ObjectStore.for_workdir(self.workdir) as store:  # a connection per use: steps run on several threads
             yield store
 
     # ── before the call ──────────────────────────────────────────────────────
@@ -271,7 +269,8 @@ class TreeLink:
         ptr = save_report(store, report)
         log_event(store, "report_saved", ns=ns, status=status, summary_by=sm.by, outputs=len(outs),
                   read_deref=sum(1 for e in reads if e.source == "deref"),
-                  read_declared=sum(1 for e in reads if e.source != "deref"), deref_tokens=report.deref_tokens)
+                  read_declared=sum(1 for e in reads if e.source != "deref"), deref_tokens=report.deref_tokens,
+                  joined=True)  # its numbers are its children's: not counted twice
         return ptr
 
     @_safe()

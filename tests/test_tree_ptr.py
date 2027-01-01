@@ -8,7 +8,7 @@ import time
 import pytest
 
 from rat.graph import Node
-from rat.ptr import api, view
+from rat.ptr import api, summaries, view
 from rat.ptr.contract import load_report
 from rat.ptr.objects import ObjectStore
 from rat.ptr.resolve import resolve
@@ -29,6 +29,7 @@ def repo(tmp_path, monkeypatch):
     git(r, "add", "-A")
     git(r, "commit", "-qm", "init")
     monkeypatch.setenv("RAT_PTR", "1")
+    monkeypatch.setattr(summaries, "_asker", lambda ctx, timeout: None)  # never a real model call: the fallback
     for name in ("RAT_PTR_STORE", "RAT_PTR_NS", "RAT_PTR_REBASE", "RAT_PTR_WORKDIR"):
         monkeypatch.delenv(name, raising=False)
     return r
