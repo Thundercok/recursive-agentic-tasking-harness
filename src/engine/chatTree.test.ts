@@ -15,8 +15,8 @@ const show = (root: TreeItem, flipped: string[] = [], all: string[] = []) =>
 test('chats stand in chats, as deep as they go, and a folded one says what is inside it', () => {
   const chats = [chat('a', 1), chat('b', 2, { openedBy: 'a' }), chat('c', 3, { openedBy: 'b', status: 'needs_you' })];
   const root = projects(project(chatItems(chats)));
-  assert.deepEqual(show(root), ['Projects', '  app', '    a (waiting)']);
-  assert.deepEqual(show(root, ['chat:app:a', 'chat:app:b']), ['Projects', '  app', '    a', '      b', '        c (waiting)']);
+  assert.deepEqual(show(root), ['Projects', '  app', '    a', '      b', '        c (waiting)']);
+  assert.deepEqual(show(root, ['chat:app:a']), ['Projects', '  app', '    a (waiting)']);
   assert.deepEqual(show(root, ['projects']), ['Projects (waiting)']);
 });
 

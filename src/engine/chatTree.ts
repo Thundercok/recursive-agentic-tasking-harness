@@ -83,7 +83,8 @@ export function markWithInside(item: TreeItem): ChatMark {
   return (['waiting', 'running', 'failed'] as const).find((m) => all.includes(m)) ?? '';
 }
 
-export const opensByItself = (item: TreeItem): boolean => item.kind !== 'chat';
+export const opensByItself = (item: TreeItem): boolean =>
+  item.kind !== 'chat' || (item.inside.length > 0 && markWithInside(item) === 'waiting');
 
 /** The rows in sight. `flipped`: rows the user folded or unfolded; `showAll`: rows that list all their chats. */
 export function treeRows(root: TreeItem, flipped: ReadonlySet<string>, showAll: ReadonlySet<string>): TreeRow[] {
