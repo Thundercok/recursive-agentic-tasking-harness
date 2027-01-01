@@ -23,7 +23,8 @@ class Desk:
         self.store = WorkspaceStore(WakeupConfig(state_dir=tmp / "state"))
         self.ran: list = []
         self.events: list[tuple[str, dict]] = []
-        self.result = SimpleNamespace(worktree_path=None, worktree_branch="", result=SimpleNamespace(diff=""))
+        self.result = SimpleNamespace(worktree_path=None, worktree_branch="", response_text="done",
+                                      result=SimpleNamespace(diff="", exit_code=0))
         self.during = lambda: None
 
         class App:
@@ -171,7 +172,8 @@ def test_a_race_lane_works_in_a_copy_that_waits_for_apply(desk):
     app = desk.folder("app")
     copy = desk.tmp / "copy"
     copy.mkdir()
-    desk.result = SimpleNamespace(worktree_path=copy, worktree_branch="rat/x", result=SimpleNamespace(diff="diff --git a/a b/a\n"))
+    desk.result = SimpleNamespace(worktree_path=copy, worktree_branch="rat/x", response_text="done",
+                                  result=SimpleNamespace(diff="diff --git a/a b/a\n", exit_code=0))
     desk.send(project="app", chatId="c-1", worktree=True)
     assert desk.ran[0].use_worktree
     assert SessionManager(desk.store).get_last_worktree(app, "c-1")[0] == copy

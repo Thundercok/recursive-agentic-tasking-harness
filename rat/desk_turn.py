@@ -5,24 +5,29 @@ run one after the other, like the terminal's queue, or two agents would edit the
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import signal
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from rat import children, desk_family, jobs
 from rat.application import RatApplication
 from rat.ask import parse_ask
-from rat.automode import resolve_mode
+from rat.automode import AUTO, resolve_mode
 from rat.board import extra_session_dirs_for_repo, find_project, repo_member_dirs
 from rat.config import load_config
 from rat.engine import WakeupEngine
 from rat.execution_contracts import ExecutionEvent, ExecutionRequest
 from rat.order import offers_order, order_line
-from rat.session import SessionManager
+from rat.runtime import deliver_subchat_result
+from rat.session import SessionConfig, SessionManager
 from rat.store import WakeupState, WorkspaceStore, last_answered, project_slug
 from rat.turn_spec import live_turns
 
@@ -122,26 +127,73 @@ def run_turn(store: WorkspaceStore, engine: Any, request: dict[str, Any], emit: 
     eff_agent = text["agent"] or chosen.agent
     # Do not carry an old agent's model (e.g. Claude's "sonnet") onto a different pinned lane.
     eff_model = text["model"] or (chosen.model if eff_agent == chosen.agent else None)
-    copy = bool(request.get("worktree"))
-    turn = ExecutionRequest(
-        operation="chat_turn", prompt=prompt, workdir=folder, chat_id=chat_id, state=state,
-        pinned_agent=eff_agent, model=eff_model,
-        effort=text["effort"] or chosen.effort, mode=resolve_mode(prompt, text["mode"] or chosen.mode), use_worktree=copy,
-    )
+    config = SessionConfig(eff_agent, eff_model, text["mode"] or chosen.mode, text["effort"] or chosen.effort)
+    turns = _Turns(store, engine, sessions, state, folder, emit)
+    if request.get("worktree"):
+        return turns.run(chat_id, prompt, config, copy=True)
+    children.new_request(store, folder, chat_id, prompt)
+    try:
+        out = turns.run_in_folder(chat_id, prompt, config)
+        if out["refused"]:
+            desk_family.drop_waiting(store, folder, chat_id)
+            return out
 
-    def go() -> dict[str, Any]:
-        done = RatApplication(engine).execute(turn, on_event=lambda ev: emit(ev.type, ev.data))
+        def step(s: desk_family.Step) -> bool:
+            nonlocal out
+            emit("family", {"chatId": s.chat_id, "name": s.name, "wakes": s.wakes, "ended": s.ended, "total": s.total})
+            of_child = replace(config, mode="build") if config.mode == AUTO else config
+            if not s.wakes:
+                sessions.set_config(folder, s.chat_id, of_child, as_default=False)
+            done = turns.run_in_folder(s.chat_id, s.prompt, of_child, quiet=s.chat_id != chat_id)
+            if s.chat_id == chat_id:
+                out = done
+            return not done["refused"]
+
+        desk_family.run(store, folder, chat_id, step)
+        return out
+    except BaseException:  # the page was closed or cancelled the turn: SIGTERM, see main
+        desk_family.drop_waiting(store, folder, chat_id)
+        raise
+
+
+@dataclass(frozen=True)
+class _Turns:
+    """Runs turns of chats in one folder."""
+    store: WorkspaceStore
+    engine: Any
+    sessions: SessionManager
+    state: WakeupState
+    folder: Path
+    emit: Emit
+
+    def run_in_folder(self, chat_id: str, prompt: str, config: SessionConfig, *, quiet: bool = False) -> dict[str, Any]:
+        with folder_to_itself(self.store, self.folder, lambda: self.emit("queued", {"workdir": str(self.folder)})):
+            return self.run(chat_id, prompt, config, quiet=quiet)
+
+    def run(self, chat_id: str, prompt: str, config: SessionConfig, *, copy: bool = False, quiet: bool = False) -> dict[str, Any]:
+        """One turn. `quiet`: a smaller chat's words stay in its own chat, off the page of the one that opened it."""
+        turn = ExecutionRequest(
+            operation="chat_turn", prompt=prompt, workdir=self.folder, chat_id=chat_id, state=self.state,
+            pinned_agent=config.agent, model=config.model, effort=config.effort, mode=resolve_mode(prompt, config.mode),
+            use_worktree=copy,
+        )
+        told = (lambda ev: None) if quiet else (lambda ev: self.emit(ev.type, ev.data))
+        try:
+            done = RatApplication(self.engine).execute(turn, on_event=told)
+        except BaseException as exc:
+            deliver_subchat_result(self.store, self.folder, chat_id, self._title(chat_id), None, str(exc) or type(exc).__name__,
+                                   not isinstance(exc, Exception))
+            raise
         out = done.native_result
         if out is not None and out.worktree_path is not None and out.result.diff.strip():
-            sessions.set_last_worktree(folder, chat_id, out.worktree_path, out.worktree_branch or "", out.result.diff)
-        last = store.load_turns(folder, chat_id=chat_id, limit=1)
+            self.sessions.set_last_worktree(self.folder, chat_id, out.worktree_path, out.worktree_branch or "", out.result.diff)
+        deliver_subchat_result(self.store, self.folder, chat_id, self._title(chat_id), out, None)
+        last = self.store.load_turns(self.folder, chat_id=chat_id, limit=1)
         refused = bool(last) and last[-1].refused
-        return {"ok": True, "chatId": chat_id, "workdir": str(folder), "refused": refused, **done.payload}
+        return {"ok": True, "chatId": chat_id, "workdir": str(self.folder), "refused": refused, **done.payload}
 
-    if copy:
-        return go()
-    with folder_to_itself(store, folder, lambda: emit("queued", {"workdir": str(folder)})):
-        return go()
+    def _title(self, chat_id: str) -> str:
+        return self.store._load_titles(self.folder).get(chat_id, chat_id).lstrip("↳ ")
 
 
 def main() -> None:
@@ -152,9 +204,15 @@ def main() -> None:
         with lock:
             print("__RAT_EVENT__" + json.dumps(ExecutionEvent(kind, data).to_dict(), ensure_ascii=False), flush=True)
 
+    def stop(*_: object) -> None:
+        raise SystemExit(143)
+
     try:
-        cfg = load_config()
-        out = run_turn(WorkspaceStore(cfg), WakeupEngine(cfg), json.loads(sys.stdin.read() or "{}"), emit)
+        signal.signal(signal.SIGTERM, stop)  # so that a closed page leaves no chat waiting to be run
+        cfg, request = load_config(), json.loads(sys.stdin.read() or "{}")
+        if not request.get("worktree"):  # smaller chats work in the folder, not in a copy of it
+            jobs.OWNER_PID = os.getpid()
+        out = run_turn(WorkspaceStore(cfg), WakeupEngine(cfg), request, emit)
     except Exception as exc:
         out = {"ok": False, "error": str(exc) or type(exc).__name__}
     print(json.dumps(out, ensure_ascii=False), flush=True)

@@ -699,7 +699,14 @@ function RatApp() {
             : c
         ),
       }));
-      const done = await startRepoTurn(request, (view) => patchReply({ content: view.text || view.note }));
+      let familySteps = 0;
+      const done = await startRepoTurn(request, (view) => {
+        patchReply({ content: view.text || view.note });
+        if ((view.familySteps ?? 0) > familySteps) {
+          familySteps = view.familySteps ?? 0;
+          void refreshLineData({ light: true }); // the smaller chats appear and change state while this turn runs
+        }
+      });
       if (!done.saved || done.refused) setUndelivered({ nodeId: request.chatId, text: request.prompt });
       if (!done.saved) {
         patchReply({ content: done.text || done.error, error: done.error, streaming: false });

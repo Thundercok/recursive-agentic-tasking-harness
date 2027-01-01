@@ -57,3 +57,22 @@ it('new steps get chat ids shaped like RAT makes them', () => {
   assert.equal(newChatId(() => 0), 'c-000000');
   assert.match(newChatId(), /^c-[0-9a-f]{6}$/);
 });
+
+it('lists the smaller chats as they run, before the joined answer', async () => {
+  const seen: RepoTurnView[] = [];
+  const out = await readRepoTurn(
+    body(
+      frame('delta', { text: 'Two parts.' }) +
+        frame('family', { name: 'cart', wakes: false, ended: 0, total: 2 }) +
+        frame('family', { name: 'search', wakes: false, ended: 1, total: 2 }) +
+        frame('family', { name: '', wakes: true, ended: 2, total: 2 }) +
+        frame('delta', { text: 'All joined.' }) +
+        frame('result', { ok: true, outcome: { response: 'All joined.' } })
+    ),
+    (v) => seen.push(v)
+  );
+  const last = seen.at(-1)!;
+  assert.equal(last.text, 'Two parts.\n\n↳ cart (1 of 2)…\n\n↳ search (2 of 2)…\n\n↳ joining the parts…\n\nAll joined.');
+  assert.equal(last.familySteps, 3);
+  assert.equal(out.text, 'All joined.');
+});

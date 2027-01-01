@@ -22,6 +22,7 @@ export function useRepoTurns() {
       const failed = (error: string): RepoTurnOutcome => ({ ok: false, saved: false, text: '', agent: '', note: '', error });
       running.current += 1;
       let drawnAt = 0;
+      let steps = 0;
       try {
         const res = await apiFetch('/api/rat/turn', {
           method: 'POST',
@@ -34,7 +35,9 @@ export function useRepoTurns() {
         }
         return await readRepoTurn(res.body, (view) => {
           const now = performance.now();
-          if (now - drawnAt < DRAW_EVERY_MS) return;
+          const stepped = (view.familySteps ?? 0) !== steps;
+          if (now - drawnAt < DRAW_EVERY_MS && !stepped) return;
+          steps = view.familySteps ?? 0;
           drawnAt = now;
           onView(view);
         });
