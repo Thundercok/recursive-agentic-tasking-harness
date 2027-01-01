@@ -657,7 +657,7 @@ export const ChatOrbitView = memo(function ChatOrbitView({
             {(hovered.node.needsYouQuestion || hovered.node.summary) && (
               <div className={`mt-2 rounded-[7px] border px-2 py-1.5 ${hovered.node.needsYouQuestion ? 'border-[var(--warning)]/35 bg-[var(--warning)]/8' : 'border-[var(--border)] bg-[var(--bg-subtle)]'}`}>
                 <span className={`block text-[10px] font-semibold uppercase tracking-wide ${hovered.node.needsYouQuestion ? 'text-[var(--warning)]' : 'text-[var(--muted)]'}`}>
-                  {hovered.node.needsYouQuestion ? 'Waiting on you' : 'Latest result'}
+                  {hovered.node.needsYouQuestion ? 'Needs you' : 'Latest result'}
                 </span>
                 <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--ink-secondary)]">
                   {hovered.node.needsYouQuestion || hovered.node.summary}

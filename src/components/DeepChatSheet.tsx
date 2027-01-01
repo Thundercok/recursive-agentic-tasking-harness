@@ -173,7 +173,7 @@ function getStatusPill(status: WorkNode['status']): { label: string; className: 
       };
     case 'proven':
       return {
-        label: 'Tests confirm it',
+        label: 'Proven',
         className: 'border-[var(--ok)]/45 bg-[var(--ok)]/12 text-[var(--ok)]',
       };
     case 'done':

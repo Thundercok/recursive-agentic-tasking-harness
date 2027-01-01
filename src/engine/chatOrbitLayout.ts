@@ -6,8 +6,9 @@
  * - Parent and shared-file links stay as curved tethers between the related chats.
  * - Full all-pairs collision relaxation across planets and label boxes.
  */
+import { agentLine } from './agentLine';
 import { shortLines } from './hexMap';
-import type { WorkNode } from './workGraph';
+import { statusPhrase, type WorkNode } from './workGraph';
 
 export type ChatOrbTone = 'live' | 'attn' | 'bad' | 'done' | 'calm';
 export type LabelPlacement = 'bottom' | 'left' | 'right' | 'top';
@@ -132,12 +133,9 @@ function loopInfo(n: WorkNode): { loop: Array<'ok' | 'bad' | 'now'>; round: numb
 
 function statusLabel(n: WorkNode, round: number): string {
   const prefix = round > 1 ? `round ${round} · ` : '';
-  if (n.status === 'running') return `${prefix}running`;
-  if (n.status === 'queued') return `${prefix}queued`;
-  if (n.status === 'needs_you') return 'needs you';
-  if (n.status === 'red') return `${prefix}${n.summary?.startsWith('Stopped.') ? 'stopped' : 'failed'}`;
-  if (n.status === 'done' || n.status === 'proven') return 'done';
-  return 'pinned';
+  const phrase = statusPhrase(n);
+  if (n.status === 'running' || n.status === 'queued' || n.status === 'red') return `${prefix}${phrase}`;
+  return phrase;
 }
 
 function spreadY(count: number, minY: number, maxY: number): number[] {
@@ -256,11 +254,11 @@ export function computeChatOrbitLayout(
     else if (node.status === 'done' || node.status === 'proven') done++;
   }
   const bits: string[] = [];
-  if (running > 0) bits.push(`${running} running`);
-  if (queued > 0) bits.push(`${queued} queued`);
-  if (needsYou > 0) bits.push(`${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you`);
-  if (failed > 0) bits.push(`${failed} failed`);
-  if (done > 0) bits.push(`${done} done`);
+  if (running > 0) bits.push(`${running} Running`);
+  if (queued > 0) bits.push(`${queued} Queued`);
+  if (needsYou > 0) bits.push(`${needsYou} ${needsYou === 1 ? 'Needs you' : 'Need you'}`);
+  if (failed > 0) bits.push(`${failed} Failed`);
+  if (done > 0) bits.push(`${done} Done`);
   // The text ends 26 px from the right edge and may not run out over the round edge of the sun
   const sunText = W - room.right - 26 - edgeX - 22;
   const core = {
@@ -404,7 +402,7 @@ export function computeChatOrbitLayout(
     const ringMult = round > 1 ? 1.19 : 1;
     const ringExtentX = Number((rxBase * ringMult).toFixed(1));
     const ringExtentY = Number(Math.max(r, rxBase * 0.44 * ringMult).toFixed(1));
-    const title = cleanTitle(c.node.title);
+    const title = agentLine(c.node) || cleanTitle(c.node.title);
     return {
       node: c.node,
       pastKey: c.pastKey,

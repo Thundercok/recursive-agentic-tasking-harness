@@ -206,7 +206,7 @@ test('orbit totals distinguish queued and failed tasks from running chats and qu
     left: 20, top: 64, right: 20, bottom: 160,
   });
   assert.deepEqual(counts, { total: 5, running: 1, queued: 1, failed: 1, needsYou: 1, done: 1 });
-  for (const label of ['1 running', '1 queued', '1 failed', '1 needs you', '1 done']) {
+  for (const label of ['1 Running', '1 Queued', '1 Failed', '1 Needs you', '1 Done']) {
     assert.ok(core.statsLines.join(' ').includes(label), label);
   }
 });

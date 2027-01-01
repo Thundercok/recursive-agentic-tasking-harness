@@ -35,7 +35,7 @@ test('the ring of a project has a piece for each chat, those that press first', 
   const chats = [chat('d1'), chat('bad', 'red'), chat('holds', 'done', [chat('b', 'needs_you')]), chat('run', 'running')];
   const [p] = computeUniverseLayout(universe(project('p', chats)), 950, 900, ROOM).planets;
   assert.deepEqual(p.ring, ['now', 'now', 'bad', 'ok']);
-  assert.deepEqual([p.mark, p.says], ['waiting', 'needs you']);
+  assert.deepEqual([p.mark, p.says], ['waiting', 'Needs you']);
 });
 
 test('a project says how many chats it has when nothing presses, and that there is none', () => {

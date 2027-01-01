@@ -210,7 +210,7 @@ export const CosmicChatInspectorRail = memo(function CosmicChatInspectorRail({
 
   const handleExportMarkdown = () => {
     const lines: string[] = [
-      `# ${node.title}`,
+      `# ${agentLine(node)}`,
       '',
       `- **Project:** ${repoLabel}`,
       `- **Status:** ${formatNodeStatusLabel(node)} (Round ${round})`,

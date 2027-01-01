@@ -923,25 +923,40 @@ const RUNNING_LABELS: Record<Exclude<Step, 'you'>, string> = {
   prove: 'Proving the fix',
 };
 
-export function formatNodeStatusLabel(node: WorkNode): string {
+/** Plain status words used on the list, chat header, planets, and inspector. */
+export function statusPhrase(node: WorkNode): string {
   if (node.untouched && node.status === 'done') return 'New';
   switch (node.status) {
     case 'proven':
-      return '✓ Proven';
+      return 'Proven';
     case 'done':
-      return '✓ Done';
+      return 'Done';
     case 'pinned':
-      return '◆ Note · 0 tok';
+      return 'Pinned';
     case 'needs_you':
-      return '● Needs you';
+      return 'Needs you';
     case 'queued':
-      return '◌ Queued';
+      return 'Queued';
     case 'red':
-      return node.summary.startsWith('Stopped.') ? '■ Stopped' : '✕ Failed';
+      return node.summary.startsWith('Stopped.') ? 'Stopped' : 'Failed';
     case 'running':
-      if (node.logIsCopy && node.rawLog?.at(-1)?.content === WAITING_NOTE) return '◌ Waiting';
-      return `● ${RUNNING_LABELS[node.step === 'you' ? 'do' : node.step]}`;
+      if (node.logIsCopy && node.rawLog?.at(-1)?.content === WAITING_NOTE) return 'Waiting';
+      return RUNNING_LABELS[node.step === 'you' ? 'do' : node.step];
   }
+}
+
+export function formatNodeStatusLabel(node: WorkNode): string {
+  const phrase = statusPhrase(node);
+  if (phrase === 'New') return 'New';
+  if (phrase === 'Proven') return '✓ Proven';
+  if (phrase === 'Done') return '✓ Done';
+  if (phrase === 'Pinned') return '◆ Note · 0 tok';
+  if (phrase === 'Needs you') return '● Needs you';
+  if (phrase === 'Queued') return '◌ Queued';
+  if (phrase === 'Stopped') return '■ Stopped';
+  if (phrase === 'Failed') return '✕ Failed';
+  if (phrase === 'Waiting') return '◌ Waiting';
+  return `● ${phrase}`;
 }
 
 export interface NodeCollapseResult {

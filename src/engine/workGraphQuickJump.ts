@@ -11,6 +11,7 @@ import {
   type WorkGraphOverlay,
   type WorkNode,
 } from './workGraph';
+import { agentLine } from './agentLine';
 import { attachmentDisplayName } from './attachmentName';
 
 export interface CollisionRef {
@@ -39,7 +40,7 @@ export interface QuickJumpEntry {
   nodeId?: string;
   filePath?: string;
   subsystemId?: string;
-  commandId?: 'view_chats' | 'view_files' | 'view_inbox' | 'toggle_theme' | 'shortcuts_help';
+  commandId?: 'view_chats' | 'view_files' | 'view_list' | 'view_inbox' | 'toggle_theme' | 'shortcuts_help';
   status?: WorkNode['status'];
   collision?: CollisionRef;
   badge?: string;
@@ -238,7 +239,7 @@ export function buildQuickJumpEntries(params: {
       title: repo.repoId,
       subtitle: `${activeNodes.length} chat${activeNodes.length === 1 ? '' : 's'}`,
       repoId: repo.repoId,
-      badge: waitingCount > 0 ? `${waitingCount} needs you` : repo.repoId === activeRepoId ? 'current' : undefined,
+      badge: waitingCount > 0 ? `${waitingCount} Needs you` : repo.repoId === activeRepoId ? 'current' : undefined,
       searchBlob: `${repo.repoId} repo repository project`.toLowerCase(),
     });
   }
@@ -257,13 +258,13 @@ export function buildQuickJumpEntries(params: {
       entries.push({
         id: `node:${repo.repoId}:${node.id}`,
         kind: 'node',
-        title: node.title,
+        title: agentLine(node),
         subtitle: `${repo.repoId} · ${node.summary || node.step}`,
         repoId: repo.repoId,
         nodeId: node.id,
         status: node.status,
-        badge: node.status === 'needs_you' ? 'needs you' : node.status === 'running' ? 'running' : undefined,
-        searchBlob: `${node.title} ${node.summary} ${repo.repoId} ${fileNames} ${node.status}`.toLowerCase(),
+        badge: node.status === 'needs_you' ? 'Needs you' : node.status === 'running' ? 'Running' : undefined,
+        searchBlob: `${agentLine(node)} ${node.title} ${node.summary} ${repo.repoId} ${fileNames} ${node.status}`.toLowerCase(),
       });
     }
   }
@@ -388,6 +389,13 @@ export function buildQuickJumpEntries(params: {
       subtitle: 'Show folders and files for this project',
       badge: '⌘2',
       keywords: 'files hexmap territories heatmap view',
+    },
+    {
+      commandId: 'view_list',
+      title: 'Switch to List view',
+      subtitle: 'Show chats as a queue of work',
+      badge: '⌘4',
+      keywords: 'list queue chats view',
     },
     {
       commandId: 'view_inbox',

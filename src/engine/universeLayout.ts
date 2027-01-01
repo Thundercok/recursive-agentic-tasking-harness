@@ -57,8 +57,8 @@ export function systemSays(item: TreeItem): string {
   const inside = everyChat(item);
   const marks = [item, ...inside].map((i) => chatMark(i.node));
   const n = (mark: ChatMark) => marks.filter((m) => m === mark).length;
-  if (n('waiting') > 0) return n('waiting') === 1 ? 'needs you' : `${n('waiting')} need you`;
-  if (n('running') > 0) return `${n('running')} running`;
+  if (n('waiting') > 0) return n('waiting') === 1 ? 'Needs you' : `${n('waiting')} Need you`;
+  if (n('running') > 0) return `${n('running')} Running`;
   return inside.length > 0 ? count(inside.length, 'chat') : 'no chats yet';
 }
 
@@ -119,8 +119,8 @@ export function computeUniverseLayout(root: TreeItem, width: number, height: num
     [
       count(projects.length, 'project'),
       count(all.filter((i) => i.kind === 'chat').length, 'chat'),
-      ...(n('running') ? [`${n('running')} running`] : []),
-      ...(n('waiting') ? [n('waiting') === 1 ? '1 needs you' : `${n('waiting')} need you`] : []),
+      ...(n('running') ? [`${n('running')} Running`] : []),
+      ...(n('waiting') ? [n('waiting') === 1 ? '1 Needs you' : `${n('waiting')} Need you`] : []),
     ],
     Math.floor((width - room.right - 48 - sun.edgeX) / 6.1)
   );

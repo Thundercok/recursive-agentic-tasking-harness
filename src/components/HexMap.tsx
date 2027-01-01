@@ -286,7 +286,7 @@ export const HexMap = memo(function HexMap({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--ink-secondary)]">
           <span>Cluster = folder · tile = item or group</span>
           <span className="inline-flex items-center gap-1"><span className="h-2 w-9 rounded-sm" style={{background: `linear-gradient(90deg, var(--bg-subtle), ${legend[0]})`}}/>{legend[2]} → {legend[1]}</span>
-          <span>→ imports</span><span className="text-[var(--warning)]">! shared edits</span><span><span style={{color:"#F5F5F2"}}>●</span> running · <span style={{color:"#D97757"}}>●</span> needs you · <span style={{color:"#E06C65"}}>●</span> failed · <span style={{color:"#6FB592"}}>●</span> done</span>
+          <span>→ imports</span><span className="text-[var(--warning)]">! shared edits</span><span><span style={{color:"#F5F5F2"}}>●</span> Running · <span style={{color:"#D97757"}}>●</span> Needs you · <span style={{color:"#E06C65"}}>●</span> Failed · <span style={{color:"#6FB592"}}>●</span> Done</span>
         </div>
       </div>
 

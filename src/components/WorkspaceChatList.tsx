@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react';
 import { agentLine } from '../engine/agentLine';
-import { formatShortAge, type WorkNode, type WorkNodeStatus } from '../engine/workGraph';
+import { formatShortAge, statusPhrase, type WorkNode, type WorkNodeStatus } from '../engine/workGraph';
 
 interface WorkspaceChatListProps {
   project: string;
@@ -17,12 +17,13 @@ const STATUS: Record<WorkNodeStatus, { label: string; color: string }> = {
   queued: { label: 'Queued', color: 'var(--muted)' },
   red: { label: 'Failed', color: 'var(--danger)' },
   done: { label: 'Done', color: 'var(--ok)' },
-  proven: { label: 'Tests confirm it', color: 'var(--ok)' },
+  proven: { label: 'Proven', color: 'var(--ok)' },
   pinned: { label: 'Pinned', color: 'var(--ink-secondary)' },
 };
 
 function ChatRow({ node, selected, waitingPosition, waitingTotal, onOpen }: { node: WorkNode; selected: boolean; waitingPosition?: number; waitingTotal: number; onOpen: () => void }) {
   const status = STATUS[node.status] ?? STATUS.pinned;
+  const label = statusPhrase(node);
   const context = node.needsYouQuestion || node.summary || node.rawInput || 'No summary yet.';
   return (
     <button
@@ -37,7 +38,7 @@ function ChatRow({ node, selected, waitingPosition, waitingTotal, onOpen }: { no
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ink)]">{agentLine(node)}</span>
           <span className="shrink-0 font-mono text-[10px] font-medium uppercase tracking-wide" style={{ color: status.color }}>
-            {status.label}{waitingPosition ? ` · ${waitingPosition}/${waitingTotal}` : ''}
+            {label}{waitingPosition ? ` · ${waitingPosition}/${waitingTotal}` : ''}
           </span>
         </span>
         <span className={`mt-1 line-clamp-2 [overflow-wrap:anywhere] text-[12px] leading-relaxed ${node.status === 'needs_you' ? 'text-[var(--ink)]' : 'text-[var(--muted)]'}`}>
