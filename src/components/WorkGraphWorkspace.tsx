@@ -45,6 +45,7 @@ import {
   type DeskUndoHistory,
 } from '../engine/deskUndo';
 import { buildHarnessDiagnosis, type LineData, type LineJob, type Step } from '../engine/line';
+import { agentLine } from '../engine/agentLine';
 import { applyTheme, readTheme } from '../engine/look';
 import { composerButton, composerKey, updateUploads } from '../engine/composer';
 import type { DockButton } from '../engine/nextAction';
@@ -199,6 +200,7 @@ export interface WorkGraphWorkspaceProps {
   savedOverlay?: WorkGraphOverlay;
   onChangeOverlay: (overlay: WorkGraphOverlay) => void;
   liveAvailable: boolean;
+  stubMode?: boolean;
   reachable: boolean;
   loading: boolean;
   onRefresh: (opts?: { light?: boolean }) => void;
@@ -266,7 +268,7 @@ function readJsonLocal<T>(key: string, fallback: T): T {
 function initialMapView(): MapViewMode {
   const saved = readLocal(GRAPH_VIEW_KEY);
   if (saved === 'files' || saved === 'chats' || saved === 'list') return saved;
-  return 'chats';
+  return 'list';
 }
 
 const EMPTY_LINE_COUNTS = {
@@ -348,6 +350,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   savedOverlay,
   onChangeOverlay,
   liveAvailable,
+  stubMode = false,
   reachable,
   onRefresh,
   onDispatchWorkStep,
@@ -732,7 +735,14 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
   ), [effectiveLive, lineData.projects, justPicked]);
 
   const foundProjects = useMemo(
-    () => lineData.projects.filter((p) => p.chosen === false && !justPicked.includes(p.project)),
+    () =>
+      lineData.projects.filter(
+        (p) =>
+          p.chosen === false &&
+          !justPicked.includes(p.project) &&
+          p.project !== 'Github' &&
+          p.project !== '_inbox'
+      ),
     [justPicked, lineData.projects]
   );
 
@@ -1825,6 +1835,13 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             if (first) setActiveRepoId(first.repoId);
           }
           switchMapView('files');
+        } else if (entry.commandId === 'view_list') {
+          handleSelectRepo(activeRepo.repoId);
+          if (activeRepo.repoId === '_inbox' || activeRepo.repoId === 'Github') {
+            const first = workspace.repos.find((r) => r.repoId !== '_inbox' && r.repoId !== 'Github');
+            if (first) setActiveRepoId(first.repoId);
+          }
+          switchMapView('list');
         } else if (entry.commandId === 'view_inbox') {
           handleSelectRepo('_inbox');
         } else if (entry.commandId === 'toggle_theme') {
@@ -1974,6 +1991,14 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
           if (first) handleSelectRepo(first.repoId);
         }
         switchMapView('files');
+      } else if (action === 'view_list') {
+        e.preventDefault();
+        closeChat();
+        if (activeRepoId === 'Github' || activeRepoId === '_inbox') {
+          const first = workspace.repos.find((r) => r.repoId !== 'Github' && r.repoId !== '_inbox');
+          if (first) handleSelectRepo(first.repoId);
+        }
+        switchMapView('list');
       } else if (action === 'view_inbox') {
         e.preventDefault();
         handleSelectRepo('_inbox');
@@ -2508,6 +2533,17 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
 
       {/* Main Canvas Area */}
       <div inert={mobileRailOpen} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        {(!effectiveLive || stubMode) && (
+          <div
+            role="status"
+            data-testid="desk-preview-banner"
+            className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2 text-[12.5px] text-[var(--ink-secondary)]"
+          >
+            {!effectiveLive
+              ? 'These projects are a sample. Nothing is sent, and RAT does not save a chat.'
+              : 'Stubs are on: replies are placeholders, no agent ran, and RAT saves nothing. Turn stubs off in Settings to keep chats.'}
+          </div>
+        )}
         <div
           ref={canvasHostRef}
           className="relative min-h-0 flex-1 overflow-hidden bg-[var(--bg)]"
@@ -3327,7 +3363,7 @@ export const WorkGraphWorkspace = memo(function WorkGraphWorkspace({
             activeEffort={selectedEffort}
             activeLane={selectedAgent}
             activeModel={selectedModel}
-            focusedNodeTitle={inspectedNode?.title ?? (selectedNodes.length === 1 ? selectedNodes[0].title : null)}
+            focusedNodeTitle={inspectedNode ? agentLine(inspectedNode) : selectedNodes.length === 1 ? agentLine(selectedNodes[0]) : null}
             openProject={openChat.project}
             openChatId={openChat.chatId}
             loopCounts={loopCounts}

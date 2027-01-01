@@ -41,6 +41,7 @@ test('text and attachments take precedence over a pending push, even in the home
   assert.equal(button({ draft: '/steer wait', running: true }).label, 'Run CLI');
   assert.equal(button({ draft: '/retry', reachable: false }).click, 'none');
   assert.equal(button({ draft: 'hello', live: false }).click, 'none');
+  assert.equal(button({ draft: 'hello', live: false }).label, 'Sample only');
 });
 
 test('a chat action first selects its visible target and cannot act on a different chat', () => {
