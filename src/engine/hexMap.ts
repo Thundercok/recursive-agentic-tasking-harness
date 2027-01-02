@@ -3,6 +3,7 @@
  * of them the chats about it, which hold their own chats. One rule draws every level, so going into a hexagon shows the
  * same kind of map again.
  */
+import { agentLine } from './agentLine';
 import { liesBack, type WorkNode } from './workGraph';
 
 /** `more` holds the files that do not fit on the level of its parent. */
@@ -168,7 +169,7 @@ export function buildHexTree(
       id: `chat:${node.id}`,
       parent: above ? `chat:${above}` : from && tree.has(from) ? from : (most ?? ROOT),
       kind: 'chat',
-      label: node.title.replace(/^\[[^\]]+\]\s+(?=\S)/, ''),
+      label: agentLine(node).replace(/^\[[^\]]+\]\s+(?=\S)/, ''),
       about: '',
       at: nowSec - node.updatedMinutesAgo * 60,
       inside: 0,
@@ -327,7 +328,7 @@ export function snap(u: number, v: number): [number, number] {
   return best;
 }
 
-const GAP = 9;
+const GAP = 56;
 
 /** Width of a name on the map, and of the few words of its state behind it. */
 export const nameWidth = (label: string): number =>
@@ -367,9 +368,7 @@ function item(tree: HexTree, node: HexNode, joined: string, crowded: boolean, ow
   const label = node.kind === 'chat' ? cut(node.label, 24) : node.kind === 'file' || node.kind === 'code' ? cutMiddle(node.label, crowded ? 19 : 24) : node.label;
   // As wide as its name or its comb, whichever is wider; with room beside the comb for the marks of chats
   const width = Math.max(c.width + 2 * PIN.room, nameWidth(label) + STATE[node.kind], 72) + 8;
-  // Wrap/truncate `about` to fit the actual territory width (full prose shown on hover when tight)
-  const aboutChars = Math.max(16, Math.floor((width - 8) / 6.3));
-  const lines = node.about ? shortLines(node.about, aboutChars, crowded || own || (node.kind === 'part' && realCount <= 2) ? 1 : 2) : [];
+  // About text stays off the island floor; hover and the selection card carry it.
   return {
     node,
     hub: Boolean(own),
@@ -380,8 +379,8 @@ function item(tree: HexTree, node: HexNode, joined: string, crowded: boolean, ow
     y: 0,
     comb: c,
     cells,
-    lines,
-    box: { left: 0, top: 0, width: Math.max(width, ...lines.map((l) => l.length * 6.3)), height: c.height * TILT + 30 + lines.length * 16 },
+    lines: [],
+    box: { left: 0, top: 0, width, height: c.height * TILT + 34 },
   };
 }
 
@@ -471,16 +470,14 @@ export function layLevel(tree: HexTree, focus: string, aspect = 2): HexBox[] {
     const folder = ways(own.filter((n) => n.kind !== 'file').map((n) => item(tree, n, open.id, false))).map((w) => joinBlocks(name, w, false));
     block = others.length === 0 ? best(folder, aspect) : best(folder.flatMap((f) => ways(others).flatMap((o) => [joinBlocks(f, o, true), joinBlocks(f, o, false)])), aspect);
   } else block = others.length > 0 ? best(ways(others), aspect) : rows([{ ...item(tree, node, focus, false, []), hub: false, lines: [] }], 1);
-  const title: HexBox = { node, hub: true, label: node.label, joined: null, piece: false, x: 0, y: 0, comb: comb(1), cells: [], lines: shortLines(node.about, 90, 1), box: { left: 0, top: 0, width: 300, height: 50 } };
+  const title: HexBox = { node, hub: true, label: node.label, joined: null, piece: false, x: 0, y: 0, comb: comb(1), cells: [], lines: [], box: { left: 0, top: 0, width: 300, height: 12 } };
   // Rows follow the directions of the board, so that they lie on it like the tiles do
   const placed = block.boxes.map((b) => {
     const [x, y] = onScreen(b.x, b.y / (TILT * COS));
     return { ...b, x, y, box: { ...b.box, left: x - b.box.width / 2, top: y - b.box.height / 2 } };
   });
-  // The name stands over the outline, clear of its highest tile. The project has its name in the title of the page: only
-  // what it is for is written here
-  const top = Math.min(...placed.map((b) => b.box.top)) - (node.kind === 'root' ? 78 : 100);
-  return [{ ...title, y: top + 20, box: { ...title.box, left: -150, top } }, ...placed];
+  const top = Math.min(...placed.map((b) => b.box.top)) - (node.kind === 'root' ? 28 : 40);
+  return [{ ...title, y: top + 8, box: { ...title.box, left: -150, top } }, ...placed];
 }
 
 const WAYS = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] } as const;
@@ -504,7 +501,7 @@ export function nextPiece(boxes: readonly HexBox[], from: string | null, way: ke
   return best;
 }
 
-// ---- The land: every tile belongs to the nearest thing, so that the pieces fit together without a gap --------------
+// ---- The land: each piece keeps a tight island of its own stones, with sea between islands --------------
 
 type Point = [number, number];
 export interface Piece {
@@ -518,54 +515,48 @@ export interface Piece {
 const CORNERS = Array.from({ length: 6 }, (_, i): Point => onScreen(HEX * Math.cos(-Math.PI / 2 + (i * Math.PI) / 3), HEX * Math.sin(-Math.PI / 2 + (i * Math.PI) / 3)));
 export const TILE = CORNERS;
 
+const tileKey = (q: number, row: number) => `${q},${row}`;
+
+/** The board tile nearest a screen point. */
+function tileOf(x: number, y: number): [number, number] {
+  const [u, v] = onBoard(x, y);
+  const row = Math.round(v / ROW);
+  return [Math.round(u / COLUMN - (row & 1) / 2), row];
+}
+
+const tileNeighbours = (q: number, row: number): Array<[number, number]> => {
+  const o = row & 1;
+  return [[q + o, row - 1], [q + 1, row], [q + o, row + 1], [q + o - 1, row + 1], [q - 1, row], [q + o - 1, row - 1]];
+};
+
 export function landOf(level: readonly HexBox[]): Piece[] {
   const boxes = level.filter((b) => b.piece);
   if (boxes.length === 0) return [];
-  const REACH = 12;
-  const [l, t] = [Math.min(...boxes.map((b) => b.box.left)) - 38, Math.min(...boxes.map((b) => b.box.top)) - 38];
-  const [r, b] = [Math.max(...boxes.map((o) => o.box.left + o.box.width)) + 38, Math.max(...boxes.map((o) => o.box.top + o.box.height)) + 38];
-  const ends = [onBoard(l, t), onBoard(r, t), onBoard(l, b), onBoard(r, b)];
-  const [r0, r1] = [Math.floor(Math.min(...ends.map((e) => e[1])) / ROW), Math.ceil(Math.max(...ends.map((e) => e[1])) / ROW)];
-  const [q0, q1] = [Math.floor(Math.min(...ends.map((e) => e[0])) / COLUMN) - 1, Math.ceil(Math.max(...ends.map((e) => e[0])) / COLUMN) + 1];
-  const nearest = (x: number, y: number): [number, number] => {
-    let [at, near] = [0, Infinity];
-    boxes.forEach((o, i) => {
-      const d = Math.hypot(Math.max(o.box.left - x, 0, x - o.box.left - o.box.width), Math.max(o.box.top - y, 0, y - o.box.top - o.box.height));
-      if (d < near) [at, near] = [i, d];
-    });
-    return [at, near];
-  };
-  const owner = new Map<string, number>();
-  const owners = new Map<string, number>(); // the nearest thing for every tile, land or not
-  const land = new Set<string>();
-  for (let row = r0; row <= r1; row++)
-    for (let q = q0; q <= q1; q++) {
-      const [at, near] = nearest(...onScreen(...tileAt(q, row)));
-      owners.set(`${q},${row}`, at);
-      if (near <= REACH) land.add(`${q},${row}`);
+  const claim = new Map<string, { at: number; dist: number }>();
+  boxes.forEach((box, at) => {
+    const keys = new Set<string>();
+    for (const [x, y] of combSpots(box)) {
+      const [q, row] = tileOf(x, y);
+      keys.add(tileKey(q, row));
+      for (const [nq, nr] of tileNeighbours(q, row)) keys.add(tileKey(nq, nr));
     }
-  // Between two tiles of a row, or of a column, lies no sea: one block, whatever the lengths of the rows of things
-  const close = (line: string[]) => {
-    const first = line.findIndex((k) => land.has(k));
-    if (first < 0) return;
-    let last = line.length - 1;
-    while (!land.has(line[last])) last--;
-    for (let i = first; i <= last; i++) land.add(line[i]);
-  };
-  const span = (from: number, to: number, step = 1) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => from + i * step);
-  const acrossRows = () => span(r0, r1).forEach((row) => close(span(q0, q1).map((q) => `${q},${row}`)));
-  acrossRows();
-  for (const q of span(q0, q1)) for (const odd of [0, 1]) close(span(r0 + (((r0 & 1) !== odd ? 1 : 0)), r1, 2).map((row) => `${q},${row}`));
-  acrossRows();
-  for (const key of land) owner.set(key, owners.get(key)!);
+    for (const key of keys) {
+      const [q, row] = key.split(',').map(Number);
+      const [x, y] = onScreen(...tileAt(q, row));
+      const dist = Math.hypot(x - box.x, y - box.y);
+      const prev = claim.get(key);
+      if (!prev || dist < prev.dist) claim.set(key, { at, dist });
+    }
+  });
+  const owner = new Map<string, number>();
+  for (const [key, held] of claim) owner.set(key, held.at);
   const pieces: Piece[] = boxes.map((box) => ({ box, tiles: [], edges: [] }));
   for (const [key, at] of owner) {
     const [q, row] = key.split(',').map(Number);
     const [x, y] = onScreen(...tileAt(q, row));
     pieces[at].tiles.push([x, y]);
-    const o = row & 1;
-    [[q + o, row - 1], [q + 1, row], [q + o, row + 1], [q + o - 1, row + 1], [q - 1, row], [q + o - 1, row - 1]].forEach(([a, c], i) => {
-      const other = owner.get(`${a},${c}`);
+    tileNeighbours(q, row).forEach(([a, c], i) => {
+      const other = owner.get(tileKey(a, c));
       if (other === at) return;
       const [from, to] = [CORNERS[i], CORNERS[(i + 1) % 6]];
       pieces[at].edges.push({ from: [x + from[0], y + from[1]], to: [x + to[0], y + to[1]], beside: other === undefined ? null : boxes[other] });
@@ -657,27 +648,81 @@ export function visibleLinksAtLevel(
 
   const edges: HexLinkEdge[] = [];
   for (const { from, to, weight } of agg.values()) {
-    const x1 = from.x;
-    const y1 = from.y - 12;
-    const x2 = to.x;
-    const y2 = to.y - 12;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const dist = Math.hypot(dx, dy) || 1;
-    const bend = Math.min(46, Math.max(14, dist * 0.16));
-    edges.push({
-      fromId: from.node.id,
-      toId: to.node.id,
-      weight,
-      x1,
-      y1,
-      x2,
-      y2,
-      cx: (x1 + x2) / 2 - (dy / dist) * bend,
-      cy: (y1 + y2) / 2 + (dx / dist) * bend,
-    });
+    const clipped = rimClip(from, to);
+    edges.push({ fromId: from.node.id, toId: to.node.id, weight, ...clipped });
   }
   return edges;
+}
+
+/** Where a curved import leaves one island and meets the other, through the sea between them. */
+function rimClip(from: HexBox, to: HexBox): Pick<HexLinkEdge, 'x1' | 'y1' | 'x2' | 'y2' | 'cx' | 'cy'> {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const pad = (b: HexBox) => Math.max(b.comb.width, b.comb.height) * 0.42 + HEX + 8;
+  const x1 = from.x + ux * pad(from);
+  const y1 = from.y + uy * pad(from) * TILT;
+  const x2 = to.x - ux * pad(to);
+  const y2 = to.y - uy * pad(to) * TILT;
+  const bend = Math.min(28, Math.max(10, dist * 0.12));
+  return {
+    x1,
+    y1,
+    x2,
+    y2,
+    cx: (x1 + x2) / 2 - uy * bend,
+    cy: (y1 + y2) / 2 + ux * bend,
+  };
+}
+
+/** The strongest import relationships, at most one or two faint undercurrents on a quiet map. */
+export function undercurrentLinks(edges: readonly HexLinkEdge[], most = 4): HexLinkEdge[] {
+  return [...edges].sort((a, b) => b.weight - a.weight || a.fromId.localeCompare(b.fromId) || a.toId.localeCompare(b.toId)).slice(0, most);
+}
+
+export interface ChangeImpact {
+  dependencies: string[];
+  dependents: string[];
+  indirect: string[];
+}
+
+/** Direct imports, 1-hop dependents, and the 2+ hop blast radius of changing `id`. Cycles do not loop. */
+export function computeChangeImpact(
+  links: ReadonlyArray<readonly [string, string] | HexLinkEdge>,
+  id: string
+): ChangeImpact {
+  const outs = new Map<string, string[]>();
+  const ins = new Map<string, string[]>();
+  const add = (map: Map<string, string[]>, from: string, to: string) => {
+    const list = map.get(from);
+    if (list) {
+      if (!list.includes(to)) list.push(to);
+    } else map.set(from, [to]);
+  };
+  for (const link of links) {
+    const from = Array.isArray(link) ? link[0] : (link as HexLinkEdge).fromId;
+    const to = Array.isArray(link) ? link[1] : (link as HexLinkEdge).toId;
+    if (!from || !to || from === to) continue;
+    add(outs, from, to);
+    add(ins, to, from);
+  }
+  const dependencies = [...(outs.get(id) ?? [])];
+  const dependents = [...(ins.get(id) ?? [])];
+  const seen = new Set<string>([id, ...dependents]);
+  const indirect: string[] = [];
+  const todo = [...dependents];
+  while (todo.length > 0) {
+    const at = todo.pop()!;
+    for (const next of ins.get(at) ?? []) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      indirect.push(next);
+      todo.push(next);
+    }
+  }
+  return { dependencies, dependents, indirect };
 }
 
 export interface TerritoryChatPin {

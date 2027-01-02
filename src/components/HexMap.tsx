@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Eye, Search, X, ChevronRight } from 'lucide-react';
 import { apiFetch } from '../engine/apiToken';
-import { ROOT, buildHexTree, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
+import { ROOT, buildHexTree, isOpen, linksWithin, pathTo, type HexNode, type HexTree, type InsideFile } from '../engine/hexMap';
 import { getSampleFileInsides } from '../engine/sampleRepoGraph';
 import { repoGraphs } from '../engine/repoGraphSource';
 import { useProjectRepoGraph, useRepoGraphState } from '../engine/useProjectRepoGraph';
@@ -225,6 +225,23 @@ export const HexMap = memo(function HexMap({
 
   const here = path[path.length - 1];
   const totalLinks = useMemo(() => linksWithin(tree, graph?.links ?? [], focus), [focus, graph?.links, tree]);
+  const seaLine = useMemo(() => {
+    const parts = (graph?.parts ?? []).filter((p) => p.id);
+    const files = (graph?.parts ?? []).reduce((sum, p) => sum + (p.fileCount ?? p.files.length), 0);
+    const open = chats.filter(({ node }) => isOpen({ kind: 'chat', status: node.status } as HexNode));
+    const active = open.filter(({ node }) => node.status === 'running' || node.status === 'needs_you' || node.status === 'queued').length;
+    const who = new Map<string, number>();
+    for (const { node } of open) for (const f of node.files ?? []) who.set(f.path, (who.get(f.path) ?? 0) + 1);
+    const conflicts = [...who.values()].filter((n) => n >= 2).length;
+    const bits = [
+      `${parts.length} module${parts.length === 1 ? '' : 's'}`,
+      `${files} file${files === 1 ? '' : 's'}`,
+      `${totalLinks} import${totalLinks === 1 ? '' : 's'}`,
+    ];
+    if (active) bits.push(`${active} active task${active === 1 ? '' : 's'}`);
+    if (conflicts) bits.push(`${conflicts} conflict${conflicts === 1 ? '' : 's'}`);
+    return bits.join(' · ');
+  }, [chats, graph, totalLinks]);
 
   return (
     <div className="hex-map cosmic-canvas absolute inset-0 z-10" data-testid="hex-map">
@@ -324,7 +341,7 @@ export const HexMap = memo(function HexMap({
             <span>Click to open the chat</span>
           </div>
         </div>
-      ) : hoverInfo && (hoverInfo.outgoing.length > 0 || hoverInfo.incoming.length > 0 || hoverInfo.node.about) ? (
+      ) : hoverInfo && (hoverInfo.outgoing.length > 0 || hoverInfo.incoming.length > 0 || (hoverInfo.indirect?.length ?? 0) > 0 || hoverInfo.node.about) ? (
         <div
           data-testid="hex-link-readout"
           style={{ left: room.left, bottom: room.bottom + 44 }}
@@ -359,15 +376,21 @@ export const HexMap = memo(function HexMap({
               {hoverInfo.incoming.length > 4 ? ` +${hoverInfo.incoming.length - 4}` : ''}
             </div>
           )}
+          {(hoverInfo.indirect?.length ?? 0) > 0 && (
+            <div className="mt-0.5 truncate text-[11px] text-[var(--ink-secondary)]">
+              <span className="font-mono text-[11px] text-[var(--warning)]">Change impact · </span>
+              {hoverInfo.indirect!.slice(0, 4).join(', ')}
+              {hoverInfo.indirect!.length > 4 ? ` +${hoverInfo.indirect!.length - 4}` : ''}
+            </div>
+          )}
         </div>
-      ) : totalLinks > 0 && !failed ? (
+      ) : !failed && tree.size > 0 ? (
         <div
+          data-testid="hex-sea-status"
           style={{ left: room.left, bottom: room.bottom + 10 }}
-          className="pointer-events-none absolute z-20 flex items-center gap-2 text-[11px] text-[var(--muted)] max-lg:hidden"
+          className="pointer-events-none absolute z-20 font-mono text-[11px] tabular-nums text-[var(--muted)]"
         >
-          <span className="font-mono tabular-nums">{totalLinks.toLocaleString('en')} import link{totalLinks === 1 ? '' : 's'}</span>
-          <span aria-hidden="true">·</span>
-          <span>Hover a tile or pin · Click to drill in or open chat</span>
+          {seaLine}
         </div>
       ) : null}
 

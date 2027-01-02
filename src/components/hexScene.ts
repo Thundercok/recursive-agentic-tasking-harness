@@ -1,4 +1,4 @@
-import { HEX, ROOT, TILE, atWork, chatPinStyle, comb, combSpots, cut, isWorking, landOf, layLevel, nextPiece, onScreen, pathTo, pinSpots, territoryChats, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
+import { HEX, ROOT, around, atWork, chatPinStyle, combSpots, computeChangeImpact, cut, isOpen, isWorking, landOf, layLevel, nextPiece, onScreen, pathTo, pinSpots, territoryChats, undercurrentLinks, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
 import { chatsOnMap, createTints } from '../engine/hexChats';
 import { formatShortAge, liesBack } from '../engine/workGraph';
 import { drawChats, pickChats, type SharedSpot } from './hexChats';
@@ -12,6 +12,7 @@ export interface HexHoverInfo {
   node: HexNode;
   outgoing: Array<{ label: string; weight: number }>;
   incoming: Array<{ label: string; weight: number }>;
+  indirect?: string[];
   /** True when hovering a status-colored live chat pin on a territory. */
   isChatPin?: boolean;
   chatStatus?: string;
@@ -52,8 +53,6 @@ const at1 = (v: number) => v.toFixed(1);
 /** A six-sided tile lying on the board, around 0 0. */
 const lying = (r: number) => corners(r).map(([u, v]) => onScreen(u, v));
 const outline = (pts: number[][], dx = 0, dy = 0) => `M${pts.map(([x, y]) => `${at1(x + dx)} ${at1(y + dy)}`).join('L')}Z`;
-
-const THICK = 7;
 
 /** A flat stone on the board: its top, and the sides one sees. The light comes from the left, for everything. */
 function stone(r: number, high: number, color: string): SVGElement[] {
@@ -122,17 +121,19 @@ function paint(
   }
   if (heatmapMode === 'churn') {
     const churn = metrics.churnById.get(n.id) ?? 0;
-    if (churn <= 0) return ['var(--ink-secondary)', 0.16];
+    if (churn <= 0) return ['var(--hex-stone-idle)', 1];
     const score = Math.min(1, Math.sqrt(churn) / Math.max(1, Math.sqrt(metrics.maxChurn)));
     return ['#E0A24E', 0.28 + score * 0.72];
   }
   if (heatmapMode === 'chats') {
     const count = metrics.pinCountById.get(n.id) ?? 0;
-    if (count <= 0) return ['var(--ink-secondary)', 0.15];
+    if (count <= 0) return ['var(--hex-stone-idle)', 1];
     const score = Math.min(1, count / 4);
     return ['#D97757', 0.34 + score * 0.66];
   }
-  return n.at > 0 && warmth(n.at) >= 0.36 ? ['var(--accent)', warmth(n.at)] : ['var(--ink-secondary)', 0.24];
+  if (n.status === 'red') return ['var(--danger)', 1];
+  if (n.status === 'running' || n.status === 'needs_you' || n.status === 'queued') return ['var(--accent)', 1];
+  return n.at > 0 ? ['var(--hex-stone)', 0.78 + warmth(n.at) * 0.22] : ['var(--hex-stone-idle)', 1];
 }
 
 /** Draws the map into an <svg> and moves through it. React only hands it the tree and hears where it is. */
@@ -263,7 +264,7 @@ export class HexScene {
     if (n.parent && !this.boxes.some((b) => b.node.id === id)) void this.go(n.parent, id);
     else {
       this.draw();
-      this.syncLinkHighlight(this.hovered ?? this.picked);
+      this.syncFocus(this.hovered ?? this.picked);
     }
   }
 
@@ -321,13 +322,30 @@ export class HexScene {
     return hit?.closest<SVGElement>('[data-hex]')?.dataset.hex ?? null;
   }
 
-  private syncLinkHighlight(targetId: string | null): void {
-    const linkEls = this.cam.querySelectorAll<SVGElement>('[data-link-from]');
-    linkEls.forEach((edgeEl) => {
+  private syncFocus(targetId: string | null): void {
+    const related = new Set<string>();
+    if (targetId) {
+      related.add(targetId);
+      for (const edge of this.activeLinks) {
+        if (edge.fromId === targetId) related.add(edge.toId);
+        if (edge.toId === targetId) related.add(edge.fromId);
+      }
+    }
+    this.cam.classList.toggle('hex-focus', Boolean(targetId));
+    this.cam.querySelectorAll<SVGElement>('[data-hex]').forEach((node) => {
+      const id = node.dataset.hex ?? '';
+      node.classList.toggle('is-rel', !targetId || related.has(id));
+      node.classList.toggle('is-dim', Boolean(targetId) && !related.has(id));
+    });
+    this.cam.querySelectorAll<SVGElement>('[data-link-from]').forEach((edgeEl) => {
       const from = edgeEl.dataset.linkFrom;
       const to = edgeEl.dataset.linkTo;
-      edgeEl.classList.remove('is-out', 'is-in', 'is-dim');
-      if (!targetId) return;
+      edgeEl.classList.remove('is-out', 'is-in', 'is-dim', 'is-under');
+      if (!targetId) {
+        if (edgeEl.dataset.undercurrent === '1') edgeEl.classList.add('is-under');
+        else edgeEl.classList.add('is-dim');
+        return;
+      }
       if (from === targetId) edgeEl.classList.add('is-out');
       else if (to === targetId) edgeEl.classList.add('is-in');
       else edgeEl.classList.add('is-dim');
@@ -374,7 +392,7 @@ export class HexScene {
     const own = pinChatId && this.cam.querySelector(`.hex-bar[data-chat-pin="${CSS.escape(pinChatId)}"]`) ? [pinChatId] : null;
     pickChats(this.cam, spot?.chats ?? own, Boolean(spot));
     this.svg.style.cursor = id ? 'pointer' : 'grab';
-    this.syncLinkHighlight(isPin || spot ? null : (id ?? this.picked));
+    this.syncFocus(isPin || spot ? this.picked : (id ?? this.picked));
     if (changed && this.calls.onHover) {
       if (spot) {
         const chats = spot.chats.map((c) => this.tree.get(`chat:${c}`)?.label ?? c);
@@ -408,7 +426,13 @@ export class HexScene {
         const incoming = this.activeLinks
           .filter((l) => l.toId === node.id)
           .map((l) => ({ label: this.tree.get(l.fromId)?.label ?? l.fromId, weight: l.weight }));
-        this.calls.onHover({ node, outgoing, incoming });
+        const impact = computeChangeImpact(this.activeLinks, node.id);
+        this.calls.onHover({
+          node,
+          outgoing,
+          incoming,
+          indirect: impact.indirect.map((hit) => this.tree.get(hit)?.label ?? hit),
+        });
       }
     }
   }
@@ -552,7 +576,8 @@ export class HexScene {
     ];
     this.drawLand(land, work);
     this.drawLinks(linksLayer);
-    for (const b of this.boxes) things.append(this.drawBox(b, work));
+    const conflicted = this.conflictedIds();
+    for (const b of this.boxes) things.append(this.drawBox(b, work, conflicted));
     // The other colours say something else about a hexagon, so the chats' own stay away from them
     const cells = [...things.querySelectorAll<SVGElement>('[data-cell]')];
     const plan = chatsOnMap(tree, cells.map((c) => c.dataset.cell!), this.tints);
@@ -566,7 +591,7 @@ export class HexScene {
     this.cam.replaceChildren(land, linksLayer, things, pinsLayer);
     this.shared = plan ? drawChats(this.cam, tree, cells, plan, false).shared : [];
     this.cam.classList.toggle('hex-has-chats', named.size > 0);
-    this.syncLinkHighlight(this.hovered && !this.hovered.startsWith('pin:') ? this.hovered : this.picked);
+    this.syncFocus(this.hovered && !this.hovered.startsWith('pin:') && !this.hovered.startsWith('shared:') ? this.hovered : this.picked);
     this.place();
   }
 
@@ -597,14 +622,31 @@ export class HexScene {
     });
   }
 
+  private conflictedIds(): Set<string> {
+    const who = new Map<string, number>();
+    for (const n of this.tree.values()) {
+      if (!isOpen(n)) continue;
+      for (const t of n.touchedTargets ?? []) if (t.startsWith('file:')) who.set(t, (who.get(t) ?? 0) + 1);
+    }
+    const out = new Set<string>();
+    for (const [file, count] of who) {
+      if (count < 2) continue;
+      for (const n of pathTo(this.tree, file)) out.add(n.id);
+    }
+    return out;
+  }
+
   private drawLinks(g: SVGElement): void {
+    const under = new Set(undercurrentLinks(this.activeLinks).map((e) => `${e.fromId}->${e.toId}`));
     for (const edge of this.activeLinks) {
+      const key = `${edge.fromId}->${edge.toId}`;
       const grp = el('g', {
-        class: 'hex-link',
+        class: under.has(key) ? 'hex-link is-under' : 'hex-link is-dim',
         'data-link-from': edge.fromId,
         'data-link-to': edge.toId,
+        'data-undercurrent': under.has(key) ? '1' : '0',
       });
-      const width = Math.min(2.6, 1.15 + Math.log2(edge.weight + 1) * 0.55);
+      const width = Math.min(2.2, 1.05 + Math.log2(edge.weight + 1) * 0.28);
       grp.append(
         el('path', {
           d: `M${at1(edge.x1)} ${at1(edge.y1)} Q${at1(edge.cx)} ${at1(edge.cy)} ${at1(edge.x2)} ${at1(edge.y2)}`,
@@ -612,78 +654,59 @@ export class HexScene {
           'stroke-width': width.toFixed(2),
         })
       );
-      // Small terminal dot near the target box so directionality (from -> to) reads cleanly
-      const t = 0.70;
+      const t = 0.54;
       const dx = (1 - t) * (1 - t) * edge.x1 + 2 * (1 - t) * t * edge.cx + t * t * edge.x2;
       const dy = (1 - t) * (1 - t) * edge.y1 + 2 * (1 - t) * t * edge.cy + t * t * edge.y2;
-      const angle = Math.atan2((1-t)*(edge.cy-edge.y1)+t*(edge.y2-edge.cy), (1-t)*(edge.cx-edge.x1)+t*(edge.x2-edge.cx)) * 180 / Math.PI;
-      grp.append(el('path', { d: 'M5 0 L-4 -4 L-4 4 Z', transform: `translate(${at1(dx)} ${at1(dy)}) rotate(${angle})`, class: 'hex-link-dot' }));
+      const angle = Math.atan2((1 - t) * (edge.cy - edge.y1) + t * (edge.y2 - edge.cy), (1 - t) * (edge.cx - edge.x1) + t * (edge.x2 - edge.cx)) * 180 / Math.PI;
+      grp.append(el('path', { d: 'M-4.0 -3.1 L1.8 0 L-4.0 3.1', transform: `translate(${at1(dx)} ${at1(dy)}) rotate(${angle})`, class: 'hex-link-dot' }));
       g.append(grp);
     }
   }
 
-  /** The pieces, the seams between them, and the one outline that holds them all. */
+  /** Each island's own plinth, hugging its stones, with sea between islands. */
   private drawLand(g: SVGElement, work: Map<string, number>): void {
     const pieces = landOf(this.boxes);
-    const open = this.boxes.find((b) => b.hub && b.piece);
-    const inFolder = (b: HexBox) => b === open || (open !== undefined && b.joined === open.node.id);
-    const seg = (a: number[], b: number[]) => `M${a.map(at1).join(' ')}L${b.map(at1).join(' ')}`;
-    const lines = { seam: '', folder: '', outline: '' };
-    const walls = el('g');
-    const tops = el('g');
-    pieces.forEach((p, i) => {
+    const conflicted = this.conflictedIds();
+    pieces.forEach((p) => {
       const n = p.box.node;
-      const mine = inFolder(p.box);
-      const hot = work.has(n.id) || (n.kind !== 'chat' && warmth(n.at) === 1);
-      tops.append(
+      const ring = around(p);
+      if (ring.length < 3) return;
+      const d = `M${ring.map(([x, y]) => `${at1(x)} ${at1(y)}`).join('L')}Z`;
+      const hot = work.has(n.id);
+      const clash = conflicted.has(n.id);
+      g.append(el('path', { d, class: 'hex-plinth-lip', transform: 'translate(0 5)' }));
+      g.append(
         el('path', {
-          d: p.tiles.map(([x, y]) => outline(TILE, x, y)).join(''),
+          d,
           'data-hex': n.id,
-          class: `hex-piece${mine ? ' mine' : ''}${hot ? ' hot' : ''}${n.id === this.picked ? ' on' : ''}`,
-          style: `--tone:${(i % 3) * 0.9}%`,
+          class: `hex-plinth${hot ? ' hot' : ''}${clash ? ' clash' : ''}${n.id === this.picked ? ' on' : ''}`,
         })
       );
-      for (const e of p.edges) {
-        if (!e.beside) {
-          lines.outline += seg(e.from, e.to);
-          if (e.to[0] < e.from[0]) walls.append(el('path', { d: `${seg(e.from, e.to)}v${THICK}L${at1(e.from[0])} ${at1(e.from[1] + THICK)}Z`, class: 'hex-side' }));
-        } else if (mine !== inFolder(e.beside)) {
-          if (mine) lines.folder += seg(e.from, e.to);
-        } else if (p.box.node.id < e.beside.node.id) lines.seam += seg(e.from, e.to);
-      }
     });
-    g.append(walls, tops, el('path', { d: lines.seam, class: 'hex-seam' }), el('path', { d: lines.folder, class: 'hex-seam folder' }), el('path', { d: lines.outline, class: 'hex-outline' }));
   }
 
-  private drawCell(g: SVGElement, n: HexNode, ownerId: string, x: number, y: number, r: number, working: boolean): void {
+  private drawCell(g: SVGElement, n: HexNode, ownerId: string, x: number, y: number, r: number, working: boolean, clash = false): void {
     const targetNode = this.heatmapMode === 'recency' ? n : (this.tree.get(ownerId) ?? n);
-    const [fill, opacity] = paint(targetNode, this.heatmapMode, this.levelMetrics);
+    let [fill, opacity] = paint(targetNode, this.heatmapMode, this.levelMetrics);
+    if (this.heatmapMode === 'recency' && clash) [fill, opacity] = ['var(--danger)', 1];
+    else if (this.heatmapMode === 'recency' && working) [fill, opacity] = ['var(--accent)', 1];
     const hot = n.kind === 'chat' ? isWorking(n) || n.status === 'needs_you' : warmth(n.at) === 1;
     // Its light says "changed just now", so it belongs to the colours that say when
-    const glow = working || (hot && (this.heatmapMode === 'recency' || n.kind === 'chat'));
+    const glow = working || (n.kind === 'chat' && hot);
     if (glow) g.append(el('ellipse', { cx: x, cy: y, rx: r * 2.2, ry: r * 1.75, fill: 'url(#hex-glow)' }));
     const cell = el('g', { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})`, 'data-cell': n.id });
     const high = 4; // one size and one thickness for everything; what matters more is brighter, not bigger
     const color = opacity >= 0.95 ? fill : `color-mix(in srgb, ${fill} ${Math.round(opacity * 100)}%, var(--bg))`;
     cell.append(...stone(r - 0.8, high, color));
-    const minis = Math.min(7, n.inside);
-    if (minis > 0) {
-      const q = r * 0.235;
-      const small = lying(q);
-      const d = comb(minis, q * 1.12).at.map(([u, v]) => onScreen(u, v)).map(([a, b]) => outline(small, a, b - high)).join('');
-      cell.append(el('path', { d, class: opacity > 0.6 ? 'hex-mini dark' : 'hex-mini' }));
-    }
     cell.append(el('title', {}, `${n.label}${n.inside ? ` · ${n.inside} inside` : ''}`));
     g.append(cell);
   }
 
-  private drawBox(b: HexBox, work: Map<string, number>): SVGElement {
+  private drawBox(b: HexBox, work: Map<string, number>, conflicted: Set<string>): SVGElement {
     const n = b.node;
     const text = el('g', { class: 'hex-text' });
     if (!b.piece) {
-      const named = n.kind !== 'root';
-      if (named) text.append(el('text', { class: 'hex-title font-editorial', x: b.x, y: b.y }, cut(n.label.replace(/[-_]/g, ' '), 44)));
-      if (b.lines[0]) text.append(el('text', { class: 'hex-about', x: b.x, y: b.y + (named ? 21 : 0) }, b.lines[0]));
+      if (n.kind !== 'root') text.append(el('text', { class: 'hex-title font-editorial', x: b.x, y: b.y }, cut(n.label.replace(/[-_]/g, ' '), 44)));
       return text;
     }
     const g = el('g', {
@@ -696,15 +719,15 @@ export class HexScene {
     const count = b.comb.at.length;
     const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 && !b.hub ? { ...n, inside: 0 } : n));
     const spots = combSpots(b);
-    [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], n.id, spots[i][0], spots[i][1], HEX, work.has(cells[i].id)));
-    const state = n.kind === 'part' ? `${n.inside} file${n.inside === 1 ? '' : 's'}` : stateOf(n);
+    [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], n.id, spots[i][0], spots[i][1], HEX, work.has(cells[i].id) || work.has(n.id), conflicted.has(n.id) || conflicted.has(cells[i].id)));
+    const active = work.get(n.id) ?? 0;
+    const state = conflicted.has(n.id) ? 'conflict' : active > 0 ? `${active} active` : n.kind === 'part' || n.kind === 'more' ? String(n.inside) : stateOf(n);
     const label = b.label;
     const y = Math.max(...spots.map((c) => c[1])) + 29;
     const name = el('text', { class: 'hex-name', x: b.x, y }, label);
     if (label !== n.label) name.append(el('title', {}, n.label));
-    if (state) name.append(el('tspan', { class: 'hex-state', dx: 6 }, state));
+    if (state) name.append(el('tspan', { class: `hex-state${conflicted.has(n.id) ? ' is-conflict' : active > 0 ? ' is-active' : ''}`, dx: 6 }, state));
     text.append(name);
-    b.lines.forEach((line, i) => text.append(el('text', { class: 'hex-about', x: b.x, y: y + 17 + i * 16 }, line)));
     if (n.kind === 'chat' && !n.pastKey && n.loop) {
       const c = corners(6.5);
       const mark = el('g', { transform: `translate(${b.x - (label.length * 8 + state.length * 6.4) / 2 - 16} ${y - 5})`, class: 'hex-loop' });

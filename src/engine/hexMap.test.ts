@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HEX, nextPiece, cutMiddle, linksWithin, pinSpots, combSpots, nameWidth, ROOT, landOf, onBoard, snap, atWork, buildHexTree, comb, inside, layLevel, loopOf, pathTo, shortLines, territoryChats, type HexBox, type RepoGraphPayload } from './hexMap';
+import { HEX, nextPiece, cutMiddle, linksWithin, pinSpots, combSpots, nameWidth, ROOT, landOf, snap, atWork, buildHexTree, comb, computeChangeImpact, inside, layLevel, loopOf, pathTo, shortLines, territoryChats, undercurrentLinks, visibleLinksAtLevel, type HexBox, type RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
 
 const part = (id: string, parent: string | null, files: number, about = 'What it is for in a few words') => ({
@@ -98,22 +98,28 @@ test('files stand on the tiles of the board, and everything on it is seen from t
   assert.ok(Math.hypot(u - 103.7, v + 41.2) <= HEX);
 });
 
-test('the pieces fit together without a gap, and one outline goes around all of them', () => {
+test('each island owns a disjoint pad, and separate islands keep a clean sea gap', () => {
   for (const id of [ROOT, 'part:tests', 'part:web']) {
     const boxes = layLevel(build([chat('c-1')]), id);
     const pieces = landOf(boxes);
     assert.deepEqual(pieces.map((p) => p.box.node.id).sort(), boxes.filter((b) => b.piece).map((b) => b.node.id).sort());
     const owned = pieces.flatMap((p) => p.tiles.map((t) => t.join()));
     assert.equal(new Set(owned).size, owned.length);
-    const outer = pieces.flatMap((p) => p.edges.filter((e) => e.beside === null));
-    const next = new Map(outer.map((e) => [e.from.map(Math.round).join(), e.to.map(Math.round).join()]));
-    const start = [...next.keys()][0];
-    let [at, steps] = [start, 0];
-    do {
-      at = next.get(at)!;
-      steps++;
-    } while (at !== start && steps < 5000);
-    assert.equal(steps, outer.length, `${id}: the outline is one closed line`);
+    for (const piece of pieces) {
+      assert.ok(piece.tiles.length > 0, `${piece.box.node.label} has no land`);
+      const outer = piece.edges.filter((e) => e.beside === null);
+      assert.ok(outer.length >= 6, `${piece.box.node.label} has no island outline`);
+    }
+    for (const [i, a] of pieces.entries())
+      for (const b of pieces.slice(i + 1)) {
+        const gapX = Math.max(a.box.box.left, b.box.box.left) < Math.min(a.box.box.left + a.box.box.width, b.box.box.left + b.box.box.width)
+          ? 0
+          : Math.max(a.box.box.left, b.box.box.left) - Math.min(a.box.box.left + a.box.box.width, b.box.box.left + b.box.box.width);
+        const gapY = Math.max(a.box.box.top, b.box.box.top) < Math.min(a.box.box.top + a.box.box.height, b.box.box.top + b.box.box.height)
+          ? 0
+          : Math.max(a.box.box.top, b.box.box.top) - Math.min(a.box.box.top + a.box.box.height, b.box.box.top + b.box.box.height);
+        assert.ok(gapX > 8 || gapY > 8, `${a.box.node.label} and ${b.box.node.label} have no sea between them`);
+      }
   }
 });
 
@@ -264,21 +270,57 @@ test('the number of links is the one of the level that is shown', () => {
   assert.equal(linksWithin(tree, links, 'part:tools'), 0);
 });
 
-test('the land is one block: nothing of it is cut off, and no strip of sea runs through it', () => {
+test('islands stay separate: sea runs between them, and no flood-fill slab joins the map', () => {
   const tall = { ...part('', null, 0) };
   const graph: RepoGraphPayload = { available: true, project: 'app', about: '', parts: [tall, ...Array.from({ length: 14 }, (_, i) => part(`p${i}`, '', i % 5 === 0 ? 60 : 1))] };
-  const pieces = landOf(layLevel(buildHexTree(graph, {}, [], {}, 1000), ROOT));
-  const tiles = pieces.flatMap((p) => p.tiles);
-  const columns = new Map<number, number[]>();
-  for (const [x, y] of tiles) {
-    const [u, v] = onBoard(x, y);
-    const key = Math.round(u);
-    columns.set(key, [...(columns.get(key) ?? []), v]);
-  }
-  for (const vs of columns.values()) {
-    vs.sort((a, b) => a - b);
-    for (let i = 1; i < vs.length; i++) assert.ok(vs[i] - vs[i - 1] < HEX * 3.2, 'a gap in the land');
-  }
+  const boxes = layLevel(buildHexTree(graph, {}, [], {}, 1000), ROOT);
+  const pieces = landOf(boxes);
+  const owned = pieces.flatMap((p) => p.tiles.map((t) => t.join()));
+  assert.equal(new Set(owned).size, owned.length);
+  assert.ok(pieces.length >= 8);
+  const centres = pieces.map((p) => p.box);
+  for (const [i, a] of centres.entries())
+    for (const b of centres.slice(i + 1)) {
+      const overlapX = Math.min(a.box.left + a.box.width, b.box.left + b.box.width) - Math.max(a.box.left, b.box.left);
+      const overlapY = Math.min(a.box.top + a.box.height, b.box.top + b.box.height) - Math.max(a.box.top, b.box.top);
+      assert.ok(overlapX < 2 || overlapY < 2, `${a.node.label} and ${b.node.label} merged`);
+    }
+});
+
+test('computeChangeImpact walks imports, dependents, and a cycle-safe blast radius', () => {
+  const links: Array<[string, string]> = [
+    ['ui', 'hooks'],
+    ['hooks', 'engine'],
+    ['engine', 'core'],
+    ['tests', 'engine'],
+    ['core', 'ui'],
+  ];
+  const engine = computeChangeImpact(links, 'engine');
+  assert.deepEqual(engine.dependencies, ['core']);
+  assert.deepEqual(engine.dependents.sort(), ['hooks', 'tests']);
+  assert.ok(engine.indirect.includes('ui'));
+  assert.deepEqual(computeChangeImpact([], 'engine'), { dependencies: [], dependents: [], indirect: [] });
+  const cycle = computeChangeImpact(links, 'core');
+  assert.ok(cycle.dependents.includes('engine'));
+  assert.ok(!cycle.indirect.includes('core'));
+  assert.ok(!cycle.dependencies.includes('core'));
+});
+
+test('undercurrentLinks keeps only the strongest import relationships', () => {
+  const tree = build();
+  const boxes = layLevel(tree, ROOT);
+  const links: Array<[string, string]> = [
+    ['docs/f1.py', 'web/f0.py'],
+    ['tests/f1.py', 'core/a/f1.py'],
+    ['tests/f2.py', 'core/a/f2.py'],
+    ['tests/f3.py', 'core/a/f3.py'],
+    ['docs/f2.py', 'tools/f1.py'],
+  ];
+  const edges = visibleLinksAtLevel(tree, boxes, links);
+  const under = undercurrentLinks(edges, 2);
+  assert.equal(under.length, 2);
+  assert.ok(under[0].weight >= under[1].weight);
+  assert.equal(under[0].fromId, 'part:tests');
 });
 
 test('the arrow keys reach every piece, and lead back', () => {
