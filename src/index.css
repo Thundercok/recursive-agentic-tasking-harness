@@ -253,6 +253,8 @@ button:active:not(:disabled) {
 .hex-map text { font-family: inherit; paint-order: stroke fill; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
 .hex-text text, .hex-mini-map text { text-anchor: middle; }
 .hex-name { font-size: 14px; font-weight: 500; fill: var(--ink); }
+.hex-terrace-name { font-size: 11px; font-weight: 500; fill: var(--ink-secondary); opacity: 0; }
+.hex-box.lit .hex-terrace-name, .hex-terrace.lit .hex-terrace-name, .hex-zoomed .hex-terrace-name, .hex-terrace.is-named .hex-terrace-name { opacity: 1; }
 .hex-state { font-size: 12px; font-weight: 400; fill: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .hex-state.is-active { fill: var(--accent); }
 .hex-state.is-conflict { fill: var(--danger); }

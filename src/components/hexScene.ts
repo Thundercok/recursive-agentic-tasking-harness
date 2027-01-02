@@ -1,4 +1,4 @@
-import { HEX, ROOT, around, atWork, chatPinStyle, combSpots, computeChangeImpact, cut, isOpen, isWorking, landOf, layLevel, nextPiece, onScreen, pathTo, pinSpots, territoryChats, undercurrentLinks, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
+import { HEX, ROOT, around, atWork, chatPinStyle, combSpots, computeChangeImpact, cut, isOpen, isWorking, landOf, layFilesLevel, nextPiece, onScreen, pathTo, pinSpots, terraceSpots, territoryChats, undercurrentLinks, visibleLinksAtLevel, type HexBox, type HexLinkEdge, type HexNode, type HexTree, type TerritoryChatPin } from '../engine/hexMap';
 import { chatsOnMap, createTints } from '../engine/hexChats';
 import { formatShortAge, liesBack } from '../engine/workGraph';
 import { drawChats, pickChats, type SharedSpot } from './hexChats';
@@ -285,6 +285,11 @@ export class HexScene {
   private click(id: string): void {
     const n = this.tree.get(id);
     if (!n) return;
+    const host = this.boxes.find((b) => b.terraces?.some((t) => t.node.id === id));
+    if (host && host.node.id !== this.focus) {
+      void this.go(host.node.id);
+      return;
+    }
     if (id !== this.focus && n.inside > 0) void this.go(id);
     else {
       this.picked = id === this.focus ? null : id;
@@ -360,8 +365,10 @@ export class HexScene {
       const to = nextPiece(this.boxes, at, way);
       if (to) this.light(to);
     } else if ((e.key === 'Enter' || e.key === ' ') && at && !this.busy) {
-      const goesIn = at !== this.focus && (this.tree.get(at)?.inside ?? 0) > 0;
-      if (goesIn) void this.go(at).then(() => this.light(nextPiece(this.boxes, null, 'right')));
+      const host = this.boxes.find((b) => b.terraces?.some((t) => t.node.id === at));
+      const into = host && host.node.id !== this.focus ? host.node.id : at;
+      const goesIn = into !== this.focus && (this.tree.get(into)?.inside ?? 0) > 0;
+      if (goesIn) void this.go(into).then(() => this.light(nextPiece(this.boxes, null, 'right')));
       else this.click(at);
     } else return;
     e.preventDefault();
@@ -463,6 +470,7 @@ export class HexScene {
 
   private place(): void {
     this.cam.setAttribute('transform', `translate(${this.view.x} ${this.view.y}) scale(${this.view.k})`);
+    this.cam.classList.toggle('hex-zoomed', this.view.k > this.fitted * 1.22);
   }
 
   fit(): void {
@@ -553,7 +561,7 @@ export class HexScene {
     const { tree, focus } = this;
     const availableW = Math.max(200, this.svg.clientWidth - this.room.left - this.room.right);
     const availableH = Math.max(160, this.svg.clientHeight - this.room.top - this.room.bottom);
-    this.boxes = layLevel(tree, focus, Math.max(0.7, Math.min(5, availableW / availableH)));
+    this.boxes = layFilesLevel(tree, focus, Math.max(0.7, Math.min(5, availableW / availableH)));
     this.activeLinks = visibleLinksAtLevel(tree, this.boxes, this.rawLinks);
     const work = atWork(tree);
     const pinsByTerritory = territoryChats(tree, this.boxes);
@@ -716,10 +724,28 @@ export class HexScene {
       role: 'button',
       'aria-label': [n.label, stateOf(n), n.about, n.inside > 0 ? `${n.inside} inside` : ''].filter(Boolean).join(', '),
     });
-    const count = b.comb.at.length;
-    const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 && !b.hub ? { ...n, inside: 0 } : n));
     const spots = combSpots(b);
-    [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], n.id, spots[i][0], spots[i][1], HEX, work.has(cells[i].id) || work.has(n.id), conflicted.has(n.id) || conflicted.has(cells[i].id)));
+    if (b.terraces?.length) {
+      for (const terrace of b.terraces) {
+        const tg = el('g', {
+          'data-hex': terrace.node.id,
+          class: `hex-box hex-terrace${b.terraces.length <= 4 ? ' is-named' : ''}`,
+          id: `hex-${terrace.node.id}`,
+          role: 'button',
+          'aria-label': [terrace.node.label, `${terrace.node.inside} inside`].filter(Boolean).join(', '),
+        });
+        const tSpots = terraceSpots(terrace);
+        const tCells = Array.from({ length: tSpots.length }, (_, i) => terrace.cells[i] ?? { ...terrace.node, inside: 0 });
+        [...tCells.keys()].sort((p, q) => tSpots[p][1] - tSpots[q][1]).forEach((i) => this.drawCell(tg, tCells[i], terrace.node.id, tSpots[i][0], tSpots[i][1], HEX, work.has(tCells[i].id) || work.has(terrace.node.id) || work.has(n.id), conflicted.has(terrace.node.id) || conflicted.has(tCells[i].id) || conflicted.has(n.id)));
+        const ty = Math.max(...tSpots.map((c) => c[1])) + 20;
+        tg.append(el('text', { class: 'hex-terrace-name', x: terrace.x, y: ty }, terrace.label));
+        g.append(tg);
+      }
+    } else {
+      const count = b.comb.at.length;
+      const cells = Array.from({ length: count }, (_, i) => b.cells[i] ?? (n.inside > 0 && !b.hub ? { ...n, inside: 0 } : n));
+      [...cells.keys()].sort((p, q) => spots[p][1] - spots[q][1]).forEach((i) => this.drawCell(g, cells[i], n.id, spots[i][0], spots[i][1], HEX, work.has(cells[i].id) || work.has(n.id), conflicted.has(n.id) || conflicted.has(cells[i].id)));
+    }
     const active = work.get(n.id) ?? 0;
     const state = conflicted.has(n.id) ? 'conflict' : active > 0 ? `${active} active` : n.kind === 'part' || n.kind === 'more' ? String(n.inside) : stateOf(n);
     const label = b.label;
