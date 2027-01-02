@@ -244,6 +244,20 @@ export const HEX = 14; // the size of every hexagon: a file, a chat, a tile of t
 const S3 = Math.sqrt(3);
 const SHOWN = 37; // up to a 3-ring honeycomb so large territories visibly dwarf 1–2 file parts
 
+/** A smaller comb of a sub-folder, sitting on its parent island. */
+export interface HexTerrace {
+  node: HexNode;
+  label: string;
+  cells: HexNode[];
+  comb: { at: Array<[number, number]>; width: number; height: number };
+  /** Offset from the island middle, on the board, before the island is placed. */
+  dx: number;
+  dy: number;
+  /** Middle of the terrace, on the screen, once the island is placed. */
+  x: number;
+  y: number;
+}
+
 export interface HexBox {
   node: HexNode;
   /** The one gone into, or a folder of folders whose parts are drawn as well. */
@@ -262,6 +276,8 @@ export interface HexBox {
   cells: HexNode[];
   lines: string[];
   box: { left: number; top: number; width: number; height: number };
+  /** Sub-folders drawn as smaller combs on this island. */
+  terraces?: HexTerrace[];
 }
 
 export function comb(count: number, r = HEX): HexBox['comb'] {
@@ -386,10 +402,21 @@ function item(tree: HexTree, node: HexNode, joined: string, crowded: boolean, ow
 
 /** Where the hexagons of a thing stand: on the tiles of the land, not between them. */
 export function combSpots(b: HexBox): Array<[number, number]> {
-  const [u, v] = onBoard(b.x, b.box.top + (b.comb.height * TILT) / 2 + 3);
-  const [first] = b.comb.at;
+  if (b.terraces?.length) return b.terraces.flatMap((t) => terraceSpots(t));
+  return spotsOf(b.x, b.box.top, b.comb);
+}
+
+function spotsOf(x: number, top: number, c: HexBox['comb']): Array<[number, number]> {
+  const [u, v] = onBoard(x, top + (c.height * TILT) / 2 + 3);
+  const [first] = c.at;
   const [su, sv] = snap(u + first[0], v + first[1]);
-  return b.comb.at.map((c) => onScreen(su + c[0] - first[0], sv + c[1] - first[1]));
+  return c.at.map((p) => onScreen(su + p[0] - first[0], sv + p[1] - first[1]));
+}
+
+/** Where the hexagons of one terrace stand. */
+export function terraceSpots(t: HexTerrace): Array<[number, number]> {
+  const top = t.y - (t.comb.height * TILT) / 2;
+  return spotsOf(t.x, top, t.comb);
 }
 
 const PIN = { step: 13, room: 16 };
@@ -480,6 +507,98 @@ export function layLevel(tree: HexTree, focus: string, aspect = 2): HexBox[] {
   return [{ ...title, y: top + 8, box: { ...title.box, left: -150, top } }, ...placed];
 }
 
+const TERRACE = 7; // hexagons of one sub-folder on its parent island
+const TERRACE_GAP = 22;
+
+function childParts(tree: HexTree, id: string): HexNode[] {
+  return inside(tree, id).filter((n) => n.kind === 'part');
+}
+
+function terraceOf(tree: HexTree, node: HexNode): HexTerrace {
+  const cells = tilesOf(tree, node.id).slice(0, TERRACE);
+  const count = Math.max(1, Math.min(TERRACE, Math.max(cells.length, Math.min(node.inside, TERRACE))));
+  const c = comb(count);
+  return { node, label: node.label, cells: cells.length ? cells : [node], comb: c, dx: 0, dy: 0, x: 0, y: 0 };
+}
+
+/** Packs sub-folder combs in two short rows, so a folder of folders still reads as one island. */
+function packTerraces(terraces: HexTerrace[]): { terraces: HexTerrace[]; width: number; height: number } {
+  const cols = terraces.length <= 1 ? 1 : terraces.length === 2 ? 2 : Math.min(3, terraces.length);
+  const rowsN = Math.ceil(terraces.length / cols);
+  const colW = Array.from({ length: cols }, (_, c) => Math.max(...terraces.filter((_, i) => i % cols === c).map((t) => t.comb.width)));
+  const rowH = Array.from({ length: rowsN }, (_, r) => Math.max(...terraces.filter((_, i) => Math.floor(i / cols) === r).map((t) => t.comb.height)));
+  const width = colW.reduce((a, b) => a + b, 0) + TERRACE_GAP * (cols - 1);
+  const height = rowH.reduce((a, b) => a + b, 0) + TERRACE_GAP * (rowsN - 1);
+  let y = -height / 2;
+  const placed = terraces.map((t, i) => {
+    const c = i % cols;
+    const r = Math.floor(i / cols);
+    const x0 = -width / 2 + colW.slice(0, c).reduce((a, b) => a + b, 0) + TERRACE_GAP * c;
+    const y0 = y + rowH.slice(0, r).reduce((a, b) => a + b, 0) + TERRACE_GAP * r;
+    return { ...t, dx: x0 + colW[c] / 2, dy: y0 + rowH[r] / 2 };
+  });
+  return { terraces: placed, width, height };
+}
+
+/** An island of this level: a folder of folders keeps its children as terraces, instead of spilling them beside it. */
+function island(tree: HexTree, node: HexNode, joined: string, crowded: boolean): HexBox {
+  const kids = node.kind === 'part' ? childParts(tree, node.id) : [];
+  if (kids.length === 0) return item(tree, node, joined, crowded);
+  const packed = packTerraces(kids.map((k) => terraceOf(tree, k)));
+  const label = node.label;
+  const width = Math.max(packed.width + 2 * PIN.room, nameWidth(label) + STATE.part, 72) + 8;
+  const height = packed.height * TILT + 34;
+  const cells = packed.terraces.flatMap((t) => t.cells);
+  return {
+    node,
+    hub: false,
+    label,
+    joined,
+    piece: true,
+    x: 0,
+    y: 0,
+    comb: { at: packed.terraces.flatMap((t) => t.comb.at.map(([x, y]) => [x + t.dx, y + t.dy] as [number, number])), width: packed.width, height: packed.height },
+    cells,
+    lines: [],
+    box: { left: 0, top: 0, width, height },
+    terraces: packed.terraces,
+  };
+}
+
+function placeBlock(block: Block, node: HexNode): HexBox[] {
+  const title: HexBox = { node, hub: true, label: node.label, joined: null, piece: false, x: 0, y: 0, comb: comb(1), cells: [], lines: [], box: { left: 0, top: 0, width: 300, height: 12 } };
+  const placed = block.boxes.map((b) => {
+    const [x, y] = onScreen(b.x, b.y / (TILT * COS));
+    const terraces = b.terraces?.map((t) => {
+      const [tx, ty] = onScreen(b.x + t.dx, (b.y + t.dy) / (TILT * COS));
+      return { ...t, x: tx, y: ty };
+    });
+    return { ...b, x, y, terraces, box: { ...b.box, left: x - b.box.width / 2, top: y - b.box.height / 2 } };
+  });
+  const top = Math.min(...placed.map((b) => b.box.top)) - (node.kind === 'root' ? 28 : 40);
+  return [{ ...title, y: top + 8, box: { ...title.box, left: -150, top } }, ...placed];
+}
+
+function levelList(tree: HexTree, focus: string): { node: HexNode; list: HexNode[] } | null {
+  const node = tree.get(focus);
+  if (!node) return null;
+  const all = inside(tree, focus);
+  const parts = all.filter((n) => n.kind !== 'file');
+  const list = node.kind === 'root' && parts.length > 0 ? parts : all;
+  return { node, list };
+}
+
+/** Files map of one level: one island per child, and a folder of folders keeps its parts as terraces on that island. */
+export function layFilesLevel(tree: HexTree, focus: string, aspect = 2): HexBox[] {
+  const level = levelList(tree, focus);
+  if (!level) return [];
+  const { node, list } = level;
+  const crowded = list.length > 16;
+  const others = list.map((n) => island(tree, n, focus, crowded));
+  const block = others.length > 0 ? best(ways(others), aspect) : rows([{ ...item(tree, node, focus, false, []), hub: false, lines: [] }], 1);
+  return placeBlock(block, node);
+}
+
 const WAYS = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] } as const;
 
 /** The piece an arrow key leads to: the nearest one that lies more that way than aside. Without a start, the first one. */
@@ -550,6 +669,30 @@ export function landOf(level: readonly HexBox[]): Piece[] {
   });
   const owner = new Map<string, number>();
   for (const [key, held] of claim) owner.set(key, held.at);
+  // A folder of folders is one island: fill the floor between its terraces so the land does not break apart
+  boxes.forEach((box, at) => {
+    if (!box.terraces?.length) return;
+    const [left, right] = [box.box.left + 6, box.box.left + box.box.width - 6];
+    const [top, bottom] = [box.box.top + 4, box.box.top + box.box.height - 28];
+    const [u0, v0] = onBoard(left, top);
+    const [u1, v1] = onBoard(right, bottom);
+    const minU = Math.min(u0, u1) - COLUMN;
+    const maxU = Math.max(u0, u1) + COLUMN;
+    const minV = Math.min(v0, v1) - ROW;
+    const maxV = Math.max(v0, v1) + ROW;
+    const r0 = Math.floor(minV / ROW) - 1;
+    const r1 = Math.ceil(maxV / ROW) + 1;
+    for (let row = r0; row <= r1; row++) {
+      const q0 = Math.floor(minU / COLUMN - (row & 1) / 2) - 1;
+      const q1 = Math.ceil(maxU / COLUMN) + 1;
+      for (let q = q0; q <= q1; q++) {
+        const key = tileKey(q, row);
+        if (owner.has(key)) continue;
+        const [x, y] = onScreen(...tileAt(q, row));
+        if (x >= left && x <= right && y >= top && y <= bottom) owner.set(key, at);
+      }
+    }
+  });
   const pieces: Piece[] = boxes.map((box) => ({ box, tiles: [], edges: [] }));
   for (const [key, at] of owner) {
     const [q, row] = key.split(',').map(Number);

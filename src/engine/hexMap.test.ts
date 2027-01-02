@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HEX, nextPiece, cutMiddle, linksWithin, pinSpots, combSpots, nameWidth, ROOT, landOf, snap, atWork, buildHexTree, comb, computeChangeImpact, inside, layLevel, loopOf, pathTo, shortLines, territoryChats, undercurrentLinks, visibleLinksAtLevel, type HexBox, type RepoGraphPayload } from './hexMap';
+import { HEX, nextPiece, cutMiddle, linksWithin, pinSpots, combSpots, nameWidth, ROOT, landOf, snap, atWork, buildHexTree, comb, computeChangeImpact, inside, layFilesLevel, layLevel, loopOf, pathTo, shortLines, territoryChats, undercurrentLinks, visibleLinksAtLevel, type HexBox, type RepoGraphPayload } from './hexMap';
 import type { WorkNode } from './workGraph';
 
 const part = (id: string, parent: string | null, files: number, about = 'What it is for in a few words') => ({
@@ -348,3 +348,28 @@ test('the arrow keys reach every piece, and lead back', () => {
 test('a name in capitals gets the room it needs', () => {
   assert.ok(nameWidth('OVERNIGHT_BENCHMARK.md') > nameWidth('overnight_benchmark.md') * 1.12);
 });
+
+test('the Files map keeps a folder of folders as one island, with its parts as terraces', () => {
+  const tree = build();
+  const boxes = layFilesLevel(tree, ROOT);
+  const pieces = boxes.filter((b) => b.piece);
+  assert.equal(pieces.some((b) => b.node.id === 'part:core/a'), false);
+  const core = pieces.find((b) => b.node.id === 'part:core')!;
+  assert.deepEqual(core.terraces?.map((t) => t.node.id).sort(), ['part:core/a', 'part:core/b', 'part:core/c', 'part:core/d', 'part:core/e', 'part:core/f', 'part:core/g', 'part:core/h', 'part:core/i']);
+  assert.ok(boxes.some((b) => b.node.id === 'part:docs' && b.joined === ROOT));
+  const land = landOf(boxes).find((p) => p.box.node.id === 'part:core')!;
+  assert.ok(land.tiles.length > 9, 'the parent island holds every terrace');
+  const insideCore = layFilesLevel(tree, 'part:core').filter((b) => b.piece).map((b) => b.node.id);
+  assert.ok(insideCore.includes('part:core/a'));
+  assert.equal(insideCore.includes('part:docs'), false);
+});
+
+test('import arrows on the Files map fold to the visible island', () => {
+  const tree = build();
+  const boxes = layFilesLevel(tree, ROOT);
+  const links: Array<[string, string]> = [['tests/f1.py', 'core/a/f1.py'], ['tests/f2.py', 'core/a/f2.py'], ['docs/f1.py', 'web/f0.py']];
+  const edges = visibleLinksAtLevel(tree, boxes, links);
+  assert.ok(edges.some((e) => e.fromId === 'part:tests' && e.toId === 'part:core' && e.weight === 2));
+  assert.equal(edges.some((e) => e.toId === 'part:core/a'), false);
+});
+
